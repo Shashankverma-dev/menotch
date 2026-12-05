@@ -61,7 +61,10 @@ class TaskbarManager {
     this.uwpIconCache = new Map();
     this.thumbCache = new Map();
     this.readyDisplays = new Set();
+    this.loadedDisplays = new Set();
     this._pendingNativeHideTimer = null;
+    this.workAreaBaseline = null;
+    this._suppressingShutdownRestore = false;
   }
 
   getRecoveryFilePath() {
@@ -70,13 +73,17 @@ class TaskbarManager {
     return path.join(dir, 'native-taskbar-recovery.json');
   }
 
-  writeRecoveryState(nativeHidden, wasAutoHide = false) {
+  writeRecoveryState(nativeHidden, wasAutoHide = false, baseline = this.workAreaBaseline) {
     try {
       const p = this.getRecoveryFilePath();
+      const origWorkAreas = Array.isArray(baseline?.monitors)
+        ? baseline.monitors.map(m => ({ device: m.device || '', mon: m.mon, work: m.work })).filter(m => Array.isArray(m.work) && m.work.length === 4)
+        : undefined;
       fs.writeFileSync(p, JSON.stringify({
         pid: process.pid,
         nativeHidden: Boolean(nativeHidden),
-        wasAutoHide: Boolean(wasAutoHide),
+        wasAutoHide: Boolean(baseline?.wasAutoHide ?? wasAutoHide),
+        ...(origWorkAreas ? { origWorkAreas } : {}),
         updatedAt: Date.now()
       }));
     } catch (_) { }
@@ -89,12 +96,22 @@ class TaskbarManager {
       const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
       if (raw && raw.nativeHidden) {
         console.warn('[TaskbarManager] Detected prior unclean exit with hidden native taskbar; restoring Shell_TrayWnd...');
-        this.restoreDesktopWorkArea();
-        this.setNativeTaskbarVisible(true);
-        if (raw.wasAutoHide === false) {
-          this.setNativeTaskbarAutoHide(false);
+        if (Array.isArray(raw.origWorkAreas) && raw.origWorkAreas.length > 0 && typeof this.mediaController?.setDesktopWorkAreas === 'function') {
+          const flat = [];
+          for (const m of raw.origWorkAreas) {
+            if (Array.isArray(m?.work) && m.work.length === 4) {
+              flat.push(m.work[0], m.work[1], m.work[2], m.work[3]);
+            }
+          }
+          if (flat.length >= 4) this.mediaController.setDesktopWorkAreas(flat);
+        } else {
+          this.restoreDesktopWorkArea();
         }
-        this.writeRecoveryState(false, false);
+        this.setNativeTaskbarVisible(true);
+        if (raw.wasAutoHide !== undefined) {
+          this.setNativeTaskbarAutoHide(Boolean(raw.wasAutoHide));
+        }
+        this.writeRecoveryState(false, false, null);
       }
     } catch (_) { }
   }
@@ -546,22 +563,42 @@ class TaskbarManager {
     if (this.displayEventsBound) return;
     this.displayEventsBound = true;
 
-    const scheduleDisplaySync = (recreate = false) => {
+    const getTopologySig = () => screen.getAllDisplays()
+      .map(d => `${d.id}:${d.bounds.x},${d.bounds.y},${d.bounds.width},${d.bounds.height}@${d.scaleFactor || 1}`)
+      .join(';');
+    this._lastDisplayTopologySig = getTopologySig();
+
+    const scheduleDisplaySync = (recreate = false, forceTopology = false) => {
       if (this._displaySyncTimer) clearTimeout(this._displaySyncTimer);
       this._displaySyncTimer = setTimeout(() => {
         this._displaySyncTimer = null;
+        const nextTopo = getTopologySig();
+        const topoChanged = forceTopology || nextTopo !== this._lastDisplayTopologySig;
+        this._lastDisplayTopologySig = nextTopo;
+
+        if (!topoChanged && !recreate) {
+          // Ignore self-triggered display-metrics-changed caused solely by workArea updates
+          this.updateBounds();
+          return;
+        }
+
         if (recreate) {
           this.createWindows();
         } else {
           this.updateBounds();
         }
-        this.applyWorkAreaMode();
-      }, 250);
+        this._lastAppliedWorkAreaKey = null;
+        const tbCfg = this.settings?.customTaskbar || {};
+        if (tbCfg.enabled) {
+          this.applyNativeTaskbarMode(tbCfg.nativeTaskbar || 'hide', tbCfg.allDisplays !== false);
+          this.applyWorkAreaMode();
+        }
+      }, 220);
     };
 
     screen.on('display-added', () => {
       console.log('[TaskbarManager] Display added, reconfiguring taskbars');
-      scheduleDisplaySync(true);
+      scheduleDisplaySync(true, true);
     });
 
     screen.on('display-removed', (_e, oldDisplay) => {
@@ -573,11 +610,12 @@ class TaskbarManager {
         this.revealedDisplays.delete(oldDisplay.id);
         this.hoveredDisplays.delete(oldDisplay.id);
       }
-      scheduleDisplaySync(false);
+      scheduleDisplaySync(false, true);
     });
 
-    screen.on('display-metrics-changed', () => {
-      scheduleDisplaySync(false);
+    screen.on('display-metrics-changed', (_e, _d, changedMetrics = []) => {
+      const relevant = !Array.isArray(changedMetrics) || changedMetrics.some(m => m === 'bounds' || m === 'scaleFactor' || m === 'rotation');
+      scheduleDisplaySync(relevant, relevant);
     });
   }
 
@@ -603,21 +641,30 @@ class TaskbarManager {
     }
     if (tbCfg.enabled) {
       this.createWindows();
+      for (const [dId, win] of this.windows.entries()) {
+        if (win && !win.isDestroyed() && !win.isVisible() && !this.lastFullscreenByDisplay.get(dId)) {
+          try { win.showInactive(); } catch (_) { }
+        }
+      }
       this.updateBounds();
-      if (this.readyDisplays.size > 0) {
-        this.applyNativeTaskbarMode(tbCfg.nativeTaskbar || 'hide');
+      const nativeMode = tbCfg.nativeTaskbar || 'hide';
+      const incSec = tbCfg.allDisplays !== false;
+      if (this.readyDisplays.size > 0 || this.loadedDisplays.size > 0) {
+        this.applyNativeTaskbarMode(nativeMode, incSec);
       } else {
-        this.scheduleNativeTaskbarApply(tbCfg.nativeTaskbar || 'hide');
+        this.scheduleNativeTaskbarApply(nativeMode, incSec);
       }
       this.applyWorkAreaMode();
       this.broadcast('taskbar:settings-updated', tbCfg);
       if (tbCfg.autoHide === false) {
-        for (const display of screen.getAllDisplays()) {
-          this.revealTaskbar(display.id);
+        for (const [displayId] of this.windows.entries()) {
+          if (!this.lastFullscreenByDisplay.get(displayId)) {
+            this.revealTaskbar(displayId);
+          }
         }
       }
-      for (const display of screen.getAllDisplays()) {
-        this.applyDisplayGlass(display.id);
+      for (const [displayId] of this.windows.entries()) {
+        this.applyDisplayGlass(displayId);
       }
     } else {
       this.hide();
@@ -638,22 +685,26 @@ class TaskbarManager {
     this.createWindows();
     for (const win of this.windows.values()) {
       if (win && !win.isDestroyed()) {
-        win.show();
+        try { win.showInactive(); } catch (_) { win.show(); }
       }
     }
     this.updateBounds();
     const tbCfg = this.settings.customTaskbar || {};
-    this.scheduleNativeTaskbarApply(tbCfg.nativeTaskbar || 'hide');
-    this.applyWorkAreaMode();
+    this._lastAppliedWorkAreaKey = null;
+    this.scheduleNativeTaskbarApply(tbCfg.nativeTaskbar || 'hide', tbCfg.allDisplays !== false);
   }
 
-  scheduleNativeTaskbarApply(mode) {
+  scheduleNativeTaskbarApply(mode, includeSecondary = true) {
     if (mode === 'keep') {
-      this.applyNativeTaskbarMode('keep');
+      this.applyNativeTaskbarMode('keep', false);
+      this._lastAppliedWorkAreaKey = null;
+      this.applyWorkAreaMode();
       return;
     }
-    if (this.readyDisplays.size > 0) {
-      this.applyNativeTaskbarMode(mode);
+    if (this.readyDisplays.size > 0 || this.loadedDisplays.size > 0) {
+      this.applyNativeTaskbarMode(mode, includeSecondary);
+      this._lastAppliedWorkAreaKey = null;
+      this.applyWorkAreaMode();
       return;
     }
     if (this._pendingNativeHideTimer) clearTimeout(this._pendingNativeHideTimer);
@@ -661,16 +712,17 @@ class TaskbarManager {
       this._pendingNativeHideTimer = null;
       const tbCfg = this.settings?.customTaskbar || {};
       if (tbCfg.enabled && this.windows.size > 0) {
-        this.applyNativeTaskbarMode(tbCfg.nativeTaskbar || 'hide');
+        this.applyNativeTaskbarMode(tbCfg.nativeTaskbar || 'hide', tbCfg.allDisplays !== false);
+        this.applyWorkAreaMode();
       }
-    }, 3200);
+    }, 950);
   }
 
   hide() {
     this.stopWatchdog();
-    if (this.windowsPollInterval) {
-      clearInterval(this.windowsPollInterval);
-      this.windowsPollInterval = null;
+    if (this._pendingNativeHideTimer) {
+      clearTimeout(this._pendingNativeHideTimer);
+      this._pendingNativeHideTimer = null;
     }
     for (const timer of this.hideTimers.values()) clearTimeout(timer);
     this.hideTimers.clear();
@@ -687,6 +739,7 @@ class TaskbarManager {
     this.unregisterAllAppBars();
     this.restoreDesktopWorkArea();
     this.restoreNativeTaskbar();
+    this._lastAppliedWorkAreaKey = null;
   }
 
   destroy() {
@@ -722,8 +775,7 @@ class TaskbarManager {
     this.hoverPreviewDisplays.clear();
     this.hoverPreviewBounds.clear();
     this.dockRects.clear();
-    this.restoreDesktopWorkArea();
-    this.restoreNativeTaskbar();
+    this.restoreForShutdown();
     this._lastAppliedWorkAreaKey = null;
   }
 
@@ -752,16 +804,16 @@ class TaskbarManager {
 
   startWatchdog() {
     if (this.watchdogInterval) return;
-    // Low 30s cadence; ApplyTaskbarVisibilityOnWindow no-ops immediately when already hidden
+    // Ultra-lightweight 60s safety check only; primary native suppression is 0ms event-driven via SetWinEventHook + TaskbarCreated
     this.watchdogInterval = setInterval(() => {
       if (this.isScreenLocked) return;
       const tbCfg = this.settings?.customTaskbar || {};
-      if (tbCfg.enabled && tbCfg.nativeTaskbar !== 'keep') {
+      if (tbCfg.enabled && (tbCfg.nativeTaskbar || 'hide') === 'hide' && this.windows.size > 0) {
         if (this.mediaController && typeof this.mediaController.hideTaskbar === 'function') {
-          this.mediaController.hideTaskbar();
+          this.mediaController.hideTaskbar(tbCfg.allDisplays !== false);
         }
       }
-    }, 30000);
+    }, 60000);
   }
 
   stopWatchdog() {
@@ -868,6 +920,8 @@ class TaskbarManager {
         this.windows.delete(dId);
         this.revealedDisplays.delete(dId);
         this.hoveredDisplays.delete(dId);
+        this.loadedDisplays.delete(dId);
+        this.readyDisplays.delete(dId);
       });
 
       this.windows.set(dId, win);
@@ -1087,7 +1141,7 @@ class TaskbarManager {
       ? (cursor.y - display.bounds.y)
       : ((display.bounds.y + display.bounds.height) - cursor.y);
 
-    if (tbCfg.autoHide !== false) {
+    if (tbCfg.autoHide !== false && !this.lastFullscreenByDisplay.get(display.id)) {
       const triggerSensitivity = Math.max(8, tbCfg.revealSensitivity ? Number(tbCfg.revealSensitivity) : 8);
       const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
 
@@ -1171,6 +1225,7 @@ class TaskbarManager {
   }
 
   revealTaskbar(displayId) {
+    if (this.lastFullscreenByDisplay.get(displayId)) return;
     const timer = this.hideTimers.get(displayId);
     if (timer) {
       clearTimeout(timer);
@@ -1238,34 +1293,46 @@ class TaskbarManager {
     }
   }
 
-  // Windows Desktop Work Area (SPI_SETWORKAREA) & Multi-Monitor AppBar Management
+  // Per-Monitor Desktop Work Area Management (Per-Monitor V2 DPI physical SPI_SETWORKAREA)
   applyWorkAreaMode() {
     const tbCfg = this.settings.customTaskbar || {};
     if (!tbCfg.enabled) {
-      this.restoreDesktopWorkArea();
       this.unregisterAllAppBars();
+      this.restoreDesktopWorkArea();
       this._lastAppliedWorkAreaKey = null;
       return;
     }
 
     const displays = screen.getAllDisplays();
     const primary = screen.getPrimaryDisplay();
+    const allDisplaysEnabled = tbCfg.allDisplays !== false;
+    const activeDisplays = allDisplaysEnabled ? displays : [primary];
+    const nativeMode = tbCfg.nativeTaskbar || 'hide';
     const barHeight = this.getBarHeight(tbCfg);
     const autoHide = tbCfg.autoHide !== false;
-    // When autoHide is active, the taskbar is a floating overlay dock that appears OVER windows.
-    // Therefore, windows MUST occupy 100% full screen, and no AppBar or desktop reduction is applied!
-    const mode = autoHide ? 'full-screen' : (tbCfg.workAreaMode || 'reserved');
     const isTop = tbCfg.position === 'top';
-    const uEdge = isTop ? 1 : 3; // ABE_TOP=1, ABE_BOTTOM=3
+    const rawWorkAreaMode = tbCfg.workAreaMode || 'reserved';
 
-    // State de-duplication cache: prevent re-entrant loops on display-metrics-changed
-    const { x: px, y: py, width: pw, height: ph } = primary.bounds;
-    const sfPrimary = primary.scaleFactor || 1;
-    const targetKey = `${mode}|${autoHide}|${px},${py},${pw},${ph}|${sfPrimary}|${barHeight}|${isTop}|${displays.length}`;
+    // When native bottom taskbar is kept active, Windows manages its native work area unless custom bar is docked at top
+    const mode = nativeMode === 'keep'
+      ? ((!autoHide && isTop && rawWorkAreaMode === 'reserved') ? 'keep-top-reserved' : 'overlay')
+      : (autoHide ? 'full-screen' : rawWorkAreaMode);
+
+    const displaySig = displays
+      .map(d => `${d.id}:${d.bounds.x},${d.bounds.y},${d.bounds.width},${d.bounds.height}@${d.scaleFactor || 1}`)
+      .join(';');
+    const targetKey = `${mode}|${nativeMode}|${allDisplaysEnabled}|${autoHide}|${tbCfg.style || 'dock'}|${barHeight}|${isTop}|${displaySig}`;
     if (this._lastAppliedWorkAreaKey === targetKey) {
       return;
     }
     this._lastAppliedWorkAreaKey = targetKey;
+
+    this.unregisterAllAppBars();
+
+    if (mode === 'overlay') {
+      this.restoreDesktopWorkArea();
+      return;
+    }
 
     const toPhysRect = (win, dipRect) => {
       try {
@@ -1288,40 +1355,41 @@ class TaskbarManager {
       };
     };
 
-    const primaryWin = this.windows.get(primary.id) || null;
-    const physPrimary = toPhysRect(primaryWin, {
-      x: px,
-      y: mode === 'reserved' && isTop ? (py + barHeight) : py,
-      width: pw,
-      height: mode === 'reserved' ? Math.max(120, ph - barHeight) : ph
-    });
+    const flatRects = [];
+    for (const display of activeDisplays) {
+      const win = this.windows.get(display.id) || null;
+      const { x, y, width, height } = display.bounds;
 
-    // 1. Primary monitor work area reservation via SPI_SETWORKAREA (physical px)
-    if (mode === 'full-screen' || mode === 'reserved') {
-      this.setDesktopWorkArea(physPrimary.x, physPrimary.y, physPrimary.x + physPrimary.width, physPrimary.y + physPrimary.height);
-    } else {
-      this.restoreDesktopWorkArea();
+      let dipTarget;
+      if (mode === 'reserved') {
+        dipTarget = {
+          x,
+          y: isTop ? (y + barHeight) : y,
+          width,
+          height: Math.max(120, height - barHeight)
+        };
+      } else if (mode === 'keep-top-reserved') {
+        const wa = display.workArea || display.bounds;
+        const topEdge = y + barHeight;
+        dipTarget = {
+          x: wa.x,
+          y: Math.max(wa.y, topEdge),
+          width: wa.width,
+          height: Math.max(120, (wa.y + wa.height) - Math.max(wa.y, topEdge))
+        };
+      } else {
+        dipTarget = { x, y, width, height };
+      }
+
+      const phys = toPhysRect(win, dipTarget);
+      flatRects.push(phys.x, phys.y, phys.x + phys.width, phys.y + phys.height);
     }
 
-    // 2. Secondary monitors work area reservation via Win32 AppBar API (physical px)
-    for (const display of displays) {
-      if (display.id === primary.id) continue;
-      const win = this.windows.get(display.id);
-      const hwnd = win ? this.getHwndString(win) : null;
-      if (!hwnd || !this.mediaController) continue;
-
-      const { x, y, width, height } = display.bounds;
-      const winY = isTop ? y : (y + height - barHeight);
-      const physAppBar = toPhysRect(win, { x, y: winY, width, height: barHeight });
-
-      if (mode === 'reserved') {
-        if (typeof this.mediaController.registerAppBar === 'function') {
-          this.mediaController.registerAppBar(hwnd, physAppBar.x, physAppBar.y, physAppBar.x + physAppBar.width, physAppBar.y + physAppBar.height, uEdge);
-        }
+    if (flatRects.length >= 4) {
+      if (typeof this.mediaController?.setDesktopWorkAreas === 'function') {
+        this.mediaController.setDesktopWorkAreas(flatRects);
       } else {
-        if (typeof this.mediaController.unregisterAppBar === 'function') {
-          this.mediaController.unregisterAppBar(hwnd);
-        }
+        this.setDesktopWorkArea(flatRects[0], flatRects[1], flatRects[2], flatRects[3]);
       }
     }
   }
@@ -1345,13 +1413,22 @@ class TaskbarManager {
   }
 
   // Native Windows Taskbar Manipulation (Shell_TrayWnd + Shell_SecondaryTrayWnd)
-  applyNativeTaskbarMode(mode) {
+  applyNativeTaskbarMode(mode, includeSecondary = true) {
     if (mode === 'keep') {
       this.restoreNativeTaskbar();
-    } else {
-      this.setNativeTaskbarVisible(false);
-      this.startWatchdog();
+      return;
     }
+    if (mode === 'auto-hide') {
+      this.stopWatchdog();
+      this.isNativeHidden = false;
+      this.isNativeAutoHidden = true;
+      this.writeRecoveryState(true, Boolean(this.workAreaBaseline?.wasAutoHide));
+      this.setNativeTaskbarAutoHide(true);
+      return;
+    }
+    this.isNativeAutoHidden = false;
+    this.setNativeTaskbarVisible(false, includeSecondary);
+    this.startWatchdog();
   }
 
   runInlinePs(ps, isSync = false, cb = null) {
@@ -1367,15 +1444,14 @@ class TaskbarManager {
     });
   }
 
-  setNativeTaskbarVisible(show) {
+  setNativeTaskbarVisible(show, includeSecondary = true) {
     this.isNativeHidden = !show;
-    this.writeRecoveryState(!show, !show);
-    if (this.mediaController && typeof this.mediaController.hideTaskbar === 'function' &&
-      this.mediaController.child && this.mediaController.child.stdin && !this.mediaController.child.stdin.destroyed) {
+    this.writeRecoveryState(!show, Boolean(this.workAreaBaseline?.wasAutoHide));
+    if (this.mediaController && typeof this.mediaController.hideTaskbar === 'function') {
       if (show) {
         this.mediaController.showTaskbar();
       } else {
-        this.mediaController.hideTaskbar();
+        this.mediaController.hideTaskbar(includeSecondary);
       }
       return;
     }
@@ -1383,19 +1459,44 @@ class TaskbarManager {
 
   setNativeTaskbarAutoHide(enable) {
     this.isNativeAutoHidden = Boolean(enable);
-    if (this.mediaController && typeof this.mediaController.setNativeTaskbarAutoHide === 'function' &&
-      this.mediaController.child && this.mediaController.child.stdin && !this.mediaController.child.stdin.destroyed) {
+    if (this.mediaController && typeof this.mediaController.setNativeTaskbarAutoHide === 'function') {
       this.mediaController.setNativeTaskbarAutoHide(enable);
     }
   }
 
   restoreNativeTaskbar() {
     this.stopWatchdog();
-    this.setNativeTaskbarVisible(true);
-    this.setNativeTaskbarAutoHide(false);
+    const hadChanges = this.isNativeHidden || this.isNativeAutoHidden;
     this.isNativeHidden = false;
     this.isNativeAutoHidden = false;
-    this.writeRecoveryState(false, false);
+    if (this.mediaController && this.mediaController.child && this.mediaController.child.stdin && !this.mediaController.child.stdin.destroyed) {
+      this.mediaController.showTaskbar();
+      if (hadChanges) {
+        this.mediaController.setNativeTaskbarAutoHide(false);
+      }
+    }
+    this.writeRecoveryState(false, false, null);
+  }
+
+  restoreForShutdown() {
+    if (this._suppressingShutdownRestore) return;
+    this._suppressingShutdownRestore = true;
+    try {
+      this.stopWatchdog();
+      try { this.mediaController?.clearDwmPreviews?.(); } catch (_) { }
+      const mcLive = Boolean(this.mediaController?.child && this.mediaController.child.stdin && !this.mediaController.child.stdin.destroyed);
+      if (mcLive) {
+        // Queue async restore via live PS child; do NOT prematurely clear recovery file before PS processes it
+        // (PS `quit` + StartSentinel restores & clears native-taskbar-recovery.json deterministically)
+        try { this.mediaController.restoreDesktopWorkArea(); } catch (_) { }
+        try { this.mediaController.showTaskbar(); } catch (_) { }
+        this.isNativeHidden = false;
+        this.isNativeAutoHidden = false;
+      } else if (this.isNativeHidden || this.isNativeAutoHidden) {
+        // PS child already gone: synchronous Win32 emergency restore
+        this.writeRecoveryState(false, false, null);
+      }
+    } catch (_) { }
   }
 
   registerProcessSafetyHooks() {
@@ -1403,17 +1504,7 @@ class TaskbarManager {
     this.registeredHooks = true;
 
     const safetyRestore = () => {
-      try {
-        this.stopWatchdog();
-        try { this.mediaController?.clearDwmPreviews?.(); } catch (_) { }
-        this.writeRecoveryState(false, false);
-        if (this.mediaController && typeof this.mediaController.restoreDesktopWorkArea === 'function') {
-          this.mediaController.restoreDesktopWorkArea();
-        }
-        if (this.mediaController && typeof this.mediaController.showTaskbar === 'function') {
-          this.mediaController.showTaskbar();
-        }
-      } catch { }
+      this.restoreForShutdown();
     };
 
     app.on('before-quit', safetyRestore);
@@ -1525,6 +1616,49 @@ class TaskbarManager {
         this.handleFullscreenChanged(info);
       });
 
+      bindMc('workarea-baseline', (baseline) => {
+        this.workAreaBaseline = baseline || null;
+        if (this.isNativeHidden || this.isNativeAutoHidden) {
+          this.writeRecoveryState(true, Boolean(baseline?.wasAutoHide), baseline);
+        }
+      });
+
+      bindMc('helper-ready', () => {
+        const tbCfg = this.settings?.customTaskbar || {};
+        if (!tbCfg.enabled) return;
+        const incSec = tbCfg.allDisplays !== false;
+        const nativeMode = tbCfg.nativeTaskbar || 'hide';
+        try { this.mediaController.requestWorkAreaBaseline(); } catch (_) { }
+        this.applyNativeTaskbarMode(nativeMode, incSec);
+        this._lastAppliedWorkAreaKey = null;
+        this.applyWorkAreaMode();
+      });
+
+      bindMc('shell-taskbar-recreated', () => {
+        const tbCfg = this.settings?.customTaskbar || {};
+        if (!tbCfg.enabled) return;
+        const incSec = tbCfg.allDisplays !== false;
+        const nativeMode = tbCfg.nativeTaskbar || 'hide';
+        const reassert = () => {
+          if (nativeMode !== 'keep') {
+            this.applyNativeTaskbarMode(nativeMode, incSec);
+          }
+          this._lastAppliedWorkAreaKey = null;
+          this.applyWorkAreaMode();
+          for (const [dId, w] of this.windows.entries()) {
+            if (w && !w.isDestroyed() && !this.lastFullscreenByDisplay.get(dId)) {
+              try { w.setAlwaysOnTop(true, 'status'); } catch (_) { }
+            }
+          }
+          if (typeof this.mediaController?.getSystemTrayApps === 'function') {
+            this.mediaController.getSystemTrayApps();
+          }
+        };
+        reassert();
+        setTimeout(reassert, 450);
+        setTimeout(reassert, 1200);
+      });
+
       bindMc('notifications-list', (list) => {
         this.broadcast('taskbar:notifications-updated', list || []);
       });
@@ -1551,15 +1685,18 @@ class TaskbarManager {
         }, 10000);
       }
 
-      // Initial query
+      // Initial baseline + queries
       setTimeout(() => {
+        if (typeof this.mediaController.requestWorkAreaBaseline === 'function') {
+          this.mediaController.requestWorkAreaBaseline();
+        }
         if (typeof this.mediaController.getRunningWindows === 'function') {
           this.mediaController.getRunningWindows();
         }
         if (typeof this.mediaController.getSystemTrayApps === 'function') {
           this.mediaController.getSystemTrayApps();
         }
-      }, 400);
+      }, 250);
     }
 
     if (this.timerManager && typeof this.timerManager.on === 'function') {
@@ -1593,14 +1730,19 @@ class TaskbarManager {
         try {
           win.setAlwaysOnTop(false);
           this.setWinIgnoreMouse(win, displayId, true);
+          win.hide();
         } catch (_) { }
         this.doConceal(displayId);
       } else {
         try {
-          win.setAlwaysOnTop(true, 'status');
+          const tbCfg = this.settings.customTaskbar || {};
+          if (tbCfg.enabled) {
+            win.showInactive();
+            win.setAlwaysOnTop(true, 'status');
+          }
         } catch (_) { }
         const tbCfg = this.settings.customTaskbar || {};
-        if (tbCfg.autoHide === false) {
+        if (tbCfg.enabled && tbCfg.autoHide === false) {
           this.revealTaskbar(displayId);
         } else {
           this.applyDisplayGlass(displayId);
@@ -1819,6 +1961,7 @@ class TaskbarManager {
       const dId = this.getDisplayIdForWindow(win);
       if (dId !== null) {
         this.readyDisplays.add(dId);
+        this.loadedDisplays.add(dId);
       }
       if (this._pendingNativeHideTimer) {
         clearTimeout(this._pendingNativeHideTimer);
@@ -1826,7 +1969,9 @@ class TaskbarManager {
       }
       const tbCfg = this.settings?.customTaskbar || {};
       if (tbCfg.enabled) {
-        this.applyNativeTaskbarMode(tbCfg.nativeTaskbar || 'hide');
+        this.applyNativeTaskbarMode(tbCfg.nativeTaskbar || 'hide', tbCfg.allDisplays !== false);
+        this._lastAppliedWorkAreaKey = null;
+        this.applyWorkAreaMode();
       }
     });
     ipcMain.handle('taskbar:sync-dwm-previews', async (event, slots) => {
@@ -2209,7 +2354,10 @@ class TaskbarManager {
     });
 
     ipcMain.handle('taskbar:toggle-native', (_event, mode) => {
-      this.applyNativeTaskbarMode(mode);
+      const tbCfg = this.settings?.customTaskbar || {};
+      this.applyNativeTaskbarMode(mode, tbCfg.allDisplays !== false);
+      this._lastAppliedWorkAreaKey = null;
+      this.applyWorkAreaMode();
       return true;
     });
     ipcMain.handle('taskbar:open-notch', () => {

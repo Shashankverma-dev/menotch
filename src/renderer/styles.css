@@ -309,31 +309,31 @@ body[data-theme="liquid-glass"],
   --lg-blur: 38px;
   --lg-rim: 0.75;
   --lg-alpha: 0.68;
-  --theme-notch-bg: rgba(16, 19, 25, 0.78);
-  --theme-expanded-bg: rgba(16, 19, 25, 0.76);
+  --theme-notch-bg: rgba(12, 16, 23, 0.78);
+  --theme-expanded-bg: rgba(12, 16, 23, 0.82);
   --theme-accent: #0a84ff;
   --theme-accent-glow: rgba(255, 255, 255, 0.16);
-  --theme-border: rgba(255, 255, 255, 0.16);
-  --theme-border-highlight: rgba(255, 255, 255, 0.30);
-  --theme-card-bg: rgba(255, 255, 255, 0.075);
-  --theme-card-hover: rgba(255, 255, 255, 0.125);
-  --theme-text-main: #f5f7fa;
-  --theme-text-secondary: rgba(241, 245, 249, 0.80);
-  --theme-text-muted: rgba(203, 213, 225, 0.70);
-  --ui-text-main: #f5f7fa;
-  --ui-text-secondary: rgba(241, 245, 249, 0.80);
-  --ui-text-muted: rgba(203, 213, 225, 0.70);
-  --ui-surface-plate: rgba(255, 255, 255, 0.075);
-  --ui-surface-plate-hover: rgba(255, 255, 255, 0.125);
-  --ui-border-subtle: rgba(255, 255, 255, 0.11);
+  --theme-border: rgba(255, 255, 255, 0.14);
+  --theme-border-highlight: rgba(255, 255, 255, 0.28);
+  --theme-card-bg: rgba(255, 255, 255, 0.068);
+  --theme-card-hover: rgba(255, 255, 255, 0.115);
+  --theme-text-main: #ffffff;
+  --theme-text-secondary: rgba(241, 245, 249, 0.84);
+  --theme-text-muted: rgba(203, 213, 225, 0.74);
+  --ui-text-main: #ffffff;
+  --ui-text-secondary: rgba(241, 245, 249, 0.84);
+  --ui-text-muted: rgba(203, 213, 225, 0.74);
+  --ui-surface-plate: rgba(255, 255, 255, 0.068);
+  --ui-surface-plate-hover: rgba(255, 255, 255, 0.115);
+  --ui-border-subtle: rgba(255, 255, 255, 0.10);
   --ui-border-control: rgba(255, 255, 255, 0.16);
-  --theme-dock-bg: rgba(255, 255, 255, 0.10);
-  --theme-dock-border: rgba(255, 255, 255, 0.18);
+  --theme-dock-bg: rgba(255, 255, 255, 0.09);
+  --theme-dock-border: rgba(255, 255, 255, 0.16);
   --theme-active-dock-bg: rgba(255, 255, 255, 0.92);
   --theme-active-dock-fg: #0b1322;
-  --theme-slider-bg: rgba(255, 255, 255, 0.14);
+  --theme-slider-bg: rgba(255, 255, 255, 0.16);
   --theme-slider-thumb: #ffffff;
-  --theme-expanded-shadow: drop-shadow(0 8px 20px rgba(0, 0, 0, 0.24));
+  --theme-expanded-shadow: drop-shadow(0 14px 32px rgba(0, 0, 0, 0.36));
 }
 
 .notch-container[data-theme="liquid-glass"][data-liquid-finish="tinted"] {
@@ -410,8 +410,6 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"],
   -webkit-backdrop-filter: none !important;
 }
 
-.notch-container.has-rdev-glass .notch-ambient-glow,
-.notch-container.has-rdev-glass .notch-edge-light-path,
 .notch-container.has-rdev-glass .orb-floating-shadow,
 .notch-container.has-rdev-glass .cosmo-body-wrapper,
 .notch-container.has-rdev-glass .orb-signal-ring {
@@ -499,12 +497,12 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"],
 }
 
 .notch-container.has-rdev-glass .collapsed-pill {
-  padding: 0 12px !important;
+  padding: 0 13px !important;
   gap: 8px;
 }
 
 .notch-container.has-rdev-glass .expanded-dashboard {
-  padding: 8px 14px 12px 14px !important;
+  padding: 8px 16px 12px 16px !important;
   gap: 8px;
   border-radius: inherit !important;
 }
@@ -512,9 +510,9 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"],
 .notch-container.has-rdev-glass .apple-card,
 .notch-container.has-rdev-glass .vcard,
 .notch-container.has-rdev-glass .home-card-2x2 {
-  background: var(--ui-surface-plate, rgba(255, 255, 255, 0.075)) !important;
-  border: 1px solid var(--ui-border-subtle, rgba(255, 255, 255, 0.11)) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  background: var(--ui-surface-plate, rgba(255, 255, 255, 0.068)) !important;
+  border: 1px solid var(--ui-border-subtle, rgba(255, 255, 255, 0.10)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
 }
 
 .notch-container.has-rdev-glass .apple-card:hover,
@@ -543,7 +541,7 @@ body .notch-container.has-rdev-glass #notchBgPath {
 }
 
 body .notch-container.has-rdev-glass #notchBaseBorderPath {
-  stroke: rgba(255, 255, 255, 0.24) !important;
+  stroke: rgba(255, 255, 255, 0.14) !important;
   stroke-width: 1px !important;
   opacity: 1 !important;
 }
@@ -577,7 +575,7 @@ body .notch-container.has-rdev-glass[data-liquid-finish="pearl"] #notchBaseBorde
 
 .notch-container.has-rdev-glass:not([data-liquid-finish="pearl"]) .collapsed-pill,
 .notch-container.has-rdev-glass:not([data-liquid-finish="pearl"]) .expanded-dashboard {
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.56);
 }
 
 .notch-container.has-rdev-glass.style-island>.mn-lg-mount,
@@ -703,9 +701,9 @@ body {
 :root {
   --edge-color: #38bdf8;
   --edge-glow-color: rgba(56, 189, 248, 0.4);
-  --edge-width: 1.5px;
-  --edge-speed: 3.2s;
-  --dash-len: 85px;
+  --edge-width: 1.15px;
+  --edge-speed: 5.4s;
+  --dash-len: 72px;
   --path-len: 1100px;
   --gap-len: 1200px;
 }
@@ -723,14 +721,25 @@ body {
 
 /* Background light / ambient glow completely disabled */
 #notchAmbientGlow,
-.notch-ambient-glow,
-.notch-container.mode-music .notch-ambient-glow {
-  display: none !important;
+.notch-ambient-glow {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.35s ease;
+  background: radial-gradient(ellipse at 26% 32%, var(--music-tint, rgba(56, 189, 248, 0.18)), transparent 68%);
+  z-index: 1;
+}
+
+.notch-container.expanded.tab-music-active.is-playing:not(.transition-active):not([data-liquid-finish="pearl"]) #notchAmbientGlow {
+  opacity: 0.16;
+}
+
+body[data-theme="silver"] #notchAmbientGlow,
+.notch-container.collapsed #notchAmbientGlow {
   opacity: 0 !important;
-  visibility: hidden !important;
-  pointer-events: none !important;
-  background: none !important;
-  filter: none !important;
+  display: none !important;
 }
 
 .notch-bg-path {
@@ -780,12 +789,13 @@ body {
 .notch-edge-light-path {
   display: none;
   stroke: var(--edge-color, #38bdf8) !important;
-  stroke-width: var(--edge-width, 1.5px) !important;
+  stroke-width: var(--edge-width, 1.15px) !important;
   stroke-linecap: round;
   stroke-linejoin: round;
-  filter: none !important;
-  will-change: stroke-dashoffset;
-  transition: stroke 0.25s ease, stroke-width 0.15s ease;
+  opacity: 0.54;
+  filter: url(#notchEdgeFeather) !important;
+  will-change: stroke-dashoffset, opacity;
+  transition: stroke 0.28s ease, stroke-width 0.18s ease, opacity 0.25s ease;
 }
 
 /* Download Edge Light Suppressed (Apple Matte Live Activity: Zero Glowing Perimeter Lines) */
@@ -825,25 +835,30 @@ body.app-idle .notch-container.collapsed:not(.mode-notification):not(.mode-downl
   contain: layout style;
 }
 
-/* Edge light active states (Only in resting collapsed mode, strictly suppressed in music/utility modes) */
-.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded).edgelight-runner .notch-edge-light-path,
-.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded).edgelight-solid .notch-edge-light-path,
-.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded).edgelight-pulse .notch-edge-light-path,
-.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded).edgelight-rainbow .notch-edge-light-path,
-.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded).edge-mode-runner .notch-edge-light-path,
-.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded).edge-mode-solid .notch-edge-light-path,
-.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded).edge-mode-pulse .notch-edge-light-path,
-.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded).edge-mode-rainbow .notch-edge-light-path {
+/* Refined Edge Light active states (Quiet hairline accent strictly in resting collapsed mode) */
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edgelight-shimmer .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edgelight-runner .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edgelight-solid .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edgelight-pulse .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edgelight-rainbow .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edge-mode-shimmer .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edge-mode-runner .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edge-mode-solid .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edge-mode-pulse .notch-edge-light-path,
+.notch-container.collapsed:not(.has-utility-mode):not(.mode-music):not(.expanded):not(.transition-active).edge-mode-rainbow .notch-edge-light-path {
   display: block !important;
   stroke: var(--edge-color, #38bdf8) !important;
-  stroke-width: var(--edge-width, 1.5px) !important;
+  stroke-width: var(--edge-width, 1.15px) !important;
 }
 
-/* 1. Edge Light Mode: Traveling Runner (Closed-loop perimeter laser beam) */
+/* 1. Subtle Shimmer Glint (Silky slow perimeter catchlight, restrained alpha) */
+.notch-container.edgelight-shimmer .notch-edge-light-path,
+.notch-container.edge-mode-shimmer .notch-edge-light-path,
 .notch-container.edgelight-runner .notch-edge-light-path,
 .notch-container.edge-mode-runner .notch-edge-light-path {
-  stroke-dasharray: var(--dash-len, 85px) var(--gap-len, 400px);
-  animation: edge-runner-sweep var(--edge-speed, 3.2s) linear infinite;
+  stroke-dasharray: var(--dash-len, 72px) var(--gap-len, 420px);
+  opacity: 0.60;
+  animation: edge-runner-sweep var(--edge-speed, 5.4s) linear infinite;
 }
 
 @keyframes edge-runner-sweep {
@@ -856,34 +871,33 @@ body.app-idle .notch-container.collapsed:not(.mode-notification):not(.mode-downl
   }
 }
 
-/* 2. Edge Light Mode: Solid Outline (Clean thin contour like Image 4 & 5) */
+/* 2. Hairline Accent (Static crisp 1px anodized accent) */
 .notch-container.edgelight-solid .notch-edge-light-path,
 .notch-container.edge-mode-solid .notch-edge-light-path {
   stroke-dasharray: none !important;
   stroke-dashoffset: 0 !important;
   animation: none !important;
-  opacity: 0.95;
+  filter: none !important;
+  opacity: 0.44;
 }
 
-/* 3. Edge Light Mode: Pulse Wave */
+/* 3. Ambient Glow Breath (Calm low-contrast breathing without stroke jumps) */
 .notch-container.edgelight-pulse .notch-edge-light-path,
 .notch-container.edge-mode-pulse .notch-edge-light-path {
   stroke-dasharray: none !important;
   stroke-dashoffset: 0 !important;
-  animation: edge-pulse-wave var(--edge-speed, 3.2s) ease-in-out infinite;
+  animation: edge-pulse-wave var(--edge-speed, 4.2s) ease-in-out infinite;
 }
 
 @keyframes edge-pulse-wave {
 
   0%,
   100% {
-    opacity: 0.25;
-    stroke-width: var(--edge-width, 1.5px);
+    opacity: 0.22;
   }
 
   50% {
-    opacity: 1.0;
-    stroke-width: calc(var(--edge-width, 1.5px) + 0.5px);
+    opacity: 0.56;
   }
 }
 
@@ -1738,69 +1752,65 @@ body.vis-hidden-active .notch-line-bezel-beam {
 @keyframes notchDashEnter {
   0% {
     opacity: 0;
-    transform: translateY(-6px) scale(0.95);
+    transform: translateY(-4px);
   }
   100% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 @keyframes notchDashExit {
   0% {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
   100% {
     opacity: 0;
-    transform: translateY(-4px) scale(0.96);
+    transform: translateY(-3px);
   }
 }
 
 @keyframes notchPillEnter {
   0% {
     opacity: 0;
-    transform: scale(0.92);
   }
   100% {
     opacity: 1;
-    transform: scale(1);
   }
 }
 
 @keyframes notchPillExit {
   0% {
     opacity: 1;
-    transform: scale(1);
   }
   100% {
     opacity: 0;
-    transform: scale(0.94);
   }
 }
 
-/* Phase 1: Opening (0-240ms) */
+/* Phase 1: Opening */
 .notch-container.transition-active.is-opening .collapsed-pill {
-  animation: notchPillExit 0.11s cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
+  animation: notchPillExit var(--anim-pill-exit, 0.085s) cubic-bezier(0.22, 1, 0.36, 1) forwards !important;
   pointer-events: none !important;
 }
 
 .notch-container.transition-active.is-opening .expanded-dashboard {
   visibility: visible !important;
   pointer-events: auto !important;
-  animation: notchDashEnter 0.21s cubic-bezier(0.16, 1, 0.3, 1) both !important;
+  animation: notchDashEnter var(--anim-dash-enter, 0.18s) cubic-bezier(0.16, 1, 0.3, 1) 0.02s both !important;
 }
 
-/* Phase 2: Closing (0-220ms) */
+/* Phase 2: Closing */
 .notch-container.transition-active.is-closing .expanded-dashboard {
   pointer-events: none !important;
-  animation: notchDashExit 0.11s ease-out forwards !important;
+  animation: notchDashExit var(--anim-dash-exit, 0.095s) ease-out forwards !important;
 }
 
 .notch-container.transition-active.is-closing .collapsed-pill {
   visibility: visible !important;
   pointer-events: auto !important;
-  animation: notchPillEnter 0.17s cubic-bezier(0.16, 1, 0.3, 1) 0.04s both !important;
+  animation: notchPillEnter var(--anim-pill-enter, 0.14s) cubic-bezier(0.16, 1, 0.3, 1) 0.03s both !important;
 }
 
 .notch-container.collapsed .desktop-pet-stage {
@@ -2357,9 +2367,9 @@ body.vis-hidden-active .notch-line-bezel-beam {
 .resting-clock {
   font-family: var(--font-stack);
   font-size: 12px;
-  font-weight: 500;
-  color: var(--ui-text-main, #f5f7fa);
-  letter-spacing: -0.15px;
+  font-weight: 600;
+  color: var(--ui-text-main, #ffffff);
+  letter-spacing: -0.015em;
   font-variant-numeric: tabular-nums;
   user-select: none;
   white-space: nowrap;
@@ -2379,9 +2389,9 @@ body.vis-hidden-active .notch-line-bezel-beam {
 .resting-weather-temp {
   font-family: var(--font-stack);
   font-size: 11.5px;
-  font-weight: 500;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--ui-text-secondary, rgba(241, 245, 249, 0.80));
+  color: var(--ui-text-secondary, rgba(241, 245, 249, 0.86));
   line-height: 1;
 }
 
@@ -2909,17 +2919,17 @@ body.vis-hidden-active .notch-line-bezel-beam {
 .pill-music-title {
   font-size: 12px;
   font-weight: 600;
-  color: #efede8;
+  color: var(--ui-text-main, #ffffff);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   flex-shrink: 0;
   max-width: 190px;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.015em;
 }
 
 .pill-music-dot {
-  color: rgba(239, 237, 232, 0.4);
+  color: var(--ui-text-muted, rgba(226, 232, 240, 0.45));
   font-size: 10px;
   flex-shrink: 0;
   user-select: none;
@@ -2927,7 +2937,8 @@ body.vis-hidden-active .notch-line-bezel-beam {
 
 .pill-music-artist {
   font-size: 11px;
-  color: #8e8e93;
+  font-weight: 500;
+  color: var(--ui-text-secondary, rgba(226, 232, 240, 0.76));
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3582,32 +3593,32 @@ body.vis-hidden-active .notch-line-bezel-beam {
   user-select: none;
 }
 
-/* Staged Sequence: Phase 1 (Appear ~70ms) + Smooth Reveal */
+/* Staged Sequence: Phase 1 (Appear) + Smooth Reveal without overshoot */
 .notch-container.mode-notification.notif-stage-appear .notif-content-col,
 .notch-container.mode-notification.notif-stage-appear .notif-action-box,
 .notch-container.mode-notification.notif-stage-appear .notif-badge-box {
   opacity: 0;
-  transform: scale(0.86);
+  transform: scale(0.94);
   pointer-events: none !important;
 }
 
-/* Staged Sequence: Phase 2 (Expanded ~250ms) - Widen and reveal */
+/* Staged Sequence: Phase 2 (Expanded) - Brief ease-out reveal */
 .notch-container.mode-notification.notif-stage-expanded .notif-badge-box {
-  animation: notifBadgePop 0.36s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  animation: notifBadgePop 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .notch-container.mode-notification.notif-stage-expanded .notif-content-col {
-  animation: notifTextReveal 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  animation: notifTextReveal 0.19s cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
 .notch-container.mode-notification.notif-stage-expanded .notif-action-box {
-  animation: notifBtnReveal 0.25s ease 0.04s both;
+  animation: notifBtnReveal 0.16s ease 0.02s both;
 }
 
 @keyframes notifBtnReveal {
   0% {
     opacity: 0;
-    transform: scale(0.85);
+    transform: scale(0.92);
   }
 
   100% {
@@ -3616,26 +3627,77 @@ body.vis-hidden-active .notch-line-bezel-beam {
   }
 }
 
-/* App Icon Badge Squircle (Clean Matte Frosted Glass 28x28px Squircle) */
+/* App Icon Squircle (System) & Circular Monogram Avatar (Communication) */
 .notif-badge-box {
-  width: 28px !important;
-  height: 28px !important;
-  min-width: 28px !important;
-  min-height: 28px !important;
-  border-radius: 8px !important;
+  position: relative !important;
+  width: 30px !important;
+  height: 30px !important;
+  min-width: 30px !important;
+  min-height: 30px !important;
+  border-radius: 9px !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
   flex-shrink: 0 !important;
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35) !important;
+  background: rgba(255, 255, 255, 0.10) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25) !important;
   box-sizing: border-box !important;
+}
+
+.notif-badge-box.is-comm {
+  border-radius: 50% !important;
+  font-weight: 700 !important;
+  font-size: 12.5px !important;
+  color: #ffffff !important;
+}
+
+.notif-badge-appcorner {
+  position: absolute !important;
+  right: -2px !important;
+  bottom: -2px !important;
+  width: 14px !important;
+  height: 14px !important;
+  border-radius: 50% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  border: 1.5px solid rgba(10, 14, 22, 0.92) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35) !important;
+  color: #ffffff !important;
+}
+
+.notif-badge-appcorner svg {
+  width: 8px !important;
+  height: 8px !important;
+}
+
+.notif-badge-appcorner.hidden {
+  display: none !important;
+}
+
+.notif-repeat-pill {
+  font-family: var(--font-stack) !important;
+  font-size: 9.5px !important;
+  font-weight: 700 !important;
+  padding: 0 5px !important;
+  height: 15px !important;
+  border-radius: 8px !important;
+  background: rgba(255, 255, 255, 0.16) !important;
+  color: var(--ui-text-main, #ffffff) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  flex-shrink: 0 !important;
+}
+
+.notif-repeat-pill.hidden {
+  display: none !important;
 }
 
 @keyframes notifBadgePop {
   0% {
-    transform: scale(0.65);
+    transform: scale(0.88);
     opacity: 0;
   }
 
@@ -3705,10 +3767,9 @@ body.vis-hidden-active .notch-line-bezel-beam {
 
 .notif-app-name {
   font-family: var(--font-stack) !important;
-  font-size: 10.5px !important;
+  font-size: 11px !important;
   font-weight: 600 !important;
-  text-transform: uppercase !important;
-  letter-spacing: 0.45px !important;
+  letter-spacing: -0.05px !important;
   color: var(--ui-text-secondary, rgba(241, 245, 249, 0.78)) !important;
   flex-shrink: 0 !important;
   line-height: 1 !important;
@@ -13918,25 +13979,24 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 9px;
-  background: rgba(255, 255, 255, 0.04) !important;
-  backdrop-filter: blur(24px) saturate(150%) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(150%) !important;
-  border: 1px solid rgba(255, 255, 255, 0.075) !important;
+  gap: 10px;
+  background: var(--ui-surface-plate, rgba(255, 255, 255, 0.068)) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid var(--ui-border-subtle, rgba(255, 255, 255, 0.09)) !important;
   border-radius: 12px !important;
-  padding: 6px 10px !important;
+  padding: 7px 11px !important;
   box-sizing: border-box;
   cursor: pointer;
-  transition: transform 0.18s cubic-bezier(0.16, 1, 0.3, 1), background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, opacity 0.22s ease !important;
-  will-change: transform, opacity;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease !important;
   min-height: 48px;
 }
 
 .np-notif-card:hover {
-  background: rgba(255, 255, 255, 0.075) !important;
-  border-color: rgba(255, 255, 255, 0.15) !important;
-  transform: translateY(-1px) !important;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  background: var(--ui-surface-plate-hover, rgba(255, 255, 255, 0.115)) !important;
+  border-color: var(--ui-border-control, rgba(255, 255, 255, 0.16)) !important;
+  transform: none !important;
+  box-shadow: none !important;
 }
 
 .np-notif-card:active {
@@ -13961,19 +14021,29 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
 }
 
 .np-notif-icon-box {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  position: relative;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: rgba(255, 255, 255, 0.88);
+  color: rgba(255, 255, 255, 0.92);
   flex-shrink: 0;
-  background: rgba(255, 255, 255, 0.05) !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
   box-shadow: none !important;
-  overflow: hidden;
-  transition: background 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  overflow: visible;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.np-notif-icon-box.is-comm,
+.np-notif-icon-box.is-comm .np-notif-initials {
+  border-radius: 50%;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffffff !important;
+  letter-spacing: 0.2px;
 }
 
 .np-notif-card:hover .np-notif-icon-box {
@@ -14223,50 +14293,86 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
   height: 254px !important;
 }
 
-/* 2. Top Navigation Dock Bar (Ref Image 2: centered icons + right circular glass palette button) */
+/* 2. Cleaned Apple Top Navigation Bar */
 .notchpixel-top-dock {
   height: 30px !important;
-  padding: 2px 38px 4px 10px !important;
+  padding: 2px 6px 4px 6px !important;
   margin-bottom: 4px !important;
-  justify-content: center !important;
+  justify-content: space-between !important;
   border-bottom: none !important;
 }
 
 .np-dock-left {
   display: flex !important;
   align-items: center !important;
-  justify-content: center !important;
-  gap: 3px !important;
-  width: 100% !important;
+  justify-content: flex-start !important;
+  gap: 5px !important;
+  width: auto !important;
 }
 
-.np-dock-palette-btn {
-  position: absolute !important;
-  right: 8px !important;
-  top: 2px !important;
-  width: 24px !important;
+.np-dock-right {
+  display: flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  flex-shrink: 0 !important;
+}
+
+.np-dock-btn.is-secondary-dock:not(.active) {
+  display: none !important;
+}
+
+.np-dock-palette-btn,
+.np-dock-utility-btn {
+  position: relative !important;
+  right: auto !important;
+  top: auto !important;
+  width: 26px !important;
   height: 24px !important;
-  border-radius: 50% !important;
+  border-radius: 8px !important;
   background: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  color: rgba(255, 255, 255, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: var(--ui-text-secondary, rgba(241, 245, 249, 0.82)) !important;
   padding: 0 !important;
 }
 
-.np-dock-palette-btn:hover {
+.np-dock-palette-btn:hover,
+.np-dock-utility-btn:hover {
   background: rgba(255, 255, 255, 0.16) !important;
-  color: #ffffff !important;
+  color: var(--ui-text-main, #ffffff) !important;
 }
 
 .np-dock-btn {
-  width: 26px !important;
+  width: 30px !important;
   height: 24px !important;
-  border-radius: 7px !important;
+  border-radius: 8px !important;
+  padding: 0 !important;
+}
+
+.np-dock-btn.active {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: var(--ui-text-main, #ffffff) !important;
+}
+
+body[data-theme="silver"] .np-dock-btn.active,
+body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .np-dock-btn.active {
+  background: rgba(15, 23, 42, 0.10) !important;
+  color: #0f172a !important;
+}
+
+.np-dock-btn.active .np-dock-dot {
+  opacity: 0 !important;
+}
+
+#npDockBtnMusic.is-bg-playing:not(.active) .np-dock-dot {
+  opacity: 1 !important;
+  transform: scale(1) !important;
+  bottom: 1.5px !important;
+  background: var(--theme-accent, #38bdf8) !important;
 }
 
 .np-dock-btn svg {
-  width: 13.5px !important;
-  height: 13.5px !important;
+  width: 14px !important;
+  height: 14px !important;
   transition: transform 0.15s cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
@@ -14274,14 +14380,14 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
   transform: none !important;
 }
 
-/* 3. Reference Image 2: NotchPixel Music Player Standard */
+/* 3. Refined Apple Media Stage */
 .np-music-stage {
   display: flex !important;
   flex-direction: column !important;
   justify-content: space-between !important;
   width: 100% !important;
   height: 100% !important;
-  padding: 6px 22px 14px 22px !important;
+  padding: 6px 18px 12px 18px !important;
   box-sizing: border-box !important;
 }
 
@@ -14290,40 +14396,40 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
   align-items: center !important;
   justify-content: space-between !important;
   width: 100% !important;
-  height: 68px !important;
+  height: 74px !important;
   gap: 14px !important;
 }
 
 .np-music-art-wrapper {
   position: relative !important;
-  width: 66px !important;
-  height: 66px !important;
+  width: 72px !important;
+  height: 72px !important;
   flex-shrink: 0 !important;
 }
 
 .np-music-art {
-  width: 66px !important;
-  height: 66px !important;
-  border-radius: 14px !important;
+  width: 72px !important;
+  height: 72px !important;
+  border-radius: 16px !important;
   object-fit: cover !important;
   background: rgba(255, 255, 255, 0.08) !important;
   border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32) !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34) !important;
 }
 
 .np-music-badge {
   position: absolute !important;
-  bottom: -4px !important;
-  right: -4px !important;
-  width: 22px !important;
-  height: 22px !important;
-  border-radius: 7px !important;
-  background: #e879a8 !important;
+  bottom: -3px !important;
+  right: -3px !important;
+  width: 21px !important;
+  height: 21px !important;
+  border-radius: 50% !important;
+  background: var(--theme-accent, #e879a8) !important;
   color: #0f172a !important;
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
-  border: 2px solid rgba(15, 23, 42, 0.90) !important;
+  border: 2px solid rgba(10, 14, 22, 0.92) !important;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35) !important;
 }
 
@@ -14333,46 +14439,46 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
   display: flex !important;
   flex-direction: column !important;
   justify-content: center !important;
-  margin-right: 6px !important;
+  margin-right: 4px !important;
 }
 
 .np-music-title {
   font-size: 16px !important;
-  font-weight: 700 !important;
+  font-weight: 600 !important;
   color: var(--ui-text-main, #ffffff) !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
   line-height: 1.25 !important;
   padding-top: 1px !important;
-  letter-spacing: -0.25px !important;
+  letter-spacing: -0.02em !important;
 }
 
 .np-music-artist {
-  font-size: 12.5px !important;
+  font-size: 13px !important;
   font-weight: 500 !important;
-  color: rgba(244, 182, 206, 0.92) !important;
+  color: var(--ui-text-secondary, rgba(241, 245, 249, 0.80)) !important;
   white-space: nowrap !important;
   overflow: hidden !important;
   text-overflow: ellipsis !important;
-  margin-top: 2px !important;
-  letter-spacing: -0.05px !important;
+  margin-top: 3px !important;
+  letter-spacing: -0.01em !important;
 }
 
 #npWavePlayedPath {
-  stroke: #f472b6 !important;
+  stroke: var(--theme-accent, #f472b6) !important;
 }
 
 .np-music-controls {
   display: flex !important;
   align-items: center !important;
-  gap: 14px !important;
+  gap: 8px !important;
   flex-shrink: 0 !important;
 }
 
 .np-ctrl-btn {
-  width: 28px !important;
-  height: 28px !important;
+  width: 30px !important;
+  height: 30px !important;
   border-radius: 50% !important;
   border: none !important;
   background: transparent !important;
@@ -14382,13 +14488,14 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
   justify-content: center !important;
   cursor: pointer !important;
   opacity: 0.88 !important;
-  transition: transform 0.16s var(--ease-apple-spring), opacity 0.16s ease !important;
+  transition: transform 0.14s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease, background 0.14s ease !important;
   padding: 0 !important;
 }
 
 .np-ctrl-btn:hover {
   opacity: 1 !important;
-  transform: scale(1.12) !important;
+  background: rgba(255, 255, 255, 0.10) !important;
+  transform: scale(1.06) !important;
 }
 
 .np-ctrl-btn:active {
@@ -14396,11 +14503,15 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
 }
 
 .np-ctrl-btn.np-play-btn {
-  width: 32px !important;
-  height: 32px !important;
-  background: transparent !important;
+  width: 36px !important;
+  height: 36px !important;
+  background: rgba(255, 255, 255, 0.14) !important;
   color: var(--ui-text-main, #ffffff) !important;
   opacity: 1 !important;
+}
+
+.np-ctrl-btn.np-play-btn:hover {
+  background: rgba(255, 255, 255, 0.22) !important;
 }
 
 .np-music-scrubber-row {
@@ -15493,15 +15604,25 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .np-vol-fill {
 }
 
 body[data-theme="silver"] .np-dock-palette-btn,
-body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .np-dock-palette-btn {
+body[data-theme="silver"] .np-dock-utility-btn,
+body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .np-dock-palette-btn,
+body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .np-dock-utility-btn {
   background: rgba(15, 23, 42, 0.07) !important;
   border-color: rgba(15, 23, 42, 0.16) !important;
   color: #0f172a !important;
 }
 
 body[data-theme="silver"] .np-dock-palette-btn:hover,
-body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .np-dock-palette-btn:hover {
+body[data-theme="silver"] .np-dock-utility-btn:hover,
+body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .np-dock-palette-btn:hover,
+body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .np-dock-utility-btn:hover {
   background: rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+body[data-theme="silver"] .notif-repeat-pill,
+body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-repeat-pill {
+  background: rgba(15, 23, 42, 0.12) !important;
   color: #0f172a !important;
 }
 

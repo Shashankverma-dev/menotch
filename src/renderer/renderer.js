@@ -666,6 +666,27 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateNotchContour(true, curTarget.w, curTarget.h);
     syncNotchGlassEngine(activeSettings);
     syncSettledGlassGeometry(true, curTarget.w, curTarget.h);
+    if (isExpanded) {
+      const activeBtn = document.querySelector('.nav-btn.active');
+      if (activeBtn && typeof updateSliderPosition === 'function') updateSliderPosition(activeBtn);
+      if (typeof updateNotchPixelWaveScrubber === 'function') {
+        updateNotchPixelWaveScrubber(lastScrubberProgressPct, waveMotionPhase);
+      }
+    }
+  }
+
+  function resolveMotionTimings(settings) {
+    const cfg = settings || activeSettings || {};
+    const mStyle = cfg.motionStyle || 'smooth';
+    if (mStyle === 'reduced' || cfg.petAppearance?.animationsEnabled === false || prefersReducedMotion()) {
+      return { reduced: true, expandMs: 0, collapseMs: 0, notifMs: 0 };
+    }
+    if (mStyle === 'snappy') {
+      return { reduced: false, expandMs: 145, collapseMs: 125, notifMs: 140 };
+    }
+    const exp = Math.max(120, Math.min(320, Number(cfg.expandDurationMs || 210)));
+    const col = Math.max(110, Math.min(280, Number(cfg.collapseDurationMs || 175)));
+    return { reduced: false, expandMs: exp, collapseMs: col, notifMs: 185 };
   }
 
   let transitionState = null;
@@ -676,9 +697,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       window.notch.setExpandedDimensions(target.w, target.h);
     }
 
-    const animDisabled = activeSettings?.petAppearance?.animationsEnabled === false;
-    // Respect Windows Reduced Motion or disabled animations
-    if (prefersReducedMotion() || animDisabled) {
+    const motion = resolveMotionTimings(activeSettings);
+    // Respect Windows Reduced Motion or 'reduced' motion style
+    if (motion.reduced) {
       if (animFrameId) {
         cancelAnimationFrame(animFrameId);
         animFrameId = null;
@@ -702,10 +723,21 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     const fromExpanded = (currentH > 80 || notchContainer?.classList.contains('is-opening') || notchFsmState === 'EXPANDED' || notchFsmState === 'EXPANDING');
     const durationMs = isExpanded
-      ? Math.max(120, Math.min(340, Number(activeSettings?.expandDurationMs || 210)))
+      ? motion.expandMs
       : (currentNotchMode === 'notification' || currentNotchMode === 'download')
-        ? 190
-        : Math.max(110, Math.min(300, Number(activeSettings?.collapseDurationMs || 175)));
+        ? motion.notifMs
+        : motion.collapseMs;
+
+    if (notchContainer) {
+      const dashEnterSec = ((durationMs * 0.85) / 1000).toFixed(3) + 's';
+      const dashExitSec = ((motion.collapseMs * 0.55) / 1000).toFixed(3) + 's';
+      const pillEnterSec = ((motion.collapseMs * 0.78) / 1000).toFixed(3) + 's';
+      const pillExitSec = ((durationMs * 0.42) / 1000).toFixed(3) + 's';
+      notchContainer.style.setProperty('--anim-dash-enter', dashEnterSec);
+      notchContainer.style.setProperty('--anim-dash-exit', dashExitSec);
+      notchContainer.style.setProperty('--anim-pill-enter', pillEnterSec);
+      notchContainer.style.setProperty('--anim-pill-exit', pillExitSec);
+    }
 
     setNotchFsmState(
       isExpanded || currentNotchMode === 'notification' || currentNotchMode === 'download'
@@ -1145,7 +1177,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (nextExpanded) {
         // Yield any active transient notification cleanly when user expands the Notch
         if (currentNotchMode === 'notification') {
-          clearAllNotifTimers();
+          if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    clearAllNotifTimers();
           notchContainer.classList.remove('notif-seq-alert', 'notif-seq-reaction', 'notif-seq-transition', 'notif-seq-active', 'notif-seq-return', 'notif-stage-appear', 'notif-stage-expanded', 'mode-notification');
           currentNotchMode = getPersistentNotchMode();
           window.notch?.setNotificationState?.(false);
@@ -1165,16 +1201,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         startContourTransition();
         setTimeout(() => {
           if (!isExpanded) return;
-          const activeBtn = document.querySelector('.nav-btn.active');
-          updateSliderPosition(activeBtn);
           updateScreenTime();
           renderWorldClocks();
           if (typeof updateDeckArrows === 'function') updateDeckArrows();
           if (typeof updateShelfArrows === 'function') updateShelfArrows();
-          if (typeof updateNotchPixelWaveScrubber === 'function') {
-            updateNotchPixelWaveScrubber(lastScrubberProgressPct, waveMotionPhase);
-          }
-        }, 230);
+        }, 60);
       } else {
         notchContainer.classList.remove('expanded', 'is-opening');
         notchContainer.classList.add('collapsed');
@@ -1366,7 +1397,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       : Math.min(lastMeasuredCornerR || 18, Math.round((lastMeasuredH || 28) / 2));
     const earX = isTopFlush ? (lastMeasuredEarX || 0) : 0;
     const earY = isTopFlush ? (lastMeasuredEarY || 0) : 0;
-    const sig = JSON.stringify({ glassActive, effectiveCr, isIslandStyle, isTopFlush, earX, earY, isExpanded, nlg });
+    const isBannerActive = Boolean(!isExpanded && currentNotchMode && currentNotchMode !== 'resting' && currentNotchMode !== 'pet');
+    const surfaceDensity = isExpanded ? 'expanded' : (isBannerActive ? 'banner' : 'resting');
+    const autoDimming = nlg.autoDimming !== false;
+    const sig = JSON.stringify({ glassActive, effectiveCr, isIslandStyle, isTopFlush, earX, earY, isExpanded, surfaceDensity, autoDimming, nlg });
     if (sig === lastNotchGlassSig) return;
     lastNotchGlassSig = sig;
 
@@ -1381,7 +1415,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       cornerRadius: effectiveCr,
       topFlush: isTopFlush,
       earX,
-      earY
+      earY,
+      autoDimming,
+      surfaceDensity
     };
     if (!notchGlassHandle && glassActive) {
       notchGlassHandle = api.mountSurface(notchGlassHostEl, effectiveCfg, { role: 'notch' });
@@ -7327,16 +7363,24 @@ document.addEventListener('DOMContentLoaded', async () => {
   // ---------------------------------------------------------------------------
   function syncEdgeLightFromSettings(edge) {
     if (!edge) edge = activeSettings?.edgeLight || {};
-    notchContainer.classList.remove('edgelight-runner', 'edgelight-solid', 'edgelight-pulse', 'edgelight-rainbow', 'edge-mode-runner', 'edge-mode-solid', 'edge-mode-pulse', 'edge-mode-rainbow', 'edge-light-disabled');
+    notchContainer.classList.remove(
+      'edgelight-shimmer', 'edgelight-runner', 'edgelight-solid', 'edgelight-pulse', 'edgelight-rainbow',
+      'edge-mode-shimmer', 'edge-mode-runner', 'edge-mode-solid', 'edge-mode-pulse', 'edge-mode-rainbow',
+      'edge-light-disabled'
+    );
     if (edge.enabled === false || edge.style === 'off') {
       notchContainer.classList.add('edge-light-disabled');
     } else {
-      const mode = edge.style || 'runner';
+      const rawStyle = edge.style || 'shimmer';
+      const mode = rawStyle === 'runner' ? 'shimmer' : rawStyle;
       notchContainer.classList.add(`edgelight-${mode}`);
       const color = edge.color === 'music' ? (window.__currentMusicColor || '#38bdf8') : (edge.color || '#38bdf8');
-      const glow = color === '#ffffff' ? 'rgba(255, 255, 255, 0.7)' : (color.startsWith('#') ? `${color}77` : 'rgba(56, 189, 248, 0.45)');
-      const width = typeof edge.width === 'number' ? `${edge.width}px` : (edge.width || '1.5px');
-      const speed = typeof edge.speed === 'number' ? `${edge.speed}s` : (edge.speed || '3.2s');
+      const glow = color === '#ffffff' ? 'rgba(255, 255, 255, 0.45)' : (color.startsWith('#') ? `${color}55` : 'rgba(56, 189, 248, 0.35)');
+      const rawWidth = typeof edge.width === 'number' ? edge.width : parseFloat(edge.width || '1.15');
+      const clampedW = Math.max(0.85, Math.min(1.35, Number.isFinite(rawWidth) ? rawWidth : 1.15));
+      const width = `${clampedW}px`;
+      const defaultSpeed = mode === 'pulse' ? '4.2s' : '5.4s';
+      const speed = typeof edge.speed === 'number' ? `${Math.max(2.6, edge.speed)}s` : defaultSpeed;
 
       document.documentElement.style.setProperty('--edge-color', color);
       document.documentElement.style.setProperty('--edge-glow-color', glow);
@@ -7759,6 +7803,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         notchContainer.classList.toggle('is-playing', !!liveMediaState.playing);
         notchContainer.style.setProperty('--music-tint', resolvedMusicTint);
       }
+      const dockMusicBtn = document.getElementById('npDockBtnMusic');
+      if (dockMusicBtn) dockMusicBtn.classList.toggle('is-bg-playing', !!liveMediaState.playing);
 
       const trackTitle = liveMediaState.title || 'Now Playing';
       const trackArtist = liveMediaState.artist || '';
@@ -7874,6 +7920,8 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
       if (pillSlotMusic) pillSlotMusic.classList.remove('is-playing');
       if (notchContainer) notchContainer.classList.remove('is-playing');
+      const dockMusicBtn = document.getElementById('npDockBtnMusic');
+      if (dockMusicBtn) dockMusicBtn.classList.remove('is-bg-playing');
 
       if (pillMusicTitle) pillMusicTitle.textContent = 'No media playing';
       if (pillMusicArtist) pillMusicArtist.textContent = '';
@@ -8399,28 +8447,42 @@ document.addEventListener('DOMContentLoaded', async () => {
       // Clean and sanitize titles
       let rawTitle = (n.title || n.app || 'Notification').trim();
       let rawApp = (n.app || '').trim();
-      let displayBody = (n.body || n.app || '').trim();
+      let displayBody = (n.body || '').trim();
 
-      // Clean leading water emoji from hydration alert titles
       if (rawTitle.startsWith('💧')) {
         rawTitle = rawTitle.replace(/^💧\s*/, '');
       }
-      // Normalize redundant duplicate titles (e.g. Antigravity — Antigravity)
       let displayTitle = rawTitle;
       if (rawTitle.toLowerCase() === 'antigravity — antigravity' || rawTitle.toLowerCase() === 'antigravity - antigravity') {
-        displayTitle = 'Antigravity Agent';
+        displayTitle = 'Antigravity';
       } else if (rawApp && rawTitle.toLowerCase().startsWith(rawApp.toLowerCase() + ' — ') && rawTitle.length > rawApp.length + 3) {
         displayTitle = rawTitle.slice(rawApp.length + 3).trim();
       } else if (rawApp && rawTitle.toLowerCase().startsWith(rawApp.toLowerCase() + ' - ') && rawTitle.length > rawApp.length + 3) {
         displayTitle = rawTitle.slice(rawApp.length + 3).trim();
       }
+      const cleanApp = getCleanAppName(rawApp || displayTitle);
+      const isPrivateNotif = activeSettings?.liveActivities?.privateNotifications === true;
+      const isComm = n.category === 'communication' || /^(whatsapp|telegram|discord|slack|teams|signal|messenger|messages|outlook|mail|phone link|skype)$/i.test(cleanApp);
+      if (isPrivateNotif) {
+        displayBody = isComm ? 'New message' : 'Notification content hidden';
+      } else if (!displayBody) {
+        displayBody = cleanApp;
+      }
 
-      const iconContent = badge.iconHtml || badge.iconSvg;
+      let iconContent = badge.iconHtml || badge.iconSvg;
+      let iconExtraCls = badge.className;
+      let avatarStyle = '';
+      if (isComm && displayTitle && displayTitle.toLowerCase() !== cleanApp.toLowerCase()) {
+        const meta = getNotifIdentityMeta(rawApp, displayTitle, 'communication');
+        iconExtraCls += ' is-comm';
+        iconContent = `<span class="np-notif-initials">${escapeHtml(meta.initials)}</span>`;
+        avatarStyle = `style="background: ${meta.avatarBg} !important; border-color: rgba(255,255,255,0.22) !important;"`;
+      }
 
       return `
         <div class="np-notif-card ${isRead ? 'read' : ''}" data-id="${n.id}">
           <span class="np-notif-unread-dot" title="Unread"></span>
-          <div class="np-notif-icon-box ${badge.className}">
+          <div class="np-notif-icon-box ${iconExtraCls}" ${avatarStyle}>
             ${iconContent}
           </div>
           <div class="np-notif-content">
@@ -9830,6 +9892,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       clearTimeout(toastTimer);
       toastTimer = null;
     }
+    if (currentNotchMode === 'notification' || currentNotchMode === 'download') {
+      return;
+    }
     if (previousNotchMode === 'timer' && !userActivityState?.isFocusing) {
       previousNotchMode = 'resting';
     }
@@ -10147,6 +10212,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function dismissNotificationNow() {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
     clearAllNotifTimers();
     playHapticPop();
 
@@ -10200,51 +10269,123 @@ document.addEventListener('DOMContentLoaded', async () => {
     return clean || 'SYSTEM';
   }
 
+  let activeNotifBurstKey = '';
+  let activeNotifBurstCount = 1;
+  let activeNotifBurstTs = 0;
+
+  function getNotifIdentityMeta(app, senderOrTitle, categoryHint) {
+    const clean = getCleanAppName(app || '');
+    const lowerApp = clean.toLowerCase();
+    const isComm = categoryHint === 'communication' || /^(whatsapp|telegram|discord|slack|teams|signal|messenger|messages|outlook|mail|phone link|skype)$/i.test(lowerApp);
+    const label = String(senderOrTitle || clean || 'U').replace(/[^\p{L}\p{N}\s]/gu, '').trim();
+    const parts = label.split(/\s+/).filter(Boolean);
+    const initials = parts.length >= 2
+      ? (parts[0][0] + parts[1][0]).toUpperCase()
+      : (label.slice(0, 2) || clean.slice(0, 2) || 'N').toUpperCase();
+    let hash = 0;
+    const key = label || lowerApp;
+    for (let i = 0; i < key.length; i++) hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
+    const hues = [205, 162, 265, 332, 26, 188, 224];
+    const hue = hues[Math.abs(hash) % hues.length];
+    return {
+      isComm,
+      initials,
+      avatarBg: `linear-gradient(145deg, hsl(${hue}, 64%, 44%), hsl(${(hue + 18) % 360}, 62%, 34%))`
+    };
+  }
+
   function displayIncomingNotification(notif, fromQueue = false) {
     if (!notif) return;
     if (activeSettings?.liveActivities?.systemNotifications === false) return;
 
-    const fp = `${notif.id || ''}|${notif.app || ''}|${notif.title || ''}|${notif.body || ''}`;
+    const app = notif.app || 'Windows System';
+    const visuals = getAppVisuals(app);
+    const cleanApp = getCleanAppName(app);
+    let title = (notif.title || '').replace(/^💧\s*/, '').trim();
+    title = title.replace(/^(.+?)\s*[—–-]\s*\1$/i, '$1').trim();
+    if (cleanApp && title.toLowerCase().startsWith(cleanApp.toLowerCase() + ' — ')) {
+      title = title.slice(cleanApp.length + 3).trim();
+    } else if (cleanApp && title.toLowerCase().startsWith(cleanApp.toLowerCase() + ' - ')) {
+      title = title.slice(cleanApp.length + 3).trim();
+    }
+    let body = (notif.body || '').trim();
+
+    const isTitleRedundant = (!title || title.toLowerCase() === cleanApp.toLowerCase() || title.toLowerCase() === app.toLowerCase());
+    const senderText = isTitleRedundant ? '' : title;
+    const burstKey = `${cleanApp.toLowerCase()}|${senderText.toLowerCase()}`;
+    const fp = `${notif.id || ''}|${burstKey}|${body}`;
     const nowTs = Date.now();
+
+    const notifDescText = document.getElementById('notifDescText');
+    const notifRepeatPill = document.getElementById('notifRepeatPill');
+    const idMeta = getNotifIdentityMeta(app, senderText || cleanApp, notif.category);
+    const isPrivateNotif = activeSettings?.liveActivities?.privateNotifications === true;
+    const displayBody = isPrivateNotif
+      ? (idMeta.isComm ? 'New message' : 'Notification content hidden')
+      : (body || (!senderText ? 'New notification' : cleanApp));
+
+    const notifAutoDismissMs = Math.max(2000, Math.min(10000, Number(
+      activeSettings?.liveActivities?.notifDurationMs
+      || activeSettings?.eventDurationMs
+      || 5000
+    )));
+
     if (!fromQueue) {
       const lastSeenTs = recentNotifFingerprints.get(fp) || 0;
-      if (nowTs - lastSeenTs < 1500) return;
+      if (nowTs - lastSeenTs < 2500) return;
       recentNotifFingerprints.set(fp, nowTs);
       if (recentNotifFingerprints.size > 40) {
         const firstKey = recentNotifFingerprints.keys().next().value;
         recentNotifFingerprints.delete(firstKey);
       }
-      if (isExpanded) {
-        if (notifQueue.length < 5) notifQueue.push(notif);
+
+      // Coalesce burst notifications from same app + sender in-place when active
+      if (currentNotchMode === 'notification' && !isExpanded && !notchContainer.classList.contains('notif-seq-return') && activeNotifBurstKey === burstKey && (nowTs - activeNotifBurstTs) < 8000) {
+        activeNotifBurstCount++;
+        activeNotifBurstTs = nowTs;
+        if (notifDescText) {
+          notifDescText.textContent = displayBody;
+          notifDescText.title = displayBody;
+        }
+        if (notifRepeatPill) {
+          notifRepeatPill.textContent = String(activeNotifBurstCount);
+          notifRepeatPill.classList.remove('hidden');
+        }
+        if (notifDismissTimer) clearTimeout(notifDismissTimer);
+        notifDismissTimer = setTimeout(() => {
+          notifDismissTimer = null;
+          if (currentNotchMode === 'notification' && !notchContainer.matches(':hover')) {
+            dismissNotificationNow();
+          }
+        }, notifAutoDismissMs);
         return;
       }
-      if (currentNotchMode === 'notification' && !notchContainer.classList.contains('notif-seq-return')) {
-        if (notifQueue.length < 5) notifQueue.push(notif);
+
+      if (isExpanded || (currentNotchMode === 'notification' && !notchContainer.classList.contains('notif-seq-return'))) {
+        const existingIdx = notifQueue.findIndex(q => getCleanAppName(q.app || '').toLowerCase() === cleanApp.toLowerCase() && (q.title || '').trim().toLowerCase() === title.toLowerCase());
+        if (existingIdx !== -1) {
+          notifQueue[existingIdx] = { ...notif, _repeatCount: (notifQueue[existingIdx]._repeatCount || 1) + 1 };
+        } else if (notifQueue.length < 5) {
+          notifQueue.push(notif);
+        }
         return;
       }
     }
 
-    const app = notif.app || 'Windows System';
-    const visuals = getAppVisuals(app);
-    const cleanApp = getCleanAppName(app);
-    const displayAppName = cleanApp.toUpperCase();
-    let title = (notif.title || '').trim();
-    // Normalize duplicate titles e.g. "Antigravity — Antigravity" -> "Antigravity"
-    title = title.replace(/^(.+?)\s*[—–-]\s*\1$/i, '$1').trim();
-    let body = (notif.body || '').trim();
+    activeNotifBurstKey = burstKey;
+    activeNotifBurstCount = notif._repeatCount || 1;
+    activeNotifBurstTs = nowTs;
 
-    // Check DOM elements matching Reference Image 1
     const notifAppName = document.getElementById('notifAppName');
     const notifMetaDot1 = document.getElementById('notifMetaDot1');
     const notifTitleText = document.getElementById('notifTitleText');
     const notifMetaDot2 = document.getElementById('notifMetaDot2');
     const notifMetaTime = document.getElementById('notifMetaTime');
-    const notifDescText = document.getElementById('notifDescText');
     const notifBodyRow = document.getElementById('notifBodyRow');
     const notifBadgeBox = document.getElementById('notifBadgeBox');
     const notifBadgeIcon = document.getElementById('notifBadgeIcon');
+    const notifBadgeAppCorner = document.getElementById('notifBadgeAppCorner');
     const notifPetStage = document.getElementById('notifPetStage');
-    const notifPetEyes = document.getElementById('notifPetEyes');
     const notifDismissBtn = document.getElementById('notifDismissBtn');
 
     if (notifDismissBtn && !notifDismissBtn._bound) {
@@ -10255,30 +10396,46 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
 
-    // Set accent color
-    const accentColor = visuals.color || '#25D366';
+    const accentColor = visuals.color || '#38bdf8';
     notchContainer.style.setProperty('--notif-accent-color', accentColor);
     notchContainer.style.removeProperty('--notif-accent-glow');
 
-    if (notifPetStage) {
-      notifPetStage.style.display = 'none';
-    }
-    if (notifBadgeBox) {
-      notifBadgeBox.style.background = 'rgba(255, 255, 255, 0.08)';
-      notifBadgeBox.style.borderColor = accentColor ? `${accentColor}55` : 'rgba(255, 255, 255, 0.12)';
-    }
-    if (notifBadgeIcon) {
-      notifBadgeIcon.innerHTML = visuals.iconHtml;
+    if (notifPetStage) notifPetStage.style.display = 'none';
+
+    if (notifBadgeBox && notifBadgeIcon) {
+      if (idMeta.isComm && senderText) {
+        notifBadgeBox.classList.add('is-comm');
+        notifBadgeBox.style.background = idMeta.avatarBg;
+        notifBadgeBox.style.borderColor = 'rgba(255, 255, 255, 0.24)';
+        notifBadgeIcon.innerHTML = `<span>${escapeHtml(idMeta.initials)}</span>`;
+        if (notifBadgeAppCorner) {
+          notifBadgeAppCorner.innerHTML = visuals.iconHtml;
+          notifBadgeAppCorner.style.background = accentColor;
+          notifBadgeAppCorner.classList.remove('hidden');
+        }
+      } else {
+        notifBadgeBox.classList.remove('is-comm');
+        notifBadgeBox.style.background = 'rgba(255, 255, 255, 0.10)';
+        notifBadgeBox.style.borderColor = accentColor ? `${accentColor}44` : 'rgba(255, 255, 255, 0.14)';
+        notifBadgeIcon.innerHTML = visuals.iconHtml;
+        if (notifBadgeAppCorner) {
+          notifBadgeAppCorner.classList.add('hidden');
+          notifBadgeAppCorner.innerHTML = '';
+        }
+      }
     }
 
-    // Populate Row 1 (Metadata: APP · Title/Sender · now)
-    if (notifAppName) {
-      notifAppName.textContent = displayAppName;
+    if (notifRepeatPill) {
+      if (activeNotifBurstCount > 1) {
+        notifRepeatPill.textContent = String(activeNotifBurstCount);
+        notifRepeatPill.classList.remove('hidden');
+      } else {
+        notifRepeatPill.classList.add('hidden');
+      }
     }
 
-    // Check if title is redundant with app name
-    const isTitleRedundant = (title.toLowerCase() === cleanApp.toLowerCase() || title.toLowerCase() === app.toLowerCase());
-    let senderText = isTitleRedundant ? '' : title;
+    // Row 1 hierarchy: for communication, Sender first or clean Title-case App + Sender · now
+    if (notifAppName) notifAppName.textContent = cleanApp;
 
     if (senderText) {
       if (notifTitleText) {
@@ -10295,23 +10452,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (notifMetaDot2) notifMetaDot2.style.display = 'inline';
     if (notifMetaTime) notifMetaTime.textContent = 'now';
 
-    // Populate Row 2 (Body text)
-    let bodyText = body;
-    if (!bodyText && !senderText) {
-      bodyText = 'New Notification';
+    if (notifDescText) {
+      notifDescText.textContent = displayBody;
+      notifDescText.title = displayBody;
     }
+    if (notifBodyRow) notifBodyRow.style.display = displayBody ? 'flex' : 'none';
 
-    if (bodyText) {
-      if (notifDescText) {
-        notifDescText.textContent = bodyText;
-        notifDescText.title = bodyText;
-      }
-      if (notifBodyRow) notifBodyRow.style.display = 'flex';
-    } else {
-      if (notifBodyRow) notifBodyRow.style.display = 'none';
-    }
-
-    // Accurate Dynamic Apple Content-Hugging Width (340px to 520px)
     function measureNotifText(text, font) {
       if (!text) return 0;
       try {
@@ -10324,24 +10470,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     }
 
-    const row1Str = `${displayAppName} · ${senderText ? senderText + ' · ' : ''}now`;
-    const row2Str = bodyText || '';
-    const row1W = measureNotifText(row1Str, '700 11.5px -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif');
-    const row2W = row2Str ? measureNotifText(row2Str, '500 12px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif') : 0;
+    const row1Str = `${cleanApp} · ${senderText ? senderText + ' · ' : ''}now`;
+    const row1W = measureNotifText(row1Str, '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", sans-serif');
+    const row2W = displayBody ? measureNotifText(displayBody, '400 12px -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", sans-serif') : 0;
     const contentTextW = Math.max(row1W, row2W);
 
-    // 14px left pad + 28px badge + 10px gap + contentTextW + 10px gap + 20px close + 14px right pad = contentTextW + 96px
-    const targetWidth = Math.min(520, Math.max(300, Math.round(contentTextW + 108)));
+    const targetWidth = Math.min(476, Math.max(308, Math.round(contentTextW + 114)));
 
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
     clearAllNotifTimers();
     notchContainer.classList.remove('notif-seq-alert', 'notif-seq-reaction', 'notif-seq-transition', 'notif-seq-return', 'notif-stage-expanded');
     notchContainer.classList.add('notif-seq-active', 'notif-stage-appear');
     notchContainer.dataset.uiState = 'notification';
 
-    // Smooth Dynamic Island staged entry: capsule widens on AppleSpring while inner content pops in after 65ms
     currentNotifTargetWidth = targetWidth;
-    springW.setSpec(0.24, 0.88);
-    springH.setSpec(0.24, 0.88);
     window.notch?.setNotificationState?.(true, targetWidth, 46);
 
     if (currentNotchMode !== 'notification') {
@@ -10355,10 +10500,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         notchContainer.classList.remove('notif-stage-appear');
         notchContainer.classList.add('notif-stage-expanded');
       }
-    }, 65);
+    }, 45);
     playHapticPop();
 
-    const scheduleAutoDismiss = (delayMs = 5000) => {
+    const scheduleAutoDismiss = (delayMs = notifAutoDismissMs) => {
       if (notifDismissTimer) clearTimeout(notifDismissTimer);
       notifDismissTimer = setTimeout(() => {
         notifDismissTimer = null;
@@ -10386,8 +10531,12 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
 
-    scheduleAutoDismiss(5000);
+    scheduleAutoDismiss(notifAutoDismissMs);
   }
+  window.__displayIncomingNotification = displayIncomingNotification;
+  window.__dismissNotificationNow = dismissNotificationNow;
+  window.__renderNotificationsList = renderNotificationsList;
+  window.__setNotchMode = setNotchMode;
 
   if (window.notch?.onIncomingNotification) {
     window.notch.onIncomingNotification((notif) => {

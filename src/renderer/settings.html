@@ -628,6 +628,36 @@
               </div>
             </div>
 
+            <!-- 5b. HOVER RESPONSE -->
+            <div class="ctrl-row">
+              <div class="ctrl-label-col">
+                <span class="ctrl-title">Hover sensitivity</span>
+                <span class="ctrl-sub">Dwell delay before hover opens the notch</span>
+              </div>
+              <div class="ctrl-input-col">
+                <div class="segmented-control" id="segHoverDelay">
+                  <button class="seg-btn" data-val="70">Instant</button>
+                  <button class="seg-btn active" data-val="120">Balanced</button>
+                  <button class="seg-btn" data-val="240">Deliberate</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 5c. ANIMATION BEHAVIOR -->
+            <div class="ctrl-row">
+              <div class="ctrl-label-col">
+                <span class="ctrl-title">Motion style</span>
+                <span class="ctrl-sub">Transition curve when expanding, collapsing, and switching tabs</span>
+              </div>
+              <div class="ctrl-input-col">
+                <div class="segmented-control" id="segMotionStyle">
+                  <button class="seg-btn active" data-val="smooth">Smooth</button>
+                  <button class="seg-btn" data-val="snappy">Snappy</button>
+                  <button class="seg-btn" data-val="reduced">Reduced</button>
+                </div>
+              </div>
+            </div>
+
             <!-- 6. DISPLAY -->
             <div class="ctrl-row">
               <div class="ctrl-label-col">
@@ -1312,7 +1342,7 @@
                   <span class="setting-title">Glass Opacity</span>
                   <span class="setting-desc">Background density (<span id="txtTbLgOpacity">44%</span>)</span>
                 </div>
-                <input type="range" id="rngTbLgOpacity" min="15" max="92" step="2" value="44" style="width:140px;accent-color:#60cdff;cursor:pointer;">
+                <input type="range" id="rngTbLgOpacity" min="8" max="92" step="2" value="24" style="width:140px;accent-color:#60cdff;cursor:pointer;">
               </div>
 
               <div class="setting-row">
@@ -1811,36 +1841,20 @@
                   <span class="row-sub">Curated optical glass finishes tuned for desktop legibility</span>
                 </div>
                 <div class="lg-preset-row" id="notchLgPresetRow">
-                  <button type="button" class="lg-preset-pill active" data-preset="apple-liquid-glass">Apple Liquid Glass</button>
-                  <button type="button" class="lg-preset-pill" data-preset="crystal-clear">Crystal Clear</button>
-                  <button type="button" class="lg-preset-pill" data-preset="frosted-glass">Frosted Glass</button>
+                  <button type="button" class="lg-preset-pill active" data-preset="apple-liquid-glass">Apple Regular</button>
+                  <button type="button" class="lg-preset-pill" data-preset="crystal-clear">Clear Glass</button>
+                  <button type="button" class="lg-preset-pill" data-preset="frosted-glass">Frosted</button>
                   <button type="button" class="lg-preset-pill" data-preset="light-glass">Light Pearl</button>
                 </div>
               </div>
 
               <div class="settings-row">
                 <div class="row-info">
-                  <span class="row-title">Transparency</span>
-                  <span class="row-sub">Notch glass opacity (<span id="txtNotchLgOpacity">44%</span>)</span>
-                </div>
-                <input type="range" id="rngNotchLgOpacity" min="20" max="86" step="2" value="44" style="width:140px;accent-color:#60cdff;cursor:pointer;">
-              </div>
-
-              <div class="settings-row">
-                <div class="row-info">
-                  <span class="row-title">Blur Intensity</span>
-                  <span class="row-sub">Backdrop frost radius (<span id="txtNotchLgBlurAmount">15px</span>)</span>
-                </div>
-                <input type="range" id="rngNotchLgBlurAmount" min="0.06" max="0.50" step="0.02" value="0.30" style="width:140px;accent-color:#60cdff;cursor:pointer;">
-              </div>
-
-              <div class="settings-row">
-                <div class="row-info">
-                  <span class="row-title">Low-GPU Fallback Mode</span>
-                  <span class="row-sub">Use lightweight translucent CSS glass when needed</span>
+                  <span class="row-title">Adaptive Legibility Scrim</span>
+                  <span class="row-sub">Darkens glass backing behind text on bright white windows</span>
                 </div>
                 <label class="toggle-pill-switch">
-                  <input type="checkbox" id="chkNotchLgPerfMode">
+                  <input type="checkbox" id="chkNotchLgAutoDimming" checked>
                   <span class="toggle-track"><span class="toggle-thumb"></span></span>
                 </label>
               </div>
@@ -1856,8 +1870,8 @@
               <!-- 1. Outline -->
               <div class="settings-row">
                 <div class="row-info">
-                  <span class="row-title">Outline</span>
-                  <span class="row-sub">Subtle hairline rim around the notch</span>
+                  <span class="row-title">Subtle border</span>
+                  <span class="row-sub">Hairline specular rim around the notch</span>
                 </div>
                 <label class="vayli-switch">
                   <input type="checkbox" id="chkOutline">
@@ -1865,22 +1879,11 @@
                 </label>
               </div>
 
-              <!-- 2. Outline width -->
-              <div class="settings-row" id="rowOutlineWidth">
-                <div class="row-info">
-                  <span class="row-title">Outline width</span>
-                </div>
-                <div class="segmented-control" id="segOutlineWidth">
-                  <button class="seg-btn active" data-val="1px">1 px</button>
-                  <button class="seg-btn" data-val="2px">2 px</button>
-                </div>
-              </div>
-
-              <!-- 3. Shadow -->
+              <!-- 2. Shadow -->
               <div class="settings-row">
                 <div class="row-info">
                   <span class="row-title">Shadow</span>
-                  <span class="row-sub">Depth under the open notch</span>
+                  <span class="row-sub">Elevation depth under the expanded panel</span>
                 </div>
                 <div class="segmented-control" id="segShadow">
                   <button class="seg-btn" data-val="none">None</button>
@@ -1898,7 +1901,7 @@
             <div class="settings-row" style="padding-bottom: 8px;">
               <div class="row-info">
                 <h3 class="section-label" style="margin-bottom: 2px;">EDGE LIGHT</h3>
-                <span class="row-sub">Refined accent line along the collapsed notch perimeter</span>
+                <span class="row-sub">Subtle hairline accent along the resting notch perimeter</span>
               </div>
               <label class="vayli-switch" title="Toggle Edge Light">
                 <input type="checkbox" id="chkEdgeLightEnable" checked>
@@ -1914,50 +1917,24 @@
                   <span class="row-sub">Contour accent tone</span>
                 </div>
                 <div class="edge-swatches-row" id="edgeSwatchesRow">
-                  <button class="edge-swatch-btn active" data-color="#38bdf8" data-glow="rgba(56, 189, 248, 0.65)" style="--swatch: #38bdf8;" title="Cyan Ice"></button>
-                  <button class="edge-swatch-btn" data-color="music" data-glow="rgba(245, 158, 11, 0.7)" style="--swatch: linear-gradient(135deg, #f59e0b, #3b82f6);" title="Music Reactive"></button>
-                  <button class="edge-swatch-btn" data-color="#10b981" data-glow="rgba(16, 185, 129, 0.65)" style="--swatch: #10b981;" title="Emerald"></button>
-                  <button class="edge-swatch-btn" data-color="#f59e0b" data-glow="rgba(245, 158, 11, 0.65)" style="--swatch: #f59e0b;" title="Amber"></button>
-                  <button class="edge-swatch-btn" data-color="#ffffff" data-glow="rgba(255, 255, 255, 0.75)" style="--swatch: #ffffff;" title="Pure Frost"></button>
+                  <button class="edge-swatch-btn active" data-color="#38bdf8" data-glow="rgba(56, 189, 248, 0.45)" style="--swatch: #38bdf8;" title="Ice Blue"></button>
+                  <button class="edge-swatch-btn" data-color="music" data-glow="rgba(245, 158, 11, 0.45)" style="--swatch: linear-gradient(135deg, #f59e0b, #3b82f6);" title="Match Album Tint"></button>
+                  <button class="edge-swatch-btn" data-color="#10b981" data-glow="rgba(16, 185, 129, 0.45)" style="--swatch: #10b981;" title="Emerald"></button>
+                  <button class="edge-swatch-btn" data-color="#f59e0b" data-glow="rgba(245, 158, 11, 0.45)" style="--swatch: #f59e0b;" title="Amber"></button>
+                  <button class="edge-swatch-btn" data-color="#ffffff" data-glow="rgba(255, 255, 255, 0.55)" style="--swatch: #ffffff;" title="Pure Frost"></button>
                 </div>
               </div>
 
-              <!-- 2. Motion / Style -->
+              <!-- 2. Motion / Style Preset -->
               <div class="settings-row">
                 <div class="row-info">
-                  <span class="row-title">Style</span>
-                  <span class="row-sub">Edge illumination behavior</span>
+                  <span class="row-title">Preset</span>
+                  <span class="row-sub">Quiet chamfered illumination style</span>
                 </div>
                 <div class="edge-style-pills" id="edgeStylePills">
-                  <button class="edge-style-btn active" data-style="runner">Traveling Runner</button>
-                  <button class="edge-style-btn" data-style="solid">Solid Outline</button>
-                  <button class="edge-style-btn" data-style="pulse">Pulse Wave</button>
-                </div>
-              </div>
-
-              <!-- 3. Line Width -->
-              <div class="settings-row">
-                <div class="row-info">
-                  <span class="row-title">Line Width</span>
-                  <span class="row-sub">Stroke thickness</span>
-                </div>
-                <div class="segmented-control" id="edgeWidthPills">
-                  <button class="seg-btn" data-width="1.0px">1.0 px</button>
-                  <button class="seg-btn active" data-width="1.5px">1.5 px</button>
-                  <button class="seg-btn" data-width="2.0px">2.0 px</button>
-                </div>
-              </div>
-
-              <!-- 4. Animation Speed -->
-              <div class="settings-row">
-                <div class="row-info">
-                  <span class="row-title">Animation Speed</span>
-                  <span class="row-sub">Runner velocity</span>
-                </div>
-                <div class="segmented-control" id="edgeSpeedPills">
-                  <button class="seg-btn" data-speed="4.8s">Slow</button>
-                  <button class="seg-btn active" data-speed="3.2s">Normal</button>
-                  <button class="seg-btn" data-speed="1.6s">Fast</button>
+                  <button class="edge-style-btn active" data-style="shimmer">Subtle Shimmer</button>
+                  <button class="edge-style-btn" data-style="pulse">Soft Breath</button>
+                  <button class="edge-style-btn" data-style="solid">Hairline Accent</button>
                 </div>
               </div>
             </div>
@@ -3148,12 +3125,35 @@
               </div>
               <div class="activity-info">
                 <span class="activity-title">System & app notifications</span>
-                <span class="activity-desc">Expand notch with Eye Pet companion when notifications arrive</span>
+                <span class="activity-desc">Glanceable foreground banners with quiet auto-dismiss</span>
               </div>
               <label class="vayli-switch">
                 <input type="checkbox" class="act-checkbox" checked id="actSystemNotifications">
                 <span class="switch-slider"></span>
               </label>
+            </div>
+
+            <div class="activity-row sub-row">
+              <div class="activity-info">
+                <span class="activity-title">Hide sensitive previews</span>
+                <span class="activity-desc">Mask message body on foreground notification banners</span>
+              </div>
+              <label class="vayli-switch">
+                <input type="checkbox" class="act-checkbox" id="actPrivateNotifications">
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="activity-ctrl-row sub-row">
+              <div class="activity-info">
+                <span class="activity-title">Notification banner duration</span>
+                <span class="activity-desc">How long incoming alerts stay visible before settling</span>
+              </div>
+              <div class="segmented-control" id="segNotifDuration">
+                <button class="seg-btn" data-val="3000">3 s</button>
+                <button class="seg-btn active" data-val="5000">5 s</button>
+                <button class="seg-btn" data-val="8000">8 s</button>
+              </div>
             </div>
           </div>
 

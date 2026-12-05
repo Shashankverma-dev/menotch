@@ -91,29 +91,40 @@ while ($true) {
                     $binding = $n.Notification.Visual.GetBinding([Windows.UI.Notifications.KnownNotificationBindings]::ToastGeneric)
                     if ($binding) {
                         $texts = @($binding.GetTextElements())
-                        if ($texts.Count -gt 0) { $title = $texts[0].Text }
-                        if ($texts.Count -gt 1) { 
+                        if ($texts.Count -gt 0) {
+                            $title = ([regex]::Replace($texts[0].Text, "[\u200B-\u200F\u202A-\u202E\u2066-\u2069\r\n]+", " ")).Trim()
+                        }
+                        if ($texts.Count -gt 1) {
                             $bodyList = @()
                             for ($i = 1; $i -lt $texts.Count; $i++) {
-                                if ($texts[$i].Text) { $bodyList += $texts[$i].Text }
+                                if ($texts[$i].Text) {
+                                    $seg = ([regex]::Replace($texts[$i].Text, "[\u200B-\u200F\u202A-\u202E\u2066-\u2069\r\n]+", " ")).Trim()
+                                    if ($seg) { $bodyList += $seg }
+                                }
                             }
-                            $body = $bodyList -join ' '
+                            $body = ($bodyList -join ' ').Trim()
                         }
                     }
                 } catch {}
+
+                $appClean = if ($app) { ([regex]::Replace($app, "[\u200B-\u200F\u202A-\u202E\u2066-\u2069\r\n]+", " ")).Trim() } else { "System" }
+                if ([string]::IsNullOrWhiteSpace($title) -and [string]::IsNullOrWhiteSpace($body)) { continue }
+                if ($appClean -match '(?i)alienware|awcc|dell optimizer|supportassist|hp support|lenovo vantage|armoury crate') { continue }
 
                 $key = "$($n.Id):$($title.GetHashCode()):$($body.GetHashCode())"
                 if (-not $seen.ContainsKey($key)) {
                     $seen[$n.Id] = $true
                     $seen[$key] = $true
+                    $isComm = ($appClean -match '(?i)whatsapp|telegram|discord|slack|teams|signal|messenger|messages|outlook|mail|thunderbird|phone link|skype')
 
-                    if ($app -or $title -or $body) {
+                    if ($appClean -or $title -or $body) {
                         $obj = @{
                             type = "notification"
                             id = $n.Id
-                            app = if ($app) { $app } else { "System" }
-                            title = if ($title) { $title } else { "Notification" }
+                            app = $appClean
+                            title = $title
                             body = $body
+                            category = if ($isComm) { "communication" } else { "system" }
                             time = $n.CreationTime.ToString("o")
                         }
                         $json = $obj | ConvertTo-Json -Compress

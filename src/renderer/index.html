@@ -95,13 +95,21 @@
           <stop offset="55%" stop-color="#e6ebf2" />
           <stop offset="100%" stop-color="#dbe2ec" />
         </linearGradient>
+        <!-- Subtle soft feather for refined Edge Light shimmer/breath -->
+        <filter id="notchEdgeFeather" x="-15%" y="-15%" width="130%" height="130%">
+          <feGaussianBlur stdDeviation="0.55" result="blur" />
+          <feMerge>
+            <feMergeNode in="blur" />
+            <feMergeNode in="SourceGraphic" />
+          </feMerge>
+        </filter>
       </defs>
       <!-- Background Fill -->
       <path id="notchBgPath" class="notch-bg-path" fill="#000000" />
-      <!-- Subtle Specular Micro-Border (Matches Reference Image 3) -->
-      <path id="notchBaseBorderPath" class="notch-base-border-path" fill="none" stroke="rgba(255, 255, 255, 0.16)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
-      <!-- Thin Animated Edge Light Path (Luminous Precision Contour) -->
-      <path id="notchEdgeLightPath" class="notch-edge-light-path" fill="none" stroke="var(--edge-color, #38bdf8)" stroke-width="1.5" stroke-linecap="round" />
+      <!-- Subtle Specular Micro-Border -->
+      <path id="notchBaseBorderPath" class="notch-base-border-path" fill="none" stroke="rgba(255, 255, 255, 0.14)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+      <!-- Refined Integrated Perimeter Accent (Edge Light) -->
+      <path id="notchEdgeLightPath" class="notch-edge-light-path" fill="none" stroke="var(--edge-color, #38bdf8)" stroke-width="1.15" stroke-linecap="round" />
       <!-- Legacy Download Edge Path (Suppressed in Apple Matte Live Activity design) -->
       <path id="notchDownloadEdgePath" class="notch-download-edge-path" fill="none" stroke="none" stroke-width="0" />
     </svg>
@@ -339,22 +347,24 @@
 
       <!-- MODE 10: NATIVE SYSTEM & APP NOTIFICATION ISLAND (Apple Dynamic Island Grade) -->
       <div class="pill-slot slot-notification hidden" id="pillSlotNotification" title="Notification">
-        <!-- Leading Apple App Icon Squircle -->
+        <!-- Leading Apple Avatar Circle (Communication) or App Squircle (System) -->
         <div class="notif-badge-box" id="notifBadgeBox">
           <div class="notif-badge-icon" id="notifBadgeIcon"></div>
+          <span class="notif-badge-appcorner hidden" id="notifBadgeAppCorner"></span>
         </div>
 
-        <!-- Notification Content (Row 1: App · Sender · Time, Row 2: Message/Body) -->
+        <!-- Notification Content (Row 1: App/Sender · Count · Time, Row 2: Message/Body) -->
         <div class="notif-content-col" id="notifContentCol">
           <div class="notif-title-row" id="notifTitleRow">
-            <span class="notif-app-name" id="notifAppName">WHATSAPP</span>
+            <span class="notif-app-name" id="notifAppName">WhatsApp</span>
             <span class="notif-meta-dot" id="notifMetaDot1">·</span>
-            <span class="notif-title-text" id="notifTitleText">Simar ✨</span>
+            <span class="notif-title-text" id="notifTitleText">Sender</span>
+            <span class="notif-repeat-pill hidden" id="notifRepeatPill">2</span>
             <span class="notif-meta-dot" id="notifMetaDot2">·</span>
             <span class="notif-meta-time" id="notifMetaTime">now</span>
           </div>
           <div class="notif-body-row" id="notifBodyRow">
-            <span class="notif-desc-text" id="notifDescText">Ap ky krre ho</span>
+            <span class="notif-desc-text" id="notifDescText">Message preview</span>
           </div>
         </div>
 
@@ -488,101 +498,97 @@
     <!-- EXPANDED NOTCH DASHBOARD -->
     <div id="expandedDashboard" class="expanded-dashboard">
       
-      <!-- NOTCHPIXEL TOP EMBEDDED DOCK (Images 1, 2, 3 Standard) -->
+      <!-- CLEANED APPLE TOP NAVIGATION BAR (Uncluttered primary tabs + utility pair) -->
       <nav class="notchpixel-top-dock" id="notchpixelTopDock">
         <div class="np-dock-left">
           <!-- 1. Music (Active dot beneath when playing) -->
           <button class="np-dock-btn active" data-tab="tab-music" id="npDockBtnMusic" title="Now Playing (Music)">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
             </svg>
             <span class="np-dock-dot" id="npMusicActiveDot"></span>
           </button>
-          <!-- 2. Web Links -->
-          <button class="np-dock-btn" data-tab="tab-links" id="npDockBtnLinks" title="Quick Links & Web">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20M2 12h20"/>
-            </svg>
-            <span class="np-dock-dot"></span>
-          </button>
-          <!-- 3. Notifications & Reminders -->
+          <!-- 2. Notifications & Reminders -->
           <button class="np-dock-btn" data-tab="tab-reminders" id="npDockBtnNotifs" title="Notifications & Reminders">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
             </svg>
             <span class="np-dock-dot"></span>
           </button>
-          <!-- 4. File Shelf -->
-          <button class="np-dock-btn" data-tab="tab-shelf" id="npDockBtnShelf" title="File Shelf">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
-            </svg>
-            <span class="np-dock-dot"></span>
-          </button>
-          <!-- 7. Clipboard History -->
-          <button class="np-dock-btn" data-tab="tab-clipboard" id="npDockBtnClipboard" title="Clipboard History">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
-            </svg>
-            <span class="np-dock-dot"></span>
-          </button>
-          <!-- 8. Home Dashboard / Grid -->
-          <button class="np-dock-btn" data-tab="tab-home" id="npDockBtnHome" title="Home Grid & Cards">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <!-- 3. Home Dashboard / Grid -->
+          <button class="np-dock-btn" data-tab="tab-home" id="npDockBtnHome" title="Home & Widgets">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>
             </svg>
             <span class="np-dock-dot"></span>
           </button>
-          <!-- Weather Forecast -->
-          <button class="np-dock-btn" data-tab="tab-weather" id="npDockBtnWeather" title="Weather Forecast">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
-            </svg>
-            <span class="np-dock-dot"></span>
-          </button>
-          <!-- 7. Equalizer / System Utility (Image 3 Sliders) -->
-          <button class="np-dock-btn" data-tab="tab-system" id="npDockBtnSystem" title="System Utility">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <!-- 4. System Utility & Controls -->
+          <button class="np-dock-btn" data-tab="tab-system" id="npDockBtnSystem" title="Control Center">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
             </svg>
             <span class="np-dock-dot"></span>
           </button>
-          <!-- 8. Metrics Matrix -->
-          <button class="np-dock-btn" data-tab="tab-ai" id="npDockBtnMetrics" title="System Metrics">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <!-- 5. File Shelf -->
+          <button class="np-dock-btn" data-tab="tab-shelf" id="npDockBtnShelf" title="File Shelf">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 6. Clipboard History -->
+          <button class="np-dock-btn" data-tab="tab-clipboard" id="npDockBtnClipboard" title="Clipboard History">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 7. Weather Forecast -->
+          <button class="np-dock-btn" data-tab="tab-weather" id="npDockBtnWeather" title="Weather Forecast">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- Secondary utilities preserved for IPC/Home navigation; auto-hidden when inactive to keep top dock minimal -->
+          <button class="np-dock-btn is-secondary-dock" data-tab="tab-links" id="npDockBtnLinks" title="Quick Links & Web">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20M2 12h20"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <button class="np-dock-btn is-secondary-dock" data-tab="tab-ai" id="npDockBtnMetrics" title="System Metrics">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>
             </svg>
             <span class="np-dock-dot"></span>
           </button>
-          <!-- 9. Phone Drop -->
-          <button class="np-dock-btn" data-tab="tab-drop" id="npDockBtnDrop" title="Phone Drop">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <button class="np-dock-btn is-secondary-dock" data-tab="tab-drop" id="npDockBtnDrop" title="Phone Drop">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>
             </svg>
             <span class="np-dock-dot"></span>
           </button>
-          <!-- 10. Audio Output / Ready for Calls -->
-          <button class="np-dock-btn" data-tab="tab-audio" id="btnAudioOutputToggleTop" title="Ready for Calls & Audio">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <button class="np-dock-btn is-secondary-dock" data-tab="tab-audio" id="btnAudioOutputToggleTop" title="Audio & Calls">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
             </svg>
             <span class="np-dock-dot"></span>
           </button>
-          <span class="np-dock-sep">|</span>
-          <!-- 11. Settings Gear -->
-          <button class="np-dock-btn" id="btnHeaderSettingsTop" title="Settings">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        </div>
+        <div class="np-dock-right">
+          <button class="np-dock-btn np-dock-utility-btn" id="btnHeaderSettingsTop" title="Settings">
+            <svg width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
             </svg>
           </button>
+          <button class="np-dock-btn np-dock-palette-btn" id="btnHeaderThemeTop" title="Cycle Appearance Theme">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="13.5" cy="6.5" r="0.6" fill="currentColor"/><circle cx="17.5" cy="10.5" r="0.6" fill="currentColor"/><circle cx="8.5" cy="7.5" r="0.6" fill="currentColor"/><circle cx="6.5" cy="12.5" r="0.6" fill="currentColor"/>
+              <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
+            </svg>
+          </button>
         </div>
-        <!-- Quick Glass / Theme Finish Toggle (Reference Image 2 Right Circle) -->
-        <button class="np-dock-btn np-dock-palette-btn" id="btnHeaderThemeTop" title="Cycle Liquid Glass Finish">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="13.5" cy="6.5" r="0.6" fill="currentColor"/><circle cx="17.5" cy="10.5" r="0.6" fill="currentColor"/><circle cx="8.5" cy="7.5" r="0.6" fill="currentColor"/><circle cx="6.5" cy="12.5" r="0.6" fill="currentColor"/>
-            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
-          </svg>
-        </button>
       </nav>
       
       <!-- VAYLI EXACT TOP HEADER (Image 10: [ ◖◗ ] Home | Sunday, 1 Nov  ...  100% [====] 🎨 ⚙ ✕) -->

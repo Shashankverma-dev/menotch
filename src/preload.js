@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld('notch', {
   saveSettings: (settings) => ipcRenderer.invoke('settings:save', settings),
   resetSettings: () => ipcRenderer.invoke('settings:reset'),
   getAppVersion: () => ipcRenderer.invoke('app:get-version'),
+  quit: () => ipcRenderer.invoke('app:quit'),
   getUserName: () => ipcRenderer.invoke('user:get-name'),
   onPowerResumed: (callback) => {
     const handler = (_e, data) => callback(data);

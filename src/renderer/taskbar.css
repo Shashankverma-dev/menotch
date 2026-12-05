@@ -1518,6 +1518,11 @@ body.position-top .taskbar-container {
   margin-top: 6px !important;
 }
 
+body.position-top .taskbar-container.look-full {
+  margin-top: 0 !important;
+  border-top: none !important;
+}
+
 body.position-top .tb-context-menu,
 body.position-top .tb-window-flyout {
   transform-origin: top center;
@@ -4135,6 +4140,7 @@ body.light-theme .tb-fluent-tooltip .tb-tooltip-kbd {
   display: block !important;
 }
 
+.taskbar-container.theme-liquid-glass.has-rdev-glass:not(.look-islands):not(.look-dock):not(.look-connected),
 .taskbar-container.has-rdev-glass:not(.look-islands):not(.look-dock) {
   background: transparent !important;
   backdrop-filter: none !important;
@@ -4142,6 +4148,22 @@ body.light-theme .tb-fluent-tooltip .tb-tooltip-kbd {
   border-color: transparent !important;
   box-shadow: none !important;
   transition: none !important;
+}
+
+/* Crisp text & icon legibility over bright wallpapers across Islands, Dock, and Full translucent Liquid Glass */
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-clock-time,
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-clock-date,
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-media-title,
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-weather-widget,
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-tray-btn,
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-item {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.56);
+}
+
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-search-btn svg,
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-tray-btn svg,
+body:not([data-liquid-finish="pearl"]) .taskbar-container.has-rdev-glass .tb-media-ctrl-btn svg {
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.52));
 }
 
 .taskbar-container.has-rdev-glass.look-islands .taskbar-island,

@@ -274,6 +274,12 @@ namespace TwoCode {
       return "";
     }
 
+    [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr hDesktop);
+    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SendNotifyMessage(IntPtr hWnd, uint Msg, UIntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterWindowMessageW(string lpString);
+    [DllImport("user32.dll")] public static extern IntPtr MonitorFromRect(ref RECT lprc, uint dwFlags);
+
     // Event-driven WinEventHook + Pooled Native DwmRegisterThumbnail Preview Host
     public delegate void WinEventDelegate(IntPtr hWinEventHook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
     [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr hmodWinEventProc, WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
@@ -320,6 +326,16 @@ namespace TwoCode {
     }
 
     private static volatile bool _winEventDirty = false;
+    private static volatile bool _shellTaskbarRecreated = false;
+    private static volatile bool _suppressNativePrimary = false;
+    private static volatile bool _suppressNativeSecondary = false;
+    private static volatile bool _hasOrigAppBarState = false;
+    private static int _origAppBarState = 0;
+    private static volatile bool _alteredAppBarState = false;
+    private static volatile bool _hasModifiedWorkArea = false;
+    private static int[] _lastWorkAreas = null;
+    private static int _suppressSweepGen = 0;
+    private static uint _wmTaskbarCreated = 0;
     private static readonly object _wakeLock = new object();
     private static System.Threading.Tasks.TaskCompletionSource<bool> _wakeTcs = null;
     private static System.Threading.Timer _coalesceTimer = null;
@@ -339,6 +355,19 @@ namespace TwoCode {
     private static IntPtr _cloakHook = IntPtr.Zero;
 
     private static IntPtr SlotWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) {
+      if (_wmTaskbarCreated != 0 && msg == _wmTaskbarCreated) {
+        if (_suppressNativePrimary || _suppressNativeSecondary) {
+          ScheduleSuppressionSweep();
+        }
+        _shellTaskbarRecreated = true;
+        _winEventDirty = true;
+        lock (_wakeLock) {
+          if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
+            _wakeTcs.TrySetResult(true);
+          }
+        }
+        return IntPtr.Zero;
+      }
       if (msg == 0x8001) { // WM_APP_SYNC_DWM
         ApplyDwmSyncOnPumpThread();
         return IntPtr.Zero;
@@ -350,8 +379,51 @@ namespace TwoCode {
       return DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
+    private static void ScheduleSuppressionSweep() {
+      int gen = Interlocked.Increment(ref _suppressSweepGen);
+      ThreadPool.QueueUserWorkItem(_ => {
+        try {
+          foreach (int delayMs in new int[] { 45, 120, 220, 320 }) {
+            Thread.Sleep(delayMs);
+            if (Volatile.Read(ref _suppressSweepGen) != gen) return;
+            if (!_suppressNativePrimary && !_suppressNativeSecondary) return;
+            SetNativeTaskbarSuppressionInternal(_suppressNativePrimary, _suppressNativeSecondary);
+            int[] wa = _lastWorkAreas;
+            if (_hasModifiedWorkArea && wa != null && wa.Length >= 4) {
+              SetDesktopWorkAreas(wa);
+              SetNativeTaskbarSuppressionInternal(_suppressNativePrimary, _suppressNativeSecondary);
+            }
+          }
+        } catch {}
+      });
+    }
+
     private static void WinEventCallback(IntPtr hHook, uint ev, IntPtr hwnd, int idObj, int idChild, uint tid, uint ms) {
       if (hwnd == IntPtr.Zero || idObj != 0 || idChild != 0) return;
+
+      // Immediately re-hide native Windows taskbars if Explorer attempts to show or recreate them (Win+D, tray, Explorer restart)
+      if ((_suppressNativePrimary || _suppressNativeSecondary) && (ev == 0x8002 || ev == 0x8000)) {
+        try {
+          var clsSb = new System.Text.StringBuilder(64);
+          if (GetClassName(hwnd, clsSb, 64) > 0) {
+            string cls = clsSb.ToString();
+            if ((cls == "Shell_TrayWnd" && _suppressNativePrimary) ||
+                (cls == "Shell_SecondaryTrayWnd" && _suppressNativeSecondary)) {
+              ShowWindowAsync(hwnd, 0); // SW_HIDE immediately
+              ScheduleSuppressionSweep();
+              if (ev == 0x8000) {
+                _shellTaskbarRecreated = true;
+                _winEventDirty = true;
+                lock (_wakeLock) {
+                  if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) _wakeTcs.TrySetResult(true);
+                }
+              }
+              return;
+            }
+          }
+        } catch {}
+      }
+
       // Ignore child widgets inside apps (only wake on root top-level HWNDs)
       if (GetAncestor(hwnd, 2) != hwnd) return;
       uint pid = 0;
@@ -480,6 +552,7 @@ namespace TwoCode {
           // WS_EX_TOPMOST (0x8) | WS_EX_TRANSPARENT (0x20) | WS_EX_TOOLWINDOW (0x80) | WS_EX_NOACTIVATE (0x08000000)
           uint ex = 0x080000A8u;
           uint st = 0x80000000u; // WS_POPUP
+          _wmTaskbarCreated = RegisterWindowMessageW("TaskbarCreated");
           _pumpHwnd = CreateWindowExW(ex, "MeNotchDwmSlotCls", "MeNotchPump", st, -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
           for (int i = 0; i < 4; i++) {
             _slotHwnds[i] = CreateWindowExW(ex, "MeNotchDwmSlotCls", "MeNotchDwmSlot", st, -32000, -32000, 10, 10, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
@@ -515,6 +588,12 @@ namespace TwoCode {
     public static bool ConsumeWinEventDirty() {
       if (!_winEventDirty) return false;
       _winEventDirty = false;
+      return true;
+    }
+
+    public static bool ConsumeShellTaskbarRecreated() {
+      if (!_shellTaskbarRecreated) return false;
+      _shellTaskbarRecreated = false;
       return true;
     }
 
@@ -714,9 +793,53 @@ namespace TwoCode {
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
+    private static void RunOnDefaultDesktop(Action action, int joinMs = 800) {
+      if (action == null) return;
+      Thread t = new Thread(() => {
+        IntPtr oldDpi = IntPtr.Zero;
+        IntPtr hDef = IntPtr.Zero;
+        try {
+          try { oldDpi = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
+          hDef = OpenDesktop("Default", 0, false, 0x01FF);
+          if (hDef != IntPtr.Zero) SetThreadDesktop(hDef);
+          action();
+        } catch {}
+        finally {
+          if (oldDpi != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(oldDpi); } catch {} }
+          if (hDef != IntPtr.Zero) { try { CloseDesktop(hDef); } catch {} }
+        }
+      });
+      t.IsBackground = true;
+      t.Start();
+      t.Join(joinMs);
+    }
+
+    private static void CaptureOrigAppBarStateOnce(IntPtr hPrimary) {
+      if (_hasOrigAppBarState || hPrimary == IntPtr.Zero) return;
+      try {
+        APPBARDATA abd = new APPBARDATA();
+        abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+        abd.hWnd = hPrimary;
+        _origAppBarState = (int)(uint)SHAppBarMessage(4, ref abd); // ABM_GETSTATE
+        _hasOrigAppBarState = true;
+      } catch {}
+    }
+
+    public static bool GetOriginalAutoHideState() {
+      if (!_hasOrigAppBarState) {
+        RunOnDefaultDesktop(() => {
+          IntPtr hp = FindWindow("Shell_TrayWnd", null);
+          if (hp != IntPtr.Zero) CaptureOrigAppBarStateOnce(hp);
+        }, 400);
+      }
+      return (_origAppBarState & 1) != 0;
+    }
+
     public static void SetTaskbarAppBarState(IntPtr hWnd, bool autoHide) {
       if (hWnd == IntPtr.Zero) return;
       try {
+        CaptureOrigAppBarStateOnce(hWnd);
+        _alteredAppBarState = true;
         APPBARDATA abd = new APPBARDATA();
         abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
         abd.hWnd = hWnd;
@@ -726,80 +849,77 @@ namespace TwoCode {
     }
 
     public static void SetAllTaskbarsAutoHide(bool autoHide) {
-      try {
-        IntPtr hPrimary = FindWindow("Shell_TrayWnd", null);
-        if (hPrimary == IntPtr.Zero) {
-          IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
-          if (hDef != IntPtr.Zero) {
-            Thread t = new Thread(() => {
-              if (SetThreadDesktop(hDef)) {
-                IntPtr hp = FindWindow("Shell_TrayWnd", null);
-                if (hp != IntPtr.Zero) SetTaskbarAppBarState(hp, autoHide);
-                IntPtr hs = IntPtr.Zero;
-                while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
-                  SetTaskbarAppBarState(hs, autoHide);
-                }
-              }
-            });
-            t.Start();
-            t.Join(400);
-            return;
-          }
+      RunOnDefaultDesktop(() => {
+        IntPtr hp = FindWindow("Shell_TrayWnd", null);
+        if (hp != IntPtr.Zero) {
+          SetTaskbarAppBarState(hp, autoHide);
         }
-        if (hPrimary != IntPtr.Zero) SetTaskbarAppBarState(hPrimary, autoHide);
-        IntPtr hs2 = IntPtr.Zero;
-        while ((hs2 = FindWindowEx(IntPtr.Zero, hs2, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
-          SetTaskbarAppBarState(hs2, autoHide);
+      }, 600);
+    }
+
+    private static void ApplyWindowShowState(IntPtr hWnd, bool visible) {
+      if (hWnd == IntPtr.Zero) return;
+      try {
+        if (!visible) {
+          if (!IsWindowVisible(hWnd)) return;
+          ShowWindowAsync(hWnd, 0);
+          return;
+        }
+        ShowWindowAsync(hWnd, 5); // SW_SHOW (5) without mutating Explorer registry state
+        if (!IsWindowVisible(hWnd)) {
+          SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0057); // SWP_NOSIZE|SWP_NOMOVE|SWP_NOZORDER|SWP_NOACTIVATE|SWP_SHOWWINDOW
         }
       } catch {}
     }
 
-    private static void ApplyTaskbarVisibilityOnWindow(IntPtr hWnd, bool visible) {
-      if (hWnd == IntPtr.Zero) return;
-      try {
-        // Avoid redundant SHAppBarMessage(ABM_SETSTATE) & ShowWindow calls that trigger desktop/Explorer flicker
-        if (IsWindowVisible(hWnd) == visible) return;
-        if (!visible) {
-          SetTaskbarAppBarState(hWnd, true);
-          ShowWindow(hWnd, 0); // SW_HIDE
-        } else {
-          ShowWindow(hWnd, 5); // SW_SHOW
-          SetTaskbarAppBarState(hWnd, false);
+    public static void SetNativeTaskbarSuppression(bool suppressPrimary, bool suppressSecondary) {
+      Interlocked.Increment(ref _suppressSweepGen);
+      SetNativeTaskbarSuppressionInternal(suppressPrimary, suppressSecondary, true);
+    }
+
+    private static void SetNativeTaskbarSuppressionInternal(bool suppressPrimary, bool suppressSecondary, bool triggerConfirm = false) {
+      _suppressNativePrimary = suppressPrimary;
+      _suppressNativeSecondary = suppressSecondary;
+      bool anyHid = false;
+      RunOnDefaultDesktop(() => {
+        IntPtr hp = FindWindow("Shell_TrayWnd", null);
+        if (hp != IntPtr.Zero) {
+          CaptureOrigAppBarStateOnce(hp);
+          if (suppressPrimary && IsWindowVisible(hp)) anyHid = true;
+          ApplyWindowShowState(hp, !suppressPrimary);
         }
-      } catch {}
+        IntPtr hs = IntPtr.Zero;
+        while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+          if (suppressSecondary && IsWindowVisible(hs)) anyHid = true;
+          ApplyWindowShowState(hs, !suppressSecondary);
+        }
+        if (!suppressPrimary && _alteredAppBarState) {
+          bool wasAh = (_origAppBarState & 1) != 0;
+          if (hp != IntPtr.Zero) {
+            APPBARDATA abd = new APPBARDATA();
+            abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = hp;
+            abd.lParam = (IntPtr)(wasAh ? 1 : 0);
+            SHAppBarMessage(10, ref abd);
+          }
+          _alteredAppBarState = false;
+        }
+        if (!suppressPrimary && hp != IntPtr.Zero) {
+          IntPtr res = IntPtr.Zero;
+          SendMessageTimeout(hp, 0, IntPtr.Zero, IntPtr.Zero, 2, 180, out res);
+        }
+      }, 700);
+      if (triggerConfirm && anyHid && (suppressPrimary || suppressSecondary)) {
+        ScheduleSuppressionSweep();
+      }
     }
 
     public static void SetTaskbarsVisible(bool visible) {
-      try {
-        IntPtr hPrimary = FindWindow("Shell_TrayWnd", null);
-        if (hPrimary == IntPtr.Zero) {
-          IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
-          if (hDef != IntPtr.Zero) {
-            Thread t = new Thread(() => {
-              if (SetThreadDesktop(hDef)) {
-                IntPtr hp = FindWindow("Shell_TrayWnd", null);
-                if (hp != IntPtr.Zero) {
-                  ApplyTaskbarVisibilityOnWindow(hp, visible);
-                }
-                IntPtr hs = IntPtr.Zero;
-                while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
-                  ApplyTaskbarVisibilityOnWindow(hs, visible);
-                }
-              }
-            });
-            t.Start();
-            t.Join(600);
-            return;
-          }
-        }
-        if (hPrimary != IntPtr.Zero) {
-          ApplyTaskbarVisibilityOnWindow(hPrimary, visible);
-        }
-        IntPtr hs2 = IntPtr.Zero;
-        while ((hs2 = FindWindowEx(IntPtr.Zero, hs2, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
-          ApplyTaskbarVisibilityOnWindow(hs2, visible);
-        }
-      } catch {}
+      if (visible) {
+        SetNativeTaskbarSuppression(false, false);
+      } else {
+        SetNativeTaskbarSuppression(true, true);
+      }
     }
 
     public static bool RegisterAppBar(IntPtr hWnd, int left, int top, int right, int bottom, uint uEdge) {
@@ -844,46 +964,74 @@ namespace TwoCode {
     [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
 
+    public sealed class OrigMonitorInfo {
+      public string Device;
+      public RECT Monitor;
+      public RECT Work;
+    }
+
+    public static List<OrigMonitorInfo> originalMonitorInfos = new List<OrigMonitorInfo>();
     public static List<RECT> originalWorkAreas = new List<RECT>();
     public static bool hasStoredOriginalWorkAreas = false;
 
+    public static bool RectSame(RECT a, RECT b, int tol = 1) {
+      return Math.Abs(a.L - b.L) <= tol && Math.Abs(a.T - b.T) <= tol &&
+             Math.Abs(a.R - b.R) <= tol && Math.Abs(a.B - b.B) <= tol;
+    }
+
     public static void StoreOriginalWorkArea() {
-      if (!hasStoredOriginalWorkAreas) {
-        originalWorkAreas.Clear();
-        try {
-          EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) => {
-            MONITORINFOEX mi = new MONITORINFOEX();
-            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
-            if (GetMonitorInfo(hMon, ref mi)) {
-              originalWorkAreas.Add(mi.rcWork);
+      RunOnDefaultDesktop(() => {
+        var current = new List<OrigMonitorInfo>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) => {
+          MONITORINFOEX mi = new MONITORINFOEX();
+          mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+          if (GetMonitorInfo(hMon, ref mi)) {
+            current.Add(new OrigMonitorInfo { Device = mi.szDevice ?? "", Monitor = mi.rcMonitor, Work = mi.rcWork });
+          }
+          return true;
+        }, IntPtr.Zero);
+
+        if (current.Count == 0) return;
+
+        bool topologyChanged = !hasStoredOriginalWorkAreas || originalMonitorInfos.Count != current.Count;
+        if (!topologyChanged) {
+          for (int i = 0; i < current.Count; i++) {
+            if (originalMonitorInfos[i].Device != current[i].Device ||
+                !RectSame(originalMonitorInfos[i].Monitor, current[i].Monitor, 0)) {
+              topologyChanged = true;
+              break;
             }
-            return true;
-          }, IntPtr.Zero);
+          }
+        }
+
+        if (!hasStoredOriginalWorkAreas || (topologyChanged && !_hasModifiedWorkArea)) {
+          originalMonitorInfos = current;
+          originalWorkAreas.Clear();
+          foreach (var c in current) originalWorkAreas.Add(c.Work);
           hasStoredOriginalWorkAreas = true;
-        } catch {}
-      }
+        }
+      }, 500);
     }
 
     public static void RefreshMaximizedWindows() {
-      try {
-        IntPtr hDefault = OpenDesktop("Default", 0, false, 0x01FF);
-        Thread t = new Thread(() => {
-          if (hDefault != IntPtr.Zero) SetThreadDesktop(hDefault);
-          EnumWindows((hWnd, lParam) => {
-            if (!IsWindowVisible(hWnd) || !IsZoomed(hWnd)) return true;
-            System.Text.StringBuilder sb = new System.Text.StringBuilder(256);
-            GetWindowText(hWnd, sb, 256);
-            string title = sb.ToString();
-            if (string.IsNullOrWhiteSpace(title) || title == "Program Manager" || title == "Windows Input Experience" || title == "MeNotch") return true;
+      RunOnDefaultDesktop(() => {
+        EnumWindows((hWnd, lParam) => {
+          if (!IsWindowVisible(hWnd) || !IsZoomed(hWnd)) return true;
+          var clsSb = new System.Text.StringBuilder(64);
+          if (GetClassName(hWnd, clsSb, 64) > 0) {
+            string cls = clsSb.ToString();
+            if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") return true;
+          }
+          var sb = new System.Text.StringBuilder(256);
+          GetWindowText(hWnd, sb, 256);
+          string title = sb.ToString();
+          if (string.IsNullOrWhiteSpace(title) || title == "Program Manager" || title == "Windows Input Experience" || title == "MeNotch") return true;
 
-            // Gentle non-client frame update without moving, sizing, or activating (no unmaximize/maximize cycle)
-            SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
-            return true;
-          }, IntPtr.Zero);
-        });
-        t.Start();
-        t.Join(200);
-      } catch {}
+          // Gentle non-client frame recalculation without stealing focus or restoring/minimizing
+          SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
+          return true;
+        }, IntPtr.Zero);
+      }, 400);
     }
 
     private static Dictionary<string, string> iconCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1013,7 +1161,6 @@ namespace TwoCode {
         // Disable ACCENT_ENABLE_ACRYLICBLURBEHIND (4) by default unless MENOTCH_NATIVE_ACRYLIC=1:
         // Undocumented AccentState=4 on Electron DirectComposition (WS_EX_NOREDIRECTIONBITMAP) HWNDs causes
         // desktop-wide DWM flicker on Windows 11 Build 26300 hybrid GPUs. Use safe Chromium optical glass by default.
-        bool allowNativeAcrylic = Environment.GetEnvironmentVariable("MENOTCH_NATIVE_ACRYLIC") == "1";
         ACCENT_POLICY policy = new ACCENT_POLICY {
           AccentState = allowNativeAcrylic ? 4 : 0,
           AccentFlags = allowNativeAcrylic ? 2u : 0u,
@@ -1532,40 +1679,130 @@ namespace TwoCode {
       } catch {}
     }
 
-    public static bool SetDesktopWorkArea(int left, int top, int right, int bottom) {
-      try {
-        StoreOriginalWorkArea();
-        bool alreadyMatches = false;
+    public static bool SetDesktopWorkAreas(int[] flatRects) {
+      if (flatRects == null || flatRects.Length < 4) return false;
+      _lastWorkAreas = (int[])flatRects.Clone();
+      StoreOriginalWorkArea();
+      bool changedAny = false;
+      RunOnDefaultDesktop(() => {
+        var current = new List<MONITORINFOEX>();
         EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) => {
           MONITORINFOEX mi = new MONITORINFOEX();
           mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
-          if (GetMonitorInfo(hMon, ref mi)) {
-            if (Math.Abs(mi.rcWork.L - left) <= 1 && Math.Abs(mi.rcWork.T - top) <= 1 &&
-                Math.Abs(mi.rcWork.R - right) <= 1 && Math.Abs(mi.rcWork.B - bottom) <= 1) {
-              alreadyMatches = true;
-              return false;
-            }
-          }
+          if (GetMonitorInfo(hMon, ref mi)) current.Add(mi);
           return true;
         }, IntPtr.Zero);
-        if (alreadyMatches) return true;
 
-        RECT r = new RECT { L = left, T = top, R = right, B = bottom };
-        // SPIF_SENDCHANGE (2) already dispatches WM_SETTINGCHANGE once when changed; avoid duplicate HWND_BROADCAST storm
-        bool ok = SystemParametersInfo(0x002F, 0, ref r, 2);
-        return ok;
-      } catch { return false; }
+        for (int i = 0; i + 3 < flatRects.Length; i += 4) {
+          RECT target = new RECT { L = flatRects[i], T = flatRects[i + 1], R = flatRects[i + 2], B = flatRects[i + 3] };
+          bool alreadyMatches = false;
+          foreach (var mi in current) {
+            bool sameMonitor = target.L < mi.rcMonitor.R && target.R > mi.rcMonitor.L && target.T < mi.rcMonitor.B && target.B > mi.rcMonitor.T;
+            if (sameMonitor && RectSame(mi.rcWork, target, 1)) {
+              alreadyMatches = true;
+              break;
+            }
+          }
+          if (!alreadyMatches) {
+            if (SystemParametersInfo(0x002F, 0, ref target, 0)) {
+              changedAny = true;
+            }
+          }
+        }
+        _hasModifiedWorkArea = true;
+      }, 900);
+      if (changedAny) {
+        RefreshMaximizedWindows();
+      }
+      return true;
+    }
+
+    public static bool SetDesktopWorkArea(int left, int top, int right, int bottom) {
+      return SetDesktopWorkAreas(new int[] { left, top, right, bottom });
     }
 
     public static void RestoreOriginalWorkArea() {
-      try {
-        if (hasStoredOriginalWorkAreas) {
-          foreach (var rect in originalWorkAreas) {
-            RECT r = rect;
-            SystemParametersInfo(0x002F, 0, ref r, 2);
+      _lastWorkAreas = null;
+      bool changedAny = false;
+      RunOnDefaultDesktop(() => {
+        var current = new List<MONITORINFOEX>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) => {
+          MONITORINFOEX mi = new MONITORINFOEX();
+          mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+          if (GetMonitorInfo(hMon, ref mi)) current.Add(mi);
+          return true;
+        }, IntPtr.Zero);
+
+        if (hasStoredOriginalWorkAreas && originalMonitorInfos.Count > 0) {
+          foreach (var cur in current) {
+            OrigMonitorInfo match = null;
+            foreach (var orig in originalMonitorInfos) {
+              if (orig.Device == cur.szDevice && RectSame(orig.Monitor, cur.rcMonitor, 2)) {
+                match = orig;
+                break;
+              }
+            }
+            if (match != null && !RectSame(cur.rcWork, match.Work, 1)) {
+              RECT r = match.Work;
+              if (SystemParametersInfo(0x002F, 0, ref r, 0)) {
+                changedAny = true;
+              }
+            }
           }
         }
-      } catch {}
+        _hasModifiedWorkArea = false;
+      }, 900);
+      if (changedAny) {
+        RefreshMaximizedWindows();
+      }
+    }
+
+    private static readonly object _shutdownLock = new object();
+    private static volatile bool _shutdownRestored = false;
+
+    public static void ShutdownRestoreOnce(bool fromCrashOrEof) {
+      lock (_shutdownLock) {
+        if (_shutdownRestored) return;
+        _shutdownRestored = true;
+        bool wasHiddenInMem = _suppressNativePrimary || _suppressNativeSecondary || _alteredAppBarState;
+        bool modWorkInMem = _hasModifiedWorkArea;
+        _suppressNativePrimary = false;
+        _suppressNativeSecondary = false;
+
+        string recPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "menotch", "native-taskbar-recovery.json");
+        bool fileSaysHidden = false;
+        bool wasAhFromFile = false;
+        try {
+          if (File.Exists(recPath)) {
+            string json = File.ReadAllText(recPath);
+            fileSaysHidden = json.IndexOf("\"nativeHidden\":true", StringComparison.OrdinalIgnoreCase) >= 0;
+            wasAhFromFile = json.IndexOf("\"wasAutoHide\":true", StringComparison.OrdinalIgnoreCase) >= 0;
+          }
+        } catch {}
+
+        if (wasHiddenInMem || modWorkInMem || fileSaysHidden) {
+          try { RestoreOriginalWorkArea(); } catch {}
+          try { SetNativeTaskbarSuppression(false, false); } catch {}
+          if (fileSaysHidden && _hasOrigAppBarState) {
+            try { SetAllTaskbarsAutoHide((_origAppBarState & 1) != 0); } catch {}
+          } else if (fileSaysHidden && wasAhFromFile) {
+            try { SetAllTaskbarsAutoHide(true); } catch {}
+          }
+          // Ping Shell_TrayWnd and verify visible in case an async hide just raced before exit
+          RunOnDefaultDesktop(() => {
+            IntPtr hp = FindWindow("Shell_TrayWnd", null);
+            if (hp != IntPtr.Zero) {
+              ShowWindowAsync(hp, 5);
+              if (!IsWindowVisible(hp)) SetWindowPos(hp, IntPtr.Zero, 0, 0, 0, 0, 0x0057);
+              IntPtr res = IntPtr.Zero;
+              SendMessageTimeout(hp, 0, IntPtr.Zero, IntPtr.Zero, 2, 250, out res);
+            }
+          }, 400);
+          try {
+            File.WriteAllText(recPath, "{\"nativeHidden\":false,\"wasAutoHide\":false,\"restoredBy\":\"" + (fromCrashOrEof ? "sentinel" : "quit") + "\"}");
+          } catch {}
+        }
+      }
     }
 
     public static void StartSentinel(int parentPid) {
@@ -1574,34 +1811,16 @@ namespace TwoCode {
       Thread t = new Thread(() => {
         try {
           var p = System.Diagnostics.Process.GetProcessById(parentPid);
-          p.WaitForExit();
-        } catch {}
-        try {
-          ClearDwmPreviews();
-        } catch {}
-        try {
-          RestoreOriginalWorkArea();
-        } catch {}
-        try {
-          string recPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "menotch", "native-taskbar-recovery.json");
-          if (File.Exists(recPath)) {
-            string json = File.ReadAllText(recPath);
-            if (json.IndexOf("\"nativeHidden\":true", StringComparison.OrdinalIgnoreCase) >= 0) {
-              bool wasAh = json.IndexOf("\"wasAutoHide\":true", StringComparison.OrdinalIgnoreCase) >= 0;
-              SetTaskbarsVisible(true);
-              SetAllTaskbarsAutoHide(wasAh);
-            }
-          } else {
-            SetTaskbarsVisible(true);
+          while (!p.HasExited) {
+            if (p.WaitForExit(250)) break;
+            try { p.Refresh(); } catch { break; }
           }
-        } catch {
-          try { SetTaskbarsVisible(true); } catch {}
-        }
-        try {
-          System.Environment.Exit(0);
         } catch {}
+        try { ClearDwmPreviews(); } catch {}
+        ShutdownRestoreOnce(true);
+        try { System.Environment.Exit(0); } catch {}
       });
-      t.IsBackground = true;
+      t.IsBackground = false;
       t.Start();
     }
   }
@@ -1893,7 +2112,9 @@ namespace TwoCodeVolume {
 }
 '@
 }
-catch {}
+catch {
+  [Console]::Error.WriteLine("TwoCode C# compile error: " + $_.Exception.Message)
+}
 
 # Failsafe Native Sentinel: If parent Electron process terminates or crashes, immediately restore native Windows taskbar!
 if ($ParentPid -and $ParentPid -gt 0) {
@@ -1996,7 +2217,7 @@ function CheckFull {
   # hidden as long as it ran, even on the desktop. It only counts when the window in front really fills the screen.
   try {
     $q = 0; [void][TwoCode.Quns]::SHQueryUserNotificationState([ref]$q);
-    $f = (@(2, 3, 4) -contains $q) -or ($q -eq 7 -and [TwoCodeMon.Front]::Covers())
+    $f = (@(2, 3, 4) -contains $q) -or (($q -eq 5 -or $q -eq 7) -and [TwoCodeMon.Front]::Covers())
     $isD3D = ($q -eq 3)
   }
   catch { return }
@@ -2007,33 +2228,44 @@ function CheckFull {
   }
 }
 
+function CleanNotifText([string]$val) {
+  if ([string]::IsNullOrEmpty($val)) { return "" }
+  $cleaned = [regex]::Replace($val, "[\u200B-\u200F\u202A-\u202E\u2066-\u2069\r\n]+", " ")
+  $cleaned = [regex]::Replace($cleaned, "\s{2,}", " ").Trim()
+  return $cleaned
+}
+
 function FormatNotif($n) {
   $app = ""
   try { $app = $n.AppInfo.DisplayInfo.DisplayName } catch {}
   if ([string]::IsNullOrEmpty($app)) { try { $app = $n.AppInfo.Id } catch {} }
+  $app = CleanNotifText $app
   $title = ""
   $body = ""
   try {
     $binding = $n.Notification.Visual.GetBinding([Windows.UI.Notifications.KnownNotificationBindings]::ToastGeneric)
     if ($binding) {
       $texts = @($binding.GetTextElements())
-      if ($texts.Count -gt 0) { $title = $texts[0].Text }
+      if ($texts.Count -gt 0) { $title = CleanNotifText $texts[0].Text }
       if ($texts.Count -gt 1) {
         $bodyList = @()
         for ($i = 1; $i -lt $texts.Count; $i++) {
-          if ($texts[$i].Text) { $bodyList += $texts[$i].Text }
+          $seg = CleanNotifText $texts[$i].Text
+          if ($seg) { $bodyList += $seg }
         }
-        $body = $bodyList -join ' '
+        $body = ($bodyList -join ' ').Trim()
       }
     }
   }
   catch {}
+  $isComm = ($app -match '(?i)whatsapp|telegram|discord|slack|teams|signal|messenger|messages|outlook|mail|thunderbird|phone link|skype')
   return @{
-    id    = $n.Id
-    app   = if ($app) { $app } else { "System" }
-    title = if ($title) { $title } else { "Notification" }
-    body  = $body
-    time  = $n.CreationTime.ToString("o")
+    id       = $n.Id
+    app      = if ($app) { $app } else { "System" }
+    title    = $title
+    body     = $body
+    category = if ($isComm) { "communication" } else { "system" }
+    time     = $n.CreationTime.ToString("o")
   }
 }
 
@@ -2061,10 +2293,11 @@ function GetActiveNotifs {
 
       foreach ($n in $sorted) {
         $item = FormatNotif $n
-        # Noise filter: skip Alienware preset switching and hardware spam
+        # Noise filter: skip hardware preset switching, silent telemetry, and empty system spam
         if ($item.app -match '(?i)alienware|awcc|dell optimizer|supportassist|hp support|lenovo vantage|armoury crate' -or 
           $item.title -match '(?i)switching to .* preset|thermal profile|balanced preset|performance preset' -or
-          $item.body -match '(?i)alienware command center') {
+          $item.body -match '(?i)alienware command center' -or
+          ([string]::IsNullOrWhiteSpace($item.title) -and [string]::IsNullOrWhiteSpace($item.body))) {
           continue
         }
         if ($item.app -or $item.title -or $item.body) {
@@ -2133,10 +2366,11 @@ function CheckNotif {
 
         $script:notifSeen[$n.Id] = $true
         $item = FormatNotif $n
-        # Noise filter: skip Alienware preset switching and hardware spam
-        if ($item.app -match 'Alienware|AWCC|Dell Optimizer|SupportAssist|HP Support|Lenovo Vantage|Armoury Crate' -or 
-          $item.title -match 'Switching to .* Preset|Thermal profile|Balanced Preset|Performance Preset' -or
-          $item.body -match 'Alienware Command Center') {
+        # Noise filter: skip hardware preset switching, silent telemetry, and empty system spam
+        if ($item.app -match '(?i)Alienware|AWCC|Dell Optimizer|SupportAssist|HP Support|Lenovo Vantage|Armoury Crate' -or 
+          $item.title -match '(?i)Switching to .* Preset|Thermal profile|Balanced Preset|Performance Preset' -or
+          $item.body -match '(?i)Alienware Command Center' -or
+          ([string]::IsNullOrWhiteSpace($item.title) -and [string]::IsNullOrWhiteSpace($item.body))) {
           continue
         }
         $key = "$($n.Id):$($item.title.GetHashCode()):$($item.body.GetHashCode())"
@@ -3131,16 +3365,23 @@ try {
   Say @{ os_transparency = $transEnabled }
 }
 catch { Say @{ os_transparency = $true } }
-try { SendEndpoints } catch {}
 try { [TwoCode.Front]::StartEventPump() } catch {}
 $script:lastWinEventPush = [DateTime]::MinValue
-try { GetRunningWindows } catch {}
+$script:initScanDone = $false
+Say @{ helper_ready = $true }
 # Notifications are strictly queried on-demand via notifs_get (zero startup lag or DB locks)
 while ($true) {
   if ($pending.IsCompleted) {
     $cmd = $pending.Result
-    if ($null -eq $cmd) { break } # TwoCode is gone
+    if ($null -eq $cmd) {
+      try { [TwoCode.Front]::ShutdownRestoreOnce($true) } catch {}
+      break
+    } # TwoCode is gone
     $parts = $cmd.Trim().Split(' ')
+    if ($parts[0] -eq 'quit') {
+      try { [TwoCode.Front]::ShutdownRestoreOnce($false) } catch {}
+      break
+    }
     if ($parts[0] -eq 'endpoints') { SendEndpoints; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'notifs_get') { GetActiveNotifs; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'notifs_clear') { ClearAllNotifs; $pending = $reader.ReadLineAsync(); continue }
@@ -3293,28 +3534,51 @@ while ($true) {
     }
     if ($parts[0] -eq 'taskbar_hide') {
       try {
-        [TwoCode.Front]::SetTaskbarsVisible($false)
+        $incSec = $true
+        if ($parts.Count -ge 2 -and $parts[1] -eq '0') { $incSec = $false }
+        [TwoCode.Front]::SetNativeTaskbarSuppression($true, $incSec)
       }
       catch {}
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'taskbar_show') {
       try {
-        [TwoCode.Front]::SetTaskbarsVisible($true)
+        [TwoCode.Front]::SetNativeTaskbarSuppression($false, $false)
       }
       catch {}
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'taskbar_autohide' -and $parts.Count -ge 2) {
       try {
-        [TwoCode.Front]::SetAllTaskbarsAutoHide($parts[1] -eq '1')
+        $ah = ($parts[1] -eq '1')
+        if ($ah) {
+          [TwoCode.Front]::SetNativeTaskbarSuppression($false, $false)
+          [TwoCode.Front]::SetAllTaskbarsAutoHide($true)
+        } else {
+          $origAh = [TwoCode.Front]::GetOriginalAutoHideState()
+          [TwoCode.Front]::SetAllTaskbarsAutoHide($origAh)
+        }
+      }
+      catch {}
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'workarea_set_all' -and $parts.Count -ge 5) {
+      try {
+        $coords = New-Object System.Collections.Generic.List[int]
+        for ($wi = 1; $wi -lt $parts.Count; $wi++) {
+          [int]$parsedInt = 0
+          if ([int]::TryParse($parts[$wi], [ref]$parsedInt)) { $coords.Add($parsedInt) }
+        }
+        if ($coords.Count -ge 4) {
+          [void][TwoCode.Front]::SetDesktopWorkAreas($coords.ToArray())
+        }
       }
       catch {}
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'workarea_set' -and $parts.Count -ge 5) {
       try {
-        [TwoCode.Front]::SetDesktopWorkArea([int]$parts[1], [int]$parts[2], [int]$parts[3], [int]$parts[4])
+        [void][TwoCode.Front]::SetDesktopWorkArea([int]$parts[1], [int]$parts[2], [int]$parts[3], [int]$parts[4])
       }
       catch {}
       $pending = $reader.ReadLineAsync(); continue
@@ -3322,6 +3586,23 @@ while ($true) {
     if ($parts[0] -eq 'workarea_restore') {
       try {
         [TwoCode.Front]::RestoreOriginalWorkArea()
+      }
+      catch {}
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'workarea_baseline_get') {
+      try {
+        [TwoCode.Front]::StoreOriginalWorkArea()
+        $origAh = [TwoCode.Front]::GetOriginalAutoHideState()
+        $mons = @()
+        foreach ($m in [TwoCode.Front]::originalMonitorInfos) {
+          $mons += @{
+            device = $m.Device
+            mon    = @($m.Monitor.L, $m.Monitor.T, $m.Monitor.R, $m.Monitor.B)
+            work   = @($m.Work.L, $m.Work.T, $m.Work.R, $m.Work.B)
+          }
+        }
+        Say @{ workarea_baseline = @{ wasAutoHide = $origAh; monitors = $mons } }
       }
       catch {}
       $pending = $reader.ReadLineAsync(); continue
@@ -3697,14 +3978,23 @@ while ($true) {
     $gcAt = [DateTime]::UtcNow.AddSeconds(90)
     try { [System.GC]::Collect(1) } catch {}
   }
+  if ([TwoCode.Front]::ConsumeShellTaskbarRecreated()) {
+    Say @{ shell_taskbar_recreated = $true }
+  }
   if ([TwoCode.Front]::ConsumeWinEventDirty()) {
     $nowWe = [DateTime]::UtcNow
     if (($nowWe - $script:lastWinEventPush).TotalMilliseconds -ge 140) {
       $script:lastWinEventPush = $nowWe
+      CheckFull
       CheckFront
       GetRunningWindows
       $frontAt = $nowWe.AddMilliseconds(1400)
     }
+  }
+  if (-not $script:initScanDone) {
+    $script:initScanDone = $true
+    try { SendEndpoints } catch {}
+    try { GetRunningWindows } catch {}
   }
   # Event-driven Wait on stdin task or SetWinEventHook wakeup (0ms wakeup latency, <0.1% idle CPU)
   $nowUtc = [DateTime]::UtcNow

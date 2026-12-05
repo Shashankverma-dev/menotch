@@ -209,26 +209,6 @@ class MediaSessionController extends EventEmitter {
     }
   }
 
-  stop() {
-    this.isStopping = true;
-    if (this.restartTimer) {
-      clearTimeout(this.restartTimer);
-      this.restartTimer = null;
-    }
-    if (this.child) {
-      try {
-        const pid = this.child.pid;
-        this.child.stdin?.end();
-        this.child.kill();
-        if (pid) {
-          const { exec } = require('child_process');
-          exec(`taskkill /F /T /PID ${pid} 2>nul`);
-        }
-      } catch { }
-      this.child = null;
-    }
-  }
-
   sendCommand(cmd) {
     if (this.child && this.child.stdin && !this.child.stdin.destroyed && this.child.stdin.writable) {
       try {
@@ -252,10 +232,18 @@ class MediaSessionController extends EventEmitter {
   triggerSearch() { this.sendCommand(`win_chord ${0x53}`); }
   triggerChevron() { this.sendCommand(`win_chord ${0x42}`); }
   triggerActionCenter() { this.sendCommand('action_center'); }
-  hideTaskbar() { this.sendCommand('taskbar_hide'); }
+  hideTaskbar(includeSecondary = true) { this.sendCommand(`taskbar_hide ${includeSecondary ? 1 : 0}`); }
   showTaskbar() { this.sendCommand('taskbar_show'); }
   setDesktopWorkArea(left, top, right, bottom) {
     this.sendCommand(`workarea_set ${Math.round(left)} ${Math.round(top)} ${Math.round(right)} ${Math.round(bottom)}`);
+  }
+  setDesktopWorkAreas(flatCoords = []) {
+    if (Array.isArray(flatCoords) && flatCoords.length >= 4) {
+      this.sendCommand(`workarea_set_all ${flatCoords.map(n => Math.round(n)).join(' ')}`);
+    }
+  }
+  requestWorkAreaBaseline() {
+    this.sendCommand('workarea_baseline_get');
   }
   restoreDesktopWorkArea() {
     this.sendCommand('workarea_restore');
@@ -577,6 +565,22 @@ class MediaSessionController extends EventEmitter {
     try {
       const data = JSON.parse(line);
 
+      if (data.helper_ready) {
+        this.emit('helper-ready');
+        return;
+      }
+
+      if (data.shell_taskbar_recreated) {
+        this.emit('shell-taskbar-recreated');
+        return;
+      }
+
+      if (data.workarea_baseline) {
+        this.workAreaBaseline = data.workarea_baseline;
+        this.emit('workarea-baseline', data.workarea_baseline);
+        return;
+      }
+
       // 0. Native Windows Radios & Net Status
       if (data.net) {
         this.currentNet = data.net;
@@ -812,16 +816,31 @@ class MediaSessionController extends EventEmitter {
 
   stop() {
     this.isStopping = true;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     if (this.child) {
+      const ch = this.child;
+      let forceTimer = null;
+      const cancelForce = () => {
+        if (forceTimer) {
+          clearTimeout(forceTimer);
+          forceTimer = null;
+        }
+      };
+      try { ch.once('exit', cancelForce); } catch (_) { }
       try {
         this.sendCommand('quit');
-        if (this.child.stdin && !this.child.stdin.destroyed) {
-          this.child.stdin.end();
+        if (ch.stdin && !ch.stdin.destroyed) {
+          ch.stdin.end();
         }
       } catch (_) { }
-      try {
-        this.child.kill();
-      } catch (_) { }
+      forceTimer = setTimeout(() => {
+        forceTimer = null;
+        try { if (!ch.killed) ch.kill(); } catch (_) { }
+      }, 1200);
+      if (typeof forceTimer.unref === 'function') forceTimer.unref();
       this.child = null;
     }
     this.removeAllListeners();

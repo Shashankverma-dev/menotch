@@ -57,6 +57,8 @@ export function probeWebGL2Capability(): GlassCapabilityReport {
 
 export interface LiquidGlassShaderParams {
   hasBackdrop: boolean;
+  backdropSource?: TexImageSource | null;
+  backdropKey?: string;
   isLight: boolean;
   cornerRadius: number;
   shapeSmoothing: number; // 0..100
@@ -71,6 +73,7 @@ export interface LiquidGlassShaderParams {
   topFlush?: boolean;
   earX?: number;
   earY?: number;
+  scrimBoost?: number;
 }
 
 interface CompiledProgram {
@@ -156,6 +159,7 @@ export class LiquidGlassWebGLRenderer {
   private bgFbo: FboTarget | null = null;
   private hFbo: FboTarget | null = null;
   private vFbo: FboTarget | null = null;
+  private externalBgTex: WebGLTexture | null = null;
   private fallbackTex: WebGLTexture | null = null;
   private lastBgKey = '';
   private disposed = false;
@@ -279,51 +283,79 @@ export class LiquidGlassWebGLRenderer {
     let blurredTex = this.fallbackTex!;
     let useBackdrop = false;
 
-    if (params.hasBackdrop && this.ensureBackdropPrograms() && this.bgProg && this.hBlurProg && this.vBlurProg) {
-      useBackdrop = true;
-      const blurR = params.performanceMode ? Math.min(12, Math.round(params.blurRadiusPx * 0.5)) : Math.min(48, Math.round(params.blurRadiusPx));
-      const bgKey = `${pxW}x${pxH}|${params.isLight ? 1 : 0}|${blurR}`;
-      this.bgFbo = this.ensureFbo(this.bgFbo, pxW, pxH);
-      this.hFbo = this.ensureFbo(this.hFbo, pxW, pxH);
-      this.vFbo = this.ensureFbo(this.vFbo, pxW, pxH);
+    if (params.hasBackdrop && this.ensureBackdropPrograms() && this.hBlurProg && this.vBlurProg) {
+      const hasExternal = Boolean(params.backdropSource);
+      if (hasExternal || this.bgProg) {
+        useBackdrop = true;
+        const blurR = params.performanceMode
+          ? Math.min(6, Math.round(params.blurRadiusPx * 0.25))
+          : Math.max(1, Math.min(18, Math.round(params.blurRadiusPx)));
+        const bgKey = `${pxW}x${pxH}|${params.isLight ? 1 : 0}|${blurR}|${params.backdropKey || (hasExternal ? 'ext' : 'prev')}`;
+        this.hFbo = this.ensureFbo(this.hFbo, pxW, pxH);
+        this.vFbo = this.ensureFbo(this.vFbo, pxW, pxH);
+        if (!hasExternal) this.bgFbo = this.ensureFbo(this.bgFbo, pxW, pxH);
 
-      if (this.bgFbo && this.hFbo && this.vFbo) {
-        if (bgKey !== this.lastBgKey) {
-          this.lastBgKey = bgKey;
-          gl.disable(gl.BLEND);
-          gl.viewport(0, 0, pxW, pxH);
+        let srcTex: WebGLTexture | null = hasExternal ? this.externalBgTex : (this.bgFbo?.tex ?? null);
+        if (this.hFbo && this.vFbo && (hasExternal || this.bgFbo)) {
+          if (bgKey !== this.lastBgKey) {
+            this.lastBgKey = bgKey;
+            gl.disable(gl.BLEND);
+            gl.viewport(0, 0, pxW, pxH);
 
-          // Pass 1: Synthetic Studio Backdrop
-          gl.bindFramebuffer(gl.FRAMEBUFFER, this.bgFbo.fbo);
-          gl.useProgram(this.bgProg.program);
-          gl.uniform2f(this.bgProg.uniforms.get('u_resolution') ?? null, pxW, pxH);
-          gl.uniform1i(this.bgProg.uniforms.get('u_isLightBg') ?? null, params.isLight ? 1 : 0);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            if (hasExternal && params.backdropSource) {
+              if (!this.externalBgTex) {
+                this.externalBgTex = gl.createTexture();
+              }
+              srcTex = this.externalBgTex;
+              if (srcTex) {
+                gl.bindTexture(gl.TEXTURE_2D, srcTex);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1);
+                gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, params.backdropSource);
+                gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 0);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+                gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+              }
+            } else if (this.bgFbo && this.bgProg) {
+              // Pass 1: Studio optical preview backdrop (Settings preview card only)
+              gl.bindFramebuffer(gl.FRAMEBUFFER, this.bgFbo.fbo);
+              gl.useProgram(this.bgProg.program);
+              gl.uniform2f(this.bgProg.uniforms.get('u_resolution') ?? null, pxW, pxH);
+              gl.uniform1i(this.bgProg.uniforms.get('u_isLightBg') ?? null, params.isLight ? 1 : 0);
+              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+              srcTex = this.bgFbo.tex;
+            }
 
-          // Pass 2 & 3: Separable H/V Gaussian Blur
-          const weights = computeGaussianWeights(blurR);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, this.hFbo.fbo);
-          gl.useProgram(this.hBlurProg.program);
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, this.bgFbo.tex);
-          gl.uniform1i(this.hBlurProg.uniforms.get('u_prevPassTexture') ?? null, 0);
-          gl.uniform2f(this.hBlurProg.uniforms.get('u_resolution') ?? null, pxW, pxH);
-          gl.uniform1i(this.hBlurProg.uniforms.get('u_blurRadius') ?? null, blurR);
-          gl.uniform1fv(this.hBlurProg.uniforms.get('u_blurWeights') ?? null, weights);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            if (srcTex) {
+              // Pass 2 & 3: Reference VBlur -> HBlur separable Gaussian pipeline
+              const weights = computeGaussianWeights(blurR);
+              gl.bindFramebuffer(gl.FRAMEBUFFER, this.vFbo.fbo);
+              gl.useProgram(this.vBlurProg.program);
+              gl.activeTexture(gl.TEXTURE0);
+              gl.bindTexture(gl.TEXTURE_2D, srcTex);
+              gl.uniform1i(this.vBlurProg.uniforms.get('u_prevPassTexture') ?? null, 0);
+              gl.uniform2f(this.vBlurProg.uniforms.get('u_resolution') ?? null, pxW, pxH);
+              gl.uniform1i(this.vBlurProg.uniforms.get('u_blurRadius') ?? null, blurR);
+              gl.uniform1fv(this.vBlurProg.uniforms.get('u_blurWeights') ?? null, weights);
+              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-          gl.bindFramebuffer(gl.FRAMEBUFFER, this.vFbo.fbo);
-          gl.useProgram(this.vBlurProg.program);
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, this.hFbo.tex);
-          gl.uniform1i(this.vBlurProg.uniforms.get('u_prevPassTexture') ?? null, 0);
-          gl.uniform2f(this.vBlurProg.uniforms.get('u_resolution') ?? null, pxW, pxH);
-          gl.uniform1i(this.vBlurProg.uniforms.get('u_blurRadius') ?? null, blurR);
-          gl.uniform1fv(this.vBlurProg.uniforms.get('u_blurWeights') ?? null, weights);
-          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+              gl.bindFramebuffer(gl.FRAMEBUFFER, this.hFbo.fbo);
+              gl.useProgram(this.hBlurProg.program);
+              gl.activeTexture(gl.TEXTURE0);
+              gl.bindTexture(gl.TEXTURE_2D, this.vFbo.tex);
+              gl.uniform1i(this.hBlurProg.uniforms.get('u_prevPassTexture') ?? null, 0);
+              gl.uniform2f(this.hBlurProg.uniforms.get('u_resolution') ?? null, pxW, pxH);
+              gl.uniform1i(this.hBlurProg.uniforms.get('u_blurRadius') ?? null, blurR);
+              gl.uniform1fv(this.hBlurProg.uniforms.get('u_blurWeights') ?? null, weights);
+              gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+            }
+          }
+          if (srcTex) {
+            bgTex = srcTex;
+            blurredTex = this.hFbo.tex;
+          }
         }
-        bgTex = this.bgFbo.tex;
-        blurredTex = this.vFbo.tex;
       }
     }
 
@@ -347,6 +379,7 @@ export class LiquidGlassWebGLRenderer {
     gl.uniform1i(u.get('u_topFlush') ?? null, params.topFlush ? 1 : 0);
     gl.uniform1f(u.get('u_earX') ?? null, Math.max(0, params.earX || 0));
     gl.uniform1f(u.get('u_earY') ?? null, Math.max(0, params.earY || 0));
+    gl.uniform1f(u.get('u_scrimBoost') ?? null, Math.max(0, Math.min(1, params.scrimBoost || 0)));
     gl.uniform1i(u.get('u_isLight') ?? null, params.isLight ? 1 : 0);
     gl.uniform2f(u.get('u_resolution') ?? null, pxW, pxH);
     gl.uniform1f(u.get('u_dpr') ?? null, safeDpr);
@@ -357,34 +390,38 @@ export class LiquidGlassWebGLRenderer {
     gl.uniform4fv(u.get('u_cornerVertical') ?? null, corners.vertical);
     gl.uniform4fv(u.get('u_tint') ?? null, params.tintRgba);
 
-    // Optical refraction & dispersion parameters (restrained per Section 12)
+    // Optical refraction & dispersion parameters (calibrated to iyinchao/liquid-glass-studio)
+    // Scale rim thickness & Fresnel/Glare falloff on compact bars (e.g. 28px notch) so specular rim hugs the bevel without washing out center text
+    const minHalfDim = Math.min(glassW, glassH) * 0.5;
+    const rimScale = (!useBackdrop && minHalfDim < 28) ? Math.max(0.24, minHalfDim / 28) : 1.0;
     const refK = Math.max(0, Math.min(1, params.refractionIntensity));
-    gl.uniform1f(u.get('u_refThickness') ?? null, 8 + refK * 18);
-    gl.uniform1f(u.get('u_refDistance') ?? null, 0.04 + refK * 0.28);
-    gl.uniform1f(u.get('u_refFactor') ?? null, 1.08 + refK * 0.36);
-    gl.uniform1f(u.get('u_refDispersion') ?? null, params.performanceMode ? 0 : params.dispersionIntensity * 8.0);
+    gl.uniform1i(u.get('u_blurEdge') ?? null, 1);
+    gl.uniform1f(u.get('u_refThickness') ?? null, (12 + refK * 18) * rimScale);
+    gl.uniform1f(u.get('u_refDistance') ?? null, 0.03 + refK * 0.08);
+    gl.uniform1f(u.get('u_refFactor') ?? null, 1.24 + refK * 0.34);
+    gl.uniform1f(u.get('u_refDispersion') ?? null, params.performanceMode ? 0 : params.dispersionIntensity * 10.0);
 
-    // Fresnel edge reflection (0..1.0 normalized shader intensity)
+    // Fresnel edge reflection (matches reference 20% hardness + 30 range, scaled on thin capsules)
     const fresnelK = Math.max(0, Math.min(1, params.fresnelIntensity));
-    gl.uniform1f(u.get('u_refFresnelRange') ?? null, 30);
-    gl.uniform1f(u.get('u_refFresnelFactor') ?? null, fresnelK * 0.85);
-    gl.uniform1f(u.get('u_refFresnelHardness') ?? null, 0.02);
+    gl.uniform1f(u.get('u_refFresnelRange') ?? null, 32 * rimScale);
+    gl.uniform1f(u.get('u_refFresnelFactor') ?? null, fresnelK * (rimScale < 1 ? 0.52 : 0.65));
+    gl.uniform1f(u.get('u_refFresnelHardness') ?? null, rimScale < 1 ? 0.08 : 0.20);
 
-    // Specular glare highlight (static diagonal solar highlight, zero mouse tracking)
+    // Dual-sided diagonal solar specular glare (matches reference 20% hardness + 80% opposite factor)
     const glareK = Math.max(0, Math.min(1, params.glareIntensity));
-    gl.uniform1f(u.get('u_glareRange') ?? null, 34);
-    gl.uniform1f(u.get('u_glareConvergence') ?? null, 0.48);
-    gl.uniform1f(u.get('u_glareOppositeFactor') ?? null, 0.65);
-    gl.uniform1f(u.get('u_glareFactor') ?? null, glareK * 0.78);
-    gl.uniform1f(u.get('u_glareHardness') ?? null, 0.02);
-    gl.uniform1f(u.get('u_glareAngle') ?? null, -0.68);
+    gl.uniform1f(u.get('u_glareRange') ?? null, 30 * rimScale);
+    gl.uniform1f(u.get('u_glareConvergence') ?? null, 0.50);
+    gl.uniform1f(u.get('u_glareOppositeFactor') ?? null, 0.80);
+    gl.uniform1f(u.get('u_glareFactor') ?? null, glareK * (rimScale < 1 ? 0.62 : 0.90));
+    gl.uniform1f(u.get('u_glareHardness') ?? null, rimScale < 1 ? 0.08 : 0.20);
+    gl.uniform1f(u.get('u_glareAngle') ?? null, -0.58);
 
-    // Subtle rim shading
-    gl.uniform1f(u.get('u_darkEdgeWidth') ?? null, 1.4);
-    gl.uniform1f(u.get('u_darkEdgeFactor') ?? null, Math.max(0, Math.min(0.45, params.borderOpacity * 0.28)));
-    gl.uniform1f(u.get('u_darkEdgeSoftness') ?? null, 0.65);
-    gl.uniform1f(u.get('u_darkEdgeFade') ?? null, 0.45);
-    gl.uniform1f(u.get('u_darkEdgeRange') ?? null, 0.72);
+    // Subtle 1px dark outer refractive bevel (provides crisp edge legibility over white backgrounds)
+    gl.uniform1f(u.get('u_darkEdgeWidth') ?? null, 1.0);
+    gl.uniform1f(u.get('u_darkEdgeFactor') ?? null, Math.max(0.16, Math.min(0.60, params.borderOpacity * 0.56)));
+    gl.uniform1f(u.get('u_darkEdgeSoftness') ?? null, 0.35);
+    gl.uniform1f(u.get('u_darkEdgeFade') ?? null, 0.67);
+    gl.uniform1f(u.get('u_darkEdgeRange') ?? null, 0.75);
     gl.uniform1f(u.get('u_darkEdgeLighting') ?? null, 0.25);
 
     gl.uniform1i(u.get('u_contourCount') ?? null, Math.min(MAX_CONTOUR_POINTS, contour.count));
@@ -411,6 +448,7 @@ export class LiquidGlassWebGLRenderer {
           try { gl.deleteTexture(f.tex); } catch {}
         }
       });
+      if (this.externalBgTex) try { gl.deleteTexture(this.externalBgTex); } catch {}
       if (this.fallbackTex) try { gl.deleteTexture(this.fallbackTex); } catch {}
       [this.mainProg, this.bgProg, this.hBlurProg, this.vBlurProg].forEach((p) => {
         if (p) try { gl.deleteProgram(p.program); } catch {}

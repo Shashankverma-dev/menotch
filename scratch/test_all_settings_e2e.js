@@ -187,7 +187,8 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
     const deadCount = await settings.eval(`
       const deadIds = [
         'chkTintWallpaper','chkPetAppAware','chkAutoWeeklyBackup','chkAutoUpdateCheck','chkNotifyUpdates','segUpdateChannel','linkGithub','linkChangelog','linkDocs',
-        'segSoftEdge','segNotchLiquidFinish','btnSyncLiquidGlassBoth','rngNotchLgRefraction','rngNotchLgFresnel','rngNotchLgGlare','rngNotchLgDispersion','rngNotchLgSmoothing','chkNotchHoverExpand'
+        'segSoftEdge','segNotchLiquidFinish','btnSyncLiquidGlassBoth','rngNotchLgRefraction','rngNotchLgFresnel','rngNotchLgGlare','rngNotchLgDispersion','rngNotchLgSmoothing','chkNotchHoverExpand',
+        'rngNotchLgOpacity','rngNotchLgBlurAmount','chkNotchLgPerfMode','segOutlineWidth','edgeWidthPills','edgeSpeedPills'
       ];
       return deadIds.filter(id => !!document.getElementById(id)).length;
     `);
@@ -252,6 +253,8 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
       sz.dispatchEvent(new Event('change', { bubbles: true }));
       document.querySelector('#segRestingLayout .seg-btn[data-val="center"]')?.click();
       document.querySelector('#segRestingContent .seg-btn[data-val="pet"]')?.click();
+      document.querySelector('#segHoverDelay .seg-btn[data-val="70"]')?.click();
+      document.querySelector('#segMotionStyle .seg-btn[data-val="snappy"]')?.click();
     `);
     await sleep(450);
     const notchGeomWide = await notch.eval(`
@@ -260,10 +263,10 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
       const r = document.getElementById('collapsedPill')?.getBoundingClientRect();
       const wGroup = document.getElementById('restingWeatherGroup')?.style.display;
       const layoutCenter = document.getElementById('pillSlotResting')?.classList.contains('layout-center');
-      return { style: s.style, shape: s.shape, size: s.size, cls: nc?.className, width: Math.round(r?.width || 0), wGroup, layoutCenter };
+      return { style: s.style, shape: s.shape, size: s.size, hoverDelayMs: s.hoverDelayMs, motionStyle: s.motionStyle, cls: nc?.className, width: Math.round(r?.width || 0), wGroup, layoutCenter };
     `);
-    assert('Notch Style/Shape/Size/Resting settings alter live Notch runtime',
-      notchGeomWide.style === 'island' && notchGeomWide.shape === 'wide' && notchGeomWide.size === 115 && notchGeomWide.width >= 290 && notchGeomWide.wGroup === 'none' && notchGeomWide.layoutCenter === true,
+    assert('Notch Style/Shape/Size/Resting/Hover/Motion settings alter live Notch runtime',
+      notchGeomWide.style === 'island' && notchGeomWide.shape === 'wide' && notchGeomWide.size === 115 && notchGeomWide.hoverDelayMs === 70 && notchGeomWide.motionStyle === 'snappy' && notchGeomWide.width >= 290 && notchGeomWide.wGroup === 'none' && notchGeomWide.layoutCenter === true,
       JSON.stringify(notchGeomWide));
 
     // Switch back restingContent to both so Weather/Clock visible
@@ -283,7 +286,8 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
     const emberTheme = await notch.eval(`return document.getElementById('notchContainer')?.dataset.theme;`);
     await settings.eval(`
       document.querySelector('#notchLgPresetRow .lg-preset-pill[data-preset="crystal-clear"]')?.click();
-      document.querySelector('#segOutlineWidth .seg-btn[data-val="2px"]')?.click();
+      const ad = document.getElementById('chkNotchLgAutoDimming');
+      if (ad && ad.checked) ad.click();
       document.querySelector('#segShadow .seg-btn[data-val="deep"]')?.click();
     `);
     await sleep(450);
@@ -293,13 +297,19 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
         emberTheme: ${JSON.stringify(emberTheme)},
         themeAfterPreset: document.getElementById('notchContainer')?.dataset.theme,
         preset: s.notchLiquidGlass?.preset,
-        strokeWidth: document.getElementById('notchBaseBorderPath')?.style.strokeWidth,
+        autoDimming: s.notchLiquidGlass?.autoDimming,
         shadowVar: getComputedStyle(document.documentElement).getPropertyValue('--theme-expanded-shadow').trim()
       };
     `);
-    assert('Appearance Theme, Liquid Glass preset & Surface controls apply live',
-      appRes.emberTheme === 'ember-dark' && appRes.preset === 'crystal-clear' && appRes.strokeWidth === '2px' && appRes.shadowVar.includes('24px'),
+    assert('Appearance Theme, Liquid Glass preset, Adaptive Scrim & Shadow apply live',
+      appRes.emberTheme === 'ember-dark' && appRes.preset === 'crystal-clear' && appRes.autoDimming === false && appRes.shadowVar.includes('24px'),
       JSON.stringify(appRes));
+    // Re-enable Adaptive Scrim & Apple Regular before continuing visual checks
+    await settings.eval(`
+      const ad = document.getElementById('chkNotchLgAutoDimming');
+      if (ad && !ad.checked) ad.click();
+    `);
+    await sleep(200);
 
     // 7. Taskbar Styles: Islands -> Full -> Dock + Widgets + Geometry
     await settings.eval(`document.querySelector('[data-tab="taskbar"]')?.click()`);
@@ -365,17 +375,15 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
     await settings.eval(`
       document.querySelector('#edgeSwatchesRow .edge-swatch-btn[data-color="#10b981"]')?.click();
       document.querySelector('#edgeStylePills .edge-style-btn[data-style="pulse"]')?.click();
-      document.querySelector('#edgeWidthPills .seg-btn[data-width="2.0px"]')?.click();
-      document.querySelector('#edgeSpeedPills .seg-btn[data-speed="1.6s"]')?.click();
     `);
     await sleep(300);
     const edgeCheck = await notch.eval(`
       const s = await window.notch.getSettings();
       const nc = document.getElementById('notchContainer');
-      return { color: s.edgeLight?.color, style: s.edgeLight?.style, width: s.edgeLight?.width, speed: s.edgeLight?.speed, hasPulseCls: nc?.classList.contains('edgelight-pulse') };
+      return { color: s.edgeLight?.color, style: s.edgeLight?.style, hasPulseCls: nc?.classList.contains('edgelight-pulse') };
     `);
-    assert('Edge Light swatches, style, width & speed apply live',
-      edgeCheck.color === '#10b981' && edgeCheck.style === 'pulse' && edgeCheck.width === 2 && edgeCheck.speed === 1.6 && edgeCheck.hasPulseCls,
+    assert('Edge Light swatches and calm style preset apply live',
+      edgeCheck.color === '#10b981' && edgeCheck.style === 'pulse' && edgeCheck.hasPulseCls,
       JSON.stringify(edgeCheck));
 
     await settings.eval(`document.querySelector('[data-tab="modules"]')?.click()`);
@@ -391,6 +399,9 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
     await settings.eval(`
       const actCb = document.getElementById('actClipboard');
       if (actCb && actCb.checked) actCb.click();
+      const privNotif = document.getElementById('actPrivateNotifications');
+      if (privNotif && !privNotif.checked) privNotif.click();
+      document.querySelector('#segNotifDuration .seg-btn[data-val="8000"]')?.click();
       document.querySelector('.music-dot-swatch[data-color="#10b981"]')?.click();
       document.querySelector('#segMusicProgressBar .prog-pill-btn[data-style="pixels"]')?.click();
       document.querySelector('#segRemindersTarget .seg-btn[data-val="both"]')?.click();
@@ -405,14 +416,16 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
         bar: s.liveActivities?.musicProgressBar,
         rem: s.remindersTarget,
         dur: s.eventDuration,
+        notifDur: s.liveActivities?.notifDurationMs,
+        privNotif: s.liveActivities?.privateNotifications,
         actClipboard: s.liveActivities?.clipboard,
         dockWeather: s.dockModules?.weather,
         dockWeatherHidden: weatherBtn ? weatherBtn.style.display === 'none' : false,
         homeNotes: s.homeWidgets?.notes
       };
     `);
-    assert('Dock Modules, Home Widgets & Live Activities propagate live',
-      actRes.accent.toLowerCase() === '#10b981' && actRes.bar === 'pixels' && actRes.rem === 'both' && actRes.dur === '5s' && actRes.actClipboard === false && actRes.dockWeather === false && actRes.dockWeatherHidden && actRes.homeNotes === false,
+    assert('Dock Modules, Home Widgets & Live Activities (incl. Notification Privacy) propagate live',
+      actRes.accent.toLowerCase() === '#10b981' && actRes.bar === 'pixels' && actRes.rem === 'both' && actRes.dur === '5s' && actRes.notifDur === 8000 && actRes.privNotif === true && actRes.actClipboard === false && actRes.dockWeather === false && actRes.dockWeatherHidden && actRes.homeNotes === false,
       JSON.stringify(actRes));
 
     await settings.eval(`document.querySelector('[data-tab="pet"]')?.click()`);
@@ -469,6 +482,10 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
       persisted.style === 'island' &&
       persisted.shape === 'wide' &&
       persisted.size === 115 &&
+      persisted.hoverDelayMs === 70 &&
+      persisted.motionStyle === 'snappy' &&
+      persisted.liveActivities?.privateNotifications === true &&
+      persisted.liveActivities?.notifDurationMs === 8000 &&
       persisted.general?.timeFormat === '24h' &&
       persisted.general?.tempUnit === 'fahrenheit' &&
       persisted.general?.openShortcut === 'Ctrl+Alt+Space' &&
@@ -487,20 +504,19 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
 
     // 11. Verify smooth ease-out expand/collapse transitions + Notification/Download/Copied/Device SVG states
     await notch2.eval(`
-      await window.notch.saveSettings({ style: 'notch', theme: 'liquid-glass' });
+      await window.notch.saveSettings({ style: 'notch', shape: 'compact', size: 100, theme: 'liquid-glass' });
       if (typeof setNotchMode === 'function') setNotchMode('resting');
     `);
-    await sleep(300);
+    await sleep(450);
     const animProbe = await notch2.eval(`
       const nc = document.getElementById('notchContainer');
       const samples = [];
-      let done = false;
       window.notch.expand();
-      for (let i = 0; i < 18; i++) {
+      for (let i = 0; i < 24; i++) {
         await new Promise(r => requestAnimationFrame(r));
         samples.push(Math.round(nc.getBoundingClientRect().height));
       }
-      await new Promise(r => setTimeout(r, 220));
+      await new Promise(r => setTimeout(r, 260));
       const expandedH = Math.round(nc.getBoundingClientRect().height);
       const uniqueSamples = new Set(samples).size;
       const monotonicNonDecreasing = samples.every((h, idx) => idx === 0 || h >= samples[idx - 1]);
@@ -522,6 +538,12 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
       afterReset.visibility === 'always' &&
       afterReset.style === 'notch' &&
       afterReset.shape === 'compact' &&
+      afterReset.motionStyle === 'smooth' &&
+      afterReset.hoverDelayMs === 120 &&
+      afterReset.edgeLight?.style === 'shimmer' &&
+      afterReset.notchLiquidGlass?.autoDimming === true &&
+      afterReset.liveActivities?.privateNotifications === false &&
+      afterReset.liveActivities?.notifDurationMs === 5000 &&
       afterReset.customTaskbar?.style === 'dock' &&
       afterTbStyle === 'dock' &&
       afterReset.general?.autostart === false &&

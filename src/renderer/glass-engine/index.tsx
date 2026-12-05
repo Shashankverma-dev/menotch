@@ -44,6 +44,8 @@ function configSignature(cfg: Partial<LiquidGlassSurfaceConfig>, role: string): 
     r.topFlush ? 1 : 0,
     r.earX || 0,
     r.earY || 0,
+    r.autoDimming ? 1 : 0,
+    r.surfaceDensity || 'resting',
   ].join('|');
 }
 

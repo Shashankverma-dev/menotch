@@ -207,6 +207,14 @@ body[data-os-transparency="off"] .mn-lg-host:not([data-lg-finish="pearl"]) .mn-l
   padding: 0 18px;
 }
 
+.mn-lg-preview-pill-wrap.is-webgl {
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.52);
+}
+
+.mn-lg-preview-stage.is-bright-bg .mn-lg-preview-pill-wrap.is-webgl {
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
 .mn-lg-prev-tb-content,
 .mn-lg-prev-notch-content {
   display: flex;

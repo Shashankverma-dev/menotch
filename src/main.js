@@ -70,6 +70,48 @@ function logExit(msg) {
   } catch (err) { }
 }
 
+let quitInProgress = false;
+function requestAppQuit() {
+  if (quitInProgress) return;
+  quitInProgress = true;
+  isAppQuitting = true;
+  try { flushSettingsSync?.(); } catch (_) {}
+  try { globalShortcut.unregisterAll(); } catch (_) {}
+  try { resourceManager?.destroy?.(); } catch (_) {}
+  try { screenTimeTracker?.destroy?.(); } catch (_) {}
+  try { taskbarManager?.destroy?.(); } catch (_) {}
+  try { clipboardManager?.stop?.(); } catch (_) {}
+  try { dropServer?.stop?.(); } catch (_) {}
+  try { aiMonitor?.stop?.(); } catch (_) {}
+  try { systemMonitor?.stop?.(); } catch (_) {}
+  try { notificationWatcher?.stop?.(); } catch (_) {}
+  try { downloadWatcher?.stop?.(); } catch (_) {}
+  try { buddyManager?.destroy?.(); } catch (_) {}
+  try { focusGuard?.destroy?.(); } catch (_) {}
+  const psChild = mediaController?.child;
+  try { mediaController?.stop?.(); } catch (_) {}
+  let finishDone = false;
+  const finish = () => {
+    if (finishDone) return;
+    finishDone = true;
+    try { app.releaseSingleInstanceLock?.(); } catch (_) {}
+    try { if (tray && !tray.isDestroyed?.()) { tray.destroy(); tray = null; } } catch (_) {}
+    try {
+      for (const w of BrowserWindow.getAllWindows()) {
+        try { if (w && !w.isDestroyed()) w.destroy(); } catch (_) {}
+      }
+    } catch (_) {}
+    willQuitDrainDone = true;
+    try { process.kill(process.pid, 'SIGKILL'); } catch (_) { try { app.exit(0); } catch (_) {} }
+  };
+  if (psChild) {
+    try { psChild.once('exit', finish); } catch (_) {}
+    setTimeout(finish, 1400);
+  } else {
+    setTimeout(finish, 20);
+  }
+}
+
 // Emergency CLI recovery flag: restore native Windows taskbar & work area cleanly and exit
 const isRestoreMode = process.argv.includes('--restore-taskbar');
 const isSafeMode = process.argv.includes('--safe-mode');
@@ -77,43 +119,96 @@ if (isRestoreMode) {
   try {
     const recoveryFile = path.join(app.getPath('userData'), 'native-taskbar-recovery.json');
     fs.mkdirSync(path.dirname(recoveryFile), { recursive: true });
+    let wasAutoHide = false;
+    let workFlat = [];
+    try {
+      if (fs.existsSync(recoveryFile)) {
+        const prev = JSON.parse(fs.readFileSync(recoveryFile, 'utf8'));
+        wasAutoHide = Boolean(prev?.wasAutoHide);
+        if (Array.isArray(prev?.origWorkAreas)) {
+          for (const m of prev.origWorkAreas) {
+            if (Array.isArray(m?.work) && m.work.length === 4) {
+              workFlat.push(m.work[0], m.work[1], m.work[2], m.work[3]);
+            }
+          }
+        }
+      }
+    } catch (_) { }
     fs.writeFileSync(recoveryFile, JSON.stringify({
       nativeHidden: false,
       wasAutoHide: false,
       updatedAt: Date.now(),
       pid: process.pid
     }), 'utf8');
-    const { execSync } = require('child_process');
+    const { spawnSync } = require('child_process');
+    const workCsv = workFlat.join(',');
     const ps = `
 $sig = @'
 using System;
 using System.Runtime.InteropServices;
+using System.Threading;
 public static class WinRst {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
   [StructLayout(LayoutKind.Sequential)] public struct APPBARDATA { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage; public uint uEdge; public RECT rc; public IntPtr lParam; }
+  [DllImport("user32.dll")] public static extern IntPtr OpenDesktop(string d, uint f, bool i, uint a);
+  [DllImport("user32.dll")] public static extern bool SetThreadDesktop(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr h);
+  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string w);
   [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string w);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref RECT pvParam, uint fWinIni);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SendNotifyMessage(IntPtr h, uint m, UIntPtr wp, IntPtr lp);
+  [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr wp, IntPtr lp, uint flags, uint timeout, out IntPtr res);
   [DllImport("shell32.dll")] public static extern UIntPtr SHAppBarMessage(uint msg, ref APPBARDATA pData);
+  public static void Restore(int[] workRects, bool restoreAutoHide) {
+    var t = new Thread(() => {
+      IntPtr hDef = IntPtr.Zero;
+      try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
+      try {
+        hDef = OpenDesktop("Default", 0, false, 0x01FF);
+        if (hDef != IntPtr.Zero) SetThreadDesktop(hDef);
+        IntPtr h = FindWindow("Shell_TrayWnd", null);
+        if (h != IntPtr.Zero) {
+          ShowWindowAsync(h, 5);
+          IntPtr outPtr = IntPtr.Zero;
+          IntPtr ping = SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, 350, out outPtr);
+          if (ping != IntPtr.Zero) {
+            APPBARDATA abd = new APPBARDATA();
+            abd.cbSize = Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = h;
+            abd.lParam = (IntPtr)(restoreAutoHide ? 1 : 0);
+            SHAppBarMessage(10, ref abd);
+          }
+        }
+        IntPtr hs = IntPtr.Zero;
+        while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+          ShowWindowAsync(hs, 5);
+        }
+        if (workRects != null && workRects.Length >= 4) {
+          for (int i = 0; i + 3 < workRects.Length; i += 4) {
+            RECT r = new RECT { Left = workRects[i], Top = workRects[i+1], Right = workRects[i+2], Bottom = workRects[i+3] };
+            SystemParametersInfo(0x002F, 0, ref r, 0);
+          }
+        }
+      } catch {}
+      finally { if (hDef != IntPtr.Zero) try { CloseDesktop(hDef); } catch {} }
+    });
+    t.Start();
+    t.Join(2500);
+  }
 }
 '@
 Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue
-$h = [WinRst]::FindWindow('Shell_TrayWnd', $null)
-if ($h -ne [IntPtr]::Zero) {
-  [void][WinRst]::ShowWindow($h, 5)
-  $abd = New-Object WinRst+APPBARDATA
-  $abd.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][WinRst+APPBARDATA])
-  $abd.hWnd = $h
-  $abd.lParam = [IntPtr]::Zero
-  [void][WinRst]::SHAppBarMessage(10, [ref]$abd)
-}
-$hs = [IntPtr]::Zero
-while (($hs = [WinRst]::FindWindowEx([IntPtr]::Zero, $hs, 'Shell_SecondaryTrayWnd', $null)) -ne [IntPtr]::Zero) {
-  [void][WinRst]::ShowWindow($hs, 5)
-}
+[int[]]$wr = @(${workCsv})
+[WinRst]::Restore($wr, ${wasAutoHide ? '$true' : '$false'})
 `;
     const b64 = Buffer.from(ps, 'utf16le').toString('base64');
-    execSync(`powershell -NoProfile -EncodedCommand ${b64}`, { windowsHide: true, timeout: 8000, stdio: 'ignore' });
+    spawnSync('powershell.exe', ['-NoProfile', '-EncodedCommand', b64], {
+      windowsHide: true,
+      timeout: 4500,
+      stdio: 'ignore'
+    });
   } catch (err) {
     console.error('[MeNotch] --restore-taskbar error:', err?.message || err);
   }
@@ -1640,7 +1735,7 @@ function createTray() {
       { label: 'Clear Clipboard History', click: () => clipboardManager?.clear() },
       { label: 'Clear File Shelf', click: () => fileShelf?.clear() },
       { type: 'separator' },
-      { label: 'Quit MeNotch', click: () => app.quit() }
+      { label: 'Quit MeNotch', click: () => requestAppQuit() }
     ]);
 
     tray.setContextMenu(contextMenu);
@@ -1732,6 +1827,10 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('settings:get', () => appSettings);
   ipcMain.handle('app:get-version', () => app.getVersion());
+  ipcMain.handle('app:quit', () => {
+    setTimeout(() => requestAppQuit(), 15);
+    return true;
+  });
   ipcMain.handle('user:get-name', () => process.env.USERNAME || 'Alex');
   ipcMain.handle('settings:reset', () => {
     if (settingsWriteTimer) {
@@ -2927,9 +3026,11 @@ app.whenReady().then(() => {
       notificationClearTimer = null;
     }, 6000);
     sendToRenderer('system:incoming-notification', {
+      id: options?.id || `sys_${Date.now()}`,
       app: options?.app || 'MeNotch',
       title: options?.title || 'Notification',
       body: options?.body || '',
+      category: options?.category || '',
       time: new Date().toISOString()
     });
     return true;
@@ -3151,21 +3252,51 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('will-quit', () => {
+let willQuitDrainDone = false;
+app.on('will-quit', (e) => {
   try { flushSettingsSync?.(); } catch (_) {}
-  globalShortcut.unregisterAll();
-  resourceManager?.destroy?.();
-  screenTimeTracker?.destroy?.();
-  taskbarManager?.destroy();
-  clipboardManager?.stop();
-  dropServer?.stop();
-  aiMonitor?.stop();
-  systemMonitor?.stop();
-  mediaController?.stop();
-  notificationWatcher?.stop();
-  downloadWatcher?.stop();
-  buddyManager?.destroy();
-  focusGuard?.destroy();
+  if (!willQuitDrainDone && mediaController?.child) {
+    willQuitDrainDone = true;
+    e.preventDefault();
+    let finished = false;
+    const done = () => {
+      if (finished) return;
+      finished = true;
+      app.exit(0);
+    };
+    const psChild = mediaController.child;
+    try { psChild.once('exit', done); } catch (_) { }
+    setTimeout(done, 1400);
+
+    try { globalShortcut.unregisterAll(); } catch (_) { }
+    try { resourceManager?.destroy?.(); } catch (_) { }
+    try { screenTimeTracker?.destroy?.(); } catch (_) { }
+    try { taskbarManager?.destroy?.(); } catch (_) { }
+    try { clipboardManager?.stop?.(); } catch (_) { }
+    try { dropServer?.stop?.(); } catch (_) { }
+    try { aiMonitor?.stop?.(); } catch (_) { }
+    try { systemMonitor?.stop?.(); } catch (_) { }
+    try { mediaController.stop(); } catch (_) { }
+    try { notificationWatcher?.stop?.(); } catch (_) { }
+    try { downloadWatcher?.stop?.(); } catch (_) { }
+    try { buddyManager?.destroy?.(); } catch (_) { }
+    try { focusGuard?.destroy?.(); } catch (_) { }
+    return;
+  }
+  if (willQuitDrainDone) return;
+  try { globalShortcut.unregisterAll(); } catch (_) { }
+  try { resourceManager?.destroy?.(); } catch (_) { }
+  try { screenTimeTracker?.destroy?.(); } catch (_) { }
+  try { taskbarManager?.destroy?.(); } catch (_) { }
+  try { clipboardManager?.stop?.(); } catch (_) { }
+  try { dropServer?.stop?.(); } catch (_) { }
+  try { aiMonitor?.stop?.(); } catch (_) { }
+  try { systemMonitor?.stop?.(); } catch (_) { }
+  try { mediaController?.stop?.(); } catch (_) { }
+  try { notificationWatcher?.stop?.(); } catch (_) { }
+  try { downloadWatcher?.stop?.(); } catch (_) { }
+  try { buddyManager?.destroy?.(); } catch (_) { }
+  try { focusGuard?.destroy?.(); } catch (_) { }
 });
 
 app.on('render-process-gone', (_event, contents, details) => {
@@ -3193,7 +3324,7 @@ app.on('render-process-gone', (_event, contents, details) => {
 app.on('before-quit', () => {
   isAppQuitting = true;
   try { flushSettingsSync?.(); } catch (_) {}
-  taskbarManager?.restoreNativeTaskbar();
+  taskbarManager?.restoreForShutdown?.();
 });
 
 app.on('child-process-gone', (_event, details) => {
@@ -3201,6 +3332,7 @@ app.on('child-process-gone', (_event, details) => {
 });
 
 app.on('window-all-closed', () => {
+  if (quitInProgress) return;
   if (isAppQuitting) {
     app.quit();
   } else {

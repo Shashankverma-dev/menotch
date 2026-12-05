@@ -21,8 +21,9 @@ function createDefaultSettings() {
     opensOn: 'hover',
     hoverDelayMs: 120,
     leaveDelayMs: 180,
-    expandDurationMs: 200,
-    collapseDurationMs: 180,
+    motionStyle: 'smooth',
+    expandDurationMs: 210,
+    collapseDurationMs: 175,
     display: 'primary',
     surface: {
       outline: true,
@@ -31,35 +32,36 @@ function createDefaultSettings() {
     },
     edgeLight: {
       enabled: true,
-      style: 'runner',
+      style: 'shimmer',
       color: '#38bdf8',
-      width: 1.5,
-      speed: 3.2
+      width: 1.15,
+      speed: 5.4
     },
     theme: 'liquid-glass',
     notchLiquidGlass: {
       enabled: true,
       preset: 'apple-liquid-glass',
       finish: 'adaptive',
+      autoDimming: true,
       displacementScale: 0,
-      blurAmount: 0.28,
-      saturation: 165,
-      brightness: 1.06,
+      blurAmount: 0.22,
+      saturation: 155,
+      brightness: 1.04,
       aberrationIntensity: 0,
       elasticity: 0,
       cornerRadius: 24,
       padding: '0px',
       overLight: false,
       mode: 'standard',
-      tintOpacity: 0.44,
+      tintOpacity: 0.24,
       tintColor: '',
-      borderOpacity: 0.44,
-      shadowIntensity: 0.42,
-      refractionIntensity: 0.46,
-      fresnelIntensity: 0.52,
-      glareIntensity: 0.42,
-      dispersionIntensity: 0.18,
-      shapeSmoothing: 85,
+      borderOpacity: 0.50,
+      shadowIntensity: 0.34,
+      refractionIntensity: 0.62,
+      fresnelIntensity: 0.60,
+      glareIntensity: 0.78,
+      dispersionIntensity: 0.24,
+      shapeSmoothing: 92,
       performanceMode: false,
       compactWidth: 216,
       compactHeight: 28,
@@ -67,9 +69,9 @@ function createDefaultSettings() {
       expandedHeight: 224,
       hoverExpansion: true,
       autoExpansion: true,
-      blur: 28,
-      rimIntensity: 44,
-      opacity: 44
+      blur: 22,
+      rimIntensity: 50,
+      opacity: 24
     },
     dockModules: {
       home: true,
@@ -129,11 +131,11 @@ function createDefaultSettings() {
       theme: 'liquid-glass',
       position: 'bottom',
       alignment: 'center',
-      nativeTaskbar: 'keep',
+      nativeTaskbar: 'hide',
       style: 'dock',
       autoHide: false,
       allDisplays: true,
-      workAreaMode: 'full-screen',
+      workAreaMode: 'reserved',
       multiDisplayFilter: 'all',
       revealSensitivity: 4,
       hideDelay: 400,
@@ -152,7 +154,7 @@ function createDefaultSettings() {
         finish: 'adaptive',
         displacementScale: 0,
         blurAmount: 0.22,
-        saturation: 145,
+        saturation: 155,
         brightness: 1.04,
         aberrationIntensity: 0,
         elasticity: 0,
@@ -160,19 +162,19 @@ function createDefaultSettings() {
         padding: '0px',
         overLight: false,
         mode: 'standard',
-        tintOpacity: 0.50,
+        tintOpacity: 0.24,
         tintColor: '',
-        borderOpacity: 0.42,
+        borderOpacity: 0.50,
         shadowIntensity: 0.34,
-        refractionIntensity: 0.46,
-        fresnelIntensity: 0.52,
-        glareIntensity: 0.42,
-        dispersionIntensity: 0.18,
-        shapeSmoothing: 85,
+        refractionIntensity: 0.62,
+        fresnelIntensity: 0.60,
+        glareIntensity: 0.78,
+        dispersionIntensity: 0.24,
+        shapeSmoothing: 92,
         performanceMode: false,
         blur: 22,
-        rimIntensity: 42,
-        opacity: 50
+        rimIntensity: 50,
+        opacity: 24
       },
       widgets: {
         media: true,
@@ -207,7 +209,10 @@ function createDefaultSettings() {
       clipboard: true,
       hideCopiedText: true,
       runningTimers: true,
-      browserDownloads: true
+      browserDownloads: true,
+      systemNotifications: true,
+      privateNotifications: false,
+      notifDurationMs: 5000
     },
     general: {
       autostart: false,
@@ -276,8 +281,8 @@ function normalizeLiquidGlassSurface(raw, fallback, isNotch = false) {
     ? clamp(s.blurAmount, 0, 0.55)
     : (typeof merged.blur === 'number' && s.blur !== undefined ? clamp(merged.blur / 100, 0, 0.55) : clamp(base.blurAmount ?? 0.22, 0, 0.55));
   const tintOpacity = (typeof s.tintOpacity === 'number' && Number.isFinite(s.tintOpacity))
-    ? clamp(s.tintOpacity, 0.12, 0.92)
-    : (typeof merged.opacity === 'number' && s.opacity !== undefined ? clamp(merged.opacity / 100, 0.12, 0.92) : clamp(base.tintOpacity ?? 0.44, 0.12, 0.92));
+    ? clamp(s.tintOpacity, 0.08, 0.92)
+    : (typeof merged.opacity === 'number' && s.opacity !== undefined ? clamp(merged.opacity / 100, 0.08, 0.92) : clamp(base.tintOpacity ?? 0.24, 0.08, 0.92));
   const borderOpacity = (typeof s.borderOpacity === 'number' && Number.isFinite(s.borderOpacity))
     ? clamp(s.borderOpacity, 0, 1)
     : (typeof merged.rimIntensity === 'number' && s.rimIntensity !== undefined ? clamp(merged.rimIntensity / 100, 0, 1) : clamp(base.borderOpacity ?? 0.42, 0, 1));
@@ -321,6 +326,7 @@ function normalizeLiquidGlassSurface(raw, fallback, isNotch = false) {
     out.expandedHeight = clamp(merged.expandedHeight ?? 224, 180, 340);
     out.hoverExpansion = merged.hoverExpansion !== false;
     out.autoExpansion = merged.autoExpansion !== false;
+    out.autoDimming = merged.autoDimming !== false;
   }
   return out;
 }
@@ -365,10 +371,16 @@ function normalizeSettings(raw, currentBase = null) {
     opensOn,
     hoverDelayMs: clamp(src.hoverDelayMs ?? defs.hoverDelayMs ?? 120, 60, 600),
     leaveDelayMs: clamp(src.leaveDelayMs ?? defs.leaveDelayMs ?? 180, 80, 600),
-    expandDurationMs: clamp(src.expandDurationMs ?? defs.expandDurationMs ?? 200, 120, 400),
-    collapseDurationMs: clamp(src.collapseDurationMs ?? defs.collapseDurationMs ?? 180, 100, 400),
+    motionStyle: ['smooth', 'snappy', 'reduced'].includes(src.motionStyle) ? src.motionStyle : (defs.motionStyle || 'smooth'),
+    expandDurationMs: clamp(src.expandDurationMs ?? defs.expandDurationMs ?? 210, 120, 400),
+    collapseDurationMs: clamp(src.collapseDurationMs ?? defs.collapseDurationMs ?? 175, 100, 400),
     surface: { ...defs.surface, ...(src.surface || {}) },
-    edgeLight: { ...defs.edgeLight, ...(src.edgeLight || {}) },
+    edgeLight: (() => {
+      const rawEdge = { ...defs.edgeLight, ...(src.edgeLight || {}) };
+      if (rawEdge.style === 'runner') rawEdge.style = 'shimmer';
+      if (!['shimmer', 'pulse', 'solid', 'off'].includes(rawEdge.style)) rawEdge.style = 'shimmer';
+      return rawEdge;
+    })(),
     notchLiquidGlass: normalizedNotchGlass,
     dockModules: { ...defs.dockModules, ...(src.dockModules || {}) },
     homeWidgets: { ...defs.homeWidgets, ...(src.homeWidgets || {}) },
@@ -404,7 +416,9 @@ function normalizeSettings(raw, currentBase = null) {
       ...baseTb,
       ...rawTb,
       enabled: rawTb.enabled !== undefined ? Boolean(rawTb.enabled) : (baseTb.enabled !== false),
-      barHeight: clamp(rawTb.barHeight ?? baseTb.barHeight ?? 48, 40, 64),
+      nativeTaskbar: ['hide', 'auto-hide', 'keep'].includes(rawTb.nativeTaskbar) ? rawTb.nativeTaskbar : (baseTb.nativeTaskbar || 'hide'),
+      workAreaMode: ['reserved', 'full-screen', 'overlay'].includes(rawTb.workAreaMode) ? rawTb.workAreaMode : (baseTb.workAreaMode || 'reserved'),
+      barHeight: clamp(rawTb.barHeight ?? baseTb.barHeight ?? 48, 38, 64),
       barWidth: rawTb.barWidth > 0 ? clamp(rawTb.barWidth, 520, 1800) : 0,
       iconSize: iconSz,
       iconSizePx: iconSz,

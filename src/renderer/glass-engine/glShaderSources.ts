@@ -31,26 +31,31 @@ void main() {
   vec3 c2 = u_isLightBg == 1 ? vec3(0.73, 0.90, 0.99) : vec3(0.090, 0.145, 0.329);
   vec3 col = mix(c1, c2, clamp(uv.x * 0.65 + uv.y * 0.45, 0.0, 1.0));
 
+  // Vibrant Apple Tahoe-inspired studio gradient + high-contrast optical test bars
+  // to reveal genuine Snell edge bending, R/G/B dispersion & Fresnel rim (Preview only)
   float aspect = u_resolution.x / max(u_resolution.y, 1.0);
   vec2 p = vec2((uv.x - 0.5) * aspect, uv.y - 0.5);
 
-  // Studio optical orbs to reveal genuine edge refraction & dispersion
-  float dOrb1 = length(p - vec2(-0.55 * aspect * 0.5, 0.12));
-  float orb1 = 1.0 - smoothstep(0.18, 0.38, dOrb1);
-  vec3 orb1Col = mix(vec3(0.22, 0.74, 0.97), vec3(0.51, 0.55, 0.97), clamp(uv.x, 0.0, 1.0));
-  col = mix(col, orb1Col, orb1 * 0.78);
+  vec3 c1 = u_isLightBg == 1 ? vec3(0.90, 0.94, 0.99) : vec3(0.055, 0.082, 0.165);
+  vec3 c2 = u_isLightBg == 1 ? vec3(0.76, 0.86, 0.98) : vec3(0.115, 0.195, 0.390);
+  vec3 col = mix(c1, c2, clamp(uv.x * 0.55 + uv.y * 0.45, 0.0, 1.0));
 
-  float dOrb2 = length(p - vec2(0.58 * aspect * 0.5, -0.16));
-  float orb2 = 1.0 - smoothstep(0.20, 0.42, dOrb2);
-  vec3 orb2Col = mix(vec3(0.96, 0.45, 0.71), vec3(0.98, 0.57, 0.24), clamp(uv.y, 0.0, 1.0));
-  col = mix(col, orb2Col, orb2 * 0.72);
+  float dOrb1 = length(p - vec2(-0.56 * aspect * 0.48, 0.08));
+  float orb1 = 1.0 - smoothstep(0.14, 0.34, dOrb1);
+  vec3 orb1Col = mix(vec3(0.18, 0.72, 0.98), vec3(0.45, 0.52, 0.98), clamp(uv.x, 0.0, 1.0));
+  col = mix(col, orb1Col, orb1 * 0.82);
 
-  // Subtle architectural grid lines
+  float dOrb2 = length(p - vec2(0.56 * aspect * 0.48, -0.06));
+  float orb2 = 1.0 - smoothstep(0.16, 0.36, dOrb2);
+  vec3 orb2Col = mix(vec3(0.96, 0.42, 0.68), vec3(0.98, 0.58, 0.22), clamp(uv.y, 0.0, 1.0));
+  col = mix(col, orb2Col, orb2 * 0.78);
+
+  // Crisp architectural bars & fine grid lines so Snell edge bending & dispersion stand out clearly
   vec2 px = uv * u_resolution;
-  float gx = 1.0 - smoothstep(0.0, 1.25, abs(mod(px.x, 22.0) - 11.0));
-  float gy = 1.0 - smoothstep(0.0, 1.25, abs(mod(px.y, 22.0) - 11.0));
-  float grid = max(gx, gy) * (u_isLightBg == 1 ? 0.14 : 0.12);
-  col = mix(col, u_isLightBg == 1 ? vec3(0.06, 0.09, 0.16) : vec3(1.0), grid);
+  float gx = 1.0 - smoothstep(0.0, 1.15, abs(mod(px.x, 20.0) - 10.0));
+  float gy = 1.0 - smoothstep(0.0, 1.15, abs(mod(px.y, 20.0) - 10.0));
+  float grid = max(gx, gy) * (u_isLightBg == 1 ? 0.24 : 0.20);
+  col = mix(col, u_isLightBg == 1 ? vec3(0.08, 0.12, 0.22) : vec3(0.92, 0.96, 1.0), grid);
 
   fragColor = vec4(col, 1.0);
 }
@@ -212,10 +217,15 @@ vec2 transitionDistance(vec2 p, vec4 k) {
 }
 
 float continuousRoundedRectSDF(vec2 p, vec2 halfSize, float radius) {
-  p = abs(p);
+  // Smooth C-infinity fold avoids dFdx/dFdy sign-flip discontinuities along x=0 and y=0 midlines
+  p = sqrt(p * p + vec2(4e-7));
   if (radius < 0.0000001) {
     vec2 d = p - halfSize;
-    return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
+    // Smooth max inside avoids 45-degree diagonal derivative miter crease on full-width cornerless bars
+    float k = 6.0 * u_dpr / max(u_resolution.y, 1.0);
+    float h = clamp(0.5 + 0.5 * (d.x - d.y) / max(k, 1e-5), 0.0, 1.0);
+    float smax = mix(d.y, d.x, h) + k * h * (1.0 - h);
+    return min(smax, 0.0) + length(max(d, 0.0));
   }
   p /= radius;
   halfSize /= radius;
@@ -269,12 +279,13 @@ float mainSDF(vec2 centerPx, vec2 fragPx) {
     float earXN = u_earX * u_dpr / u_resolution.y;
     float earYN = u_earY * u_dpr / u_resolution.y;
     float coreHalfW = max(0.001, halfSize.x - earXN);
-    if (p2n.y >= 0.0) {
-      float distFromTop = max(halfSize.y - p2n.y, 0.0);
+    float distFromTop = max(halfSize.y - p2n.y, 0.0);
+    if (distFromTop <= earYN + 0.001) {
       float s = 1.0 - clamp(distFromTop / max(earYN, 0.0001), 0.0, 1.0);
       float earCurve = earXN * (s * s * (3.0 - 2.0 * s));
       float edgeX = coreHalfW + earCurve;
-      return abs(p2n.x) - edgeX;
+      // Smooth C-infinity magnitude avoids d/dx |x| center discontinuity & vertical seam artifacts
+      return sqrt(p2n.x * p2n.x + 1e-6) - edgeX;
     }
     return continuousRoundedRectSDF(p2n, vec2(coreHalfW, halfSize.y), rad);
   }
@@ -330,7 +341,9 @@ uniform float u_glareOppositeFactor;
 uniform float u_glareFactor;
 uniform float u_glareHardness;
 uniform float u_glareAngle;
+uniform int u_blurEdge;
 uniform int u_isLight;
+uniform float u_scrimBoost;
 
 out vec4 fragColor;
 
@@ -338,13 +351,14 @@ ${GLSL_MATH}
 ${GLSL_SDF}
 ${GLSL_COLOR}
 
-vec2 getNormal(vec2 centerPx, vec2 p) {
-  vec2 h = vec2(max(abs(dFdx(p.x)), 0.0001), max(abs(dFdy(p.y)), 0.0001));
+// Resolution-independent outward unit normal in CSS pixel space (works identically for 28px notch & 48px taskbar)
+vec2 getSurfaceGradPx(vec2 centerPx, vec2 p) {
+  vec2 h = vec2(max(abs(dFdx(p.x)), 0.5), max(abs(dFdy(p.y)), 0.5));
   vec2 grad = vec2(
     mainSDF(centerPx, p + vec2(h.x, 0.0)) - mainSDF(centerPx, p - vec2(h.x, 0.0)),
     mainSDF(centerPx, p + vec2(0.0, h.y)) - mainSDF(centerPx, p - vec2(0.0, h.y))
   ) / (2.0 * h);
-  return grad * 1.414213562 * 1000.0;
+  return grad * (u_resolution.y / max(u_dpr, 1.0));
 }
 
 float vec2ToAngle(vec2 v) {
@@ -402,19 +416,21 @@ void main() {
   vec2 u_resolution1x = u_resolution.xy / max(u_dpr, 1.0);
   vec2 centerPx = u_resolution.xy * 0.5;
   float merged = mainSDF(centerPx, gl_FragCoord.xy);
+  float sdfCssPx = merged * u_resolution1x.y;
 
   vec2 sdfGradientVector = vec2(dFdx(merged), dFdy(merged));
-  float sdfGradient = max(length(sdfGradientVector), 0.000001);
-  float insideDistance = max(-merged / (sdfGradient * u_dpr), 0.0);
-  float edgeSoftness = max(u_darkEdgeSoftness, 0.5 / u_dpr);
+  float analyticalGrad = 1.0 / max(u_dpr * u_resolution1x.y, 1.0);
+  float sdfGradient = max(length(sdfGradientVector), analyticalGrad);
+  // Use exact CSS-pixel SDF distance so hardware quad cancellation along y=0 / x=0 never explodes aaCssPx
+  float insideDistance = max(-sdfCssPx, 0.0);
+  float aaCssPx = 1.0 / max(u_dpr, 1.0);
+  float edgeSoftness = max(u_darkEdgeSoftness, 0.55 / max(u_dpr, 1.0));
 
   float rimShade = 0.0;
   if (u_contourCount > 1 && u_darkEdgeWidth > 0.0 && u_darkEdgeFactor > 0.0 &&
-      abs(merged) / (sdfGradient * u_dpr) < u_darkEdgeWidth + edgeSoftness + 2.0 / u_dpr) {
+      abs(sdfCssPx) < u_darkEdgeWidth + edgeSoftness + 2.0 / max(u_dpr, 1.0)) {
     vec2 rectPhase = rectangleContourPhase((gl_FragCoord.xy - centerPx) / u_dpr);
-    float dxm = 0.5 * (mainSDF(centerPx, gl_FragCoord.xy + vec2(1.0, 0.0)) - mainSDF(centerPx, gl_FragCoord.xy - vec2(1.0, 0.0)));
-    float dym = 0.5 * (mainSDF(centerPx, gl_FragCoord.xy + vec2(0.0, 1.0)) - mainSDF(centerPx, gl_FragCoord.xy - vec2(0.0, 1.0)));
-    vec2 grad = vec2(dxm, dym);
+    vec2 grad = getSurfaceGradPx(centerPx, gl_FragCoord.xy);
     float refLen = length(grad);
     vec2 physPhase = doublePhase(grad, refLen * refLen);
     vec2 phase = mix(rectPhase, physPhase, clamp(u_darkEdgeLighting, 0.0, 1.0));
@@ -435,90 +451,121 @@ void main() {
     step(0.0001, u_darkEdgeWidth) *
     (1.0 - smoothstep(max(u_darkEdgeWidth - edgeSoftness, 0.0), u_darkEdgeWidth + edgeSoftness, insideDistance));
 
-  float shapeCov = 1.0 - smoothstep(-0.001, 0.001, merged);
+  float shapeCov = 1.0 - smoothstep(-0.7 * aaCssPx, 0.7 * aaCssPx, sdfCssPx);
   if (shapeCov <= 0.001 && u_hasBackdrop == 0) {
     fragColor = vec4(0.0);
     return;
   }
 
-  float nmerged = max(0.0, -1.0 * (merged * u_resolution1x.y));
+  float nmerged = max(0.0, -sdfCssPx);
+  float halfMinDim = max(min(u_shapeWidth, u_shapeHeight) * 0.5, 4.0);
+  float crestMargin = clamp(halfMinDim * 0.34, 3.0, 10.0);
+  float crestSoft = smoothstep(0.0, crestMargin, max(halfMinDim - nmerged, 0.0));
+
   float refThick = max(u_refThickness, 0.001);
   float x_R_ratio = clamp(1.0 - nmerged / refThick, 0.0, 1.0);
   float thetaI = safeAsin(pow(x_R_ratio, 2.0));
   float thetaT = safeAsin(1.0 / max(u_refFactor, 1.001) * sin(thetaI));
-  float edgeFactor = (nmerged < refThick) ? (-1.0 * tan(thetaT - thetaI)) : 0.0;
+  float edgeFactor = (nmerged < refThick) ? (-1.0 * tan(thetaT - thetaI) * crestSoft) : 0.0;
 
-  vec2 normal = getNormal(centerPx, gl_FragCoord.xy);
-  float normLen = clamp(length(normal), 0.0, 1.0);
+  vec2 surfGradPx = getSurfaceGradPx(centerPx, gl_FragCoord.xy);
+  float normLen = clamp(length(surfGradPx), 0.0, 1.0) * crestSoft;
+  vec2 unitNormal = surfGradPx / max(length(surfGradPx), 1e-4);
 
+  // Reference Fresnel & Dual-Sided Glare geometry (calibrated to iyinchao/liquid-glass-studio)
   float fresnelFactor = clamp(
-    pow(max(0.0, 1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / max(u_refFresnelRange, 1.0), 2.0) + u_refFresnelHardness), 5.0),
+    pow(max(0.0, 1.0 + sdfCssPx / 1500.0 * pow(500.0 / max(u_refFresnelRange, 1.0), 2.0) + u_refFresnelHardness), 5.0),
     0.0, 1.0
   );
 
   float glareGeoFactor = clamp(
-    pow(max(0.0, 1.0 + merged * u_resolution1x.y / 1500.0 * pow(500.0 / max(u_glareRange, 1.0), 2.0) + u_glareHardness), 5.0),
+    pow(max(0.0, 1.0 + sdfCssPx / 1500.0 * pow(500.0 / max(u_glareRange, 1.0), 2.0) + u_glareHardness), 5.0),
     0.0, 1.0
   );
 
-  float glareAng = (vec2ToAngle(normalize(normal + vec2(1e-6))) - PI / 4.0 + u_glareAngle) * 2.0;
+  float glareAng = (vec2ToAngle(unitNormal) - PI / 4.0 + u_glareAngle) * 2.0;
   int glareFarside = ((glareAng > PI * 1.5 && glareAng < PI * 3.5) || (glareAng < -PI * 0.5)) ? 1 : 0;
   float glareAngleFactor = (0.5 + sin(glareAng) * 0.5) * (glareFarside == 1 ? 1.2 * u_glareOppositeFactor : 1.2) * u_glareFactor;
   glareAngleFactor = clamp(pow(max(glareAngleFactor, 0.0), 0.1 + u_glareConvergence * 2.0), 0.0, 1.0);
 
   if (u_hasBackdrop == 1) {
+    // Full 4-pass reference Liquid Glass (Snell refraction + dispersion + LCH Fresnel + LCH Glare)
     vec4 bgTex = texture(u_bg, v_uv);
+    vec4 blurredTex = texture(u_blurredBg, v_uv);
     vec4 baseColor;
     if (edgeFactor <= 0.0) {
-      baseColor = mix(texture(u_blurredBg, v_uv), vec4(u_tint.rgb, 1.0), u_tint.a * 0.8);
+      baseColor = mix(blurredTex, vec4(u_tint.rgb, 1.0), u_tint.a * 0.72);
     } else {
       float edgeH = clamp(nmerged / refThick, 0.0, 1.0);
-      vec2 refOffset = -normal * edgeFactor * u_refDistance * u_dpr * vec2(u_resolution.y / max(u_resolution.x, 1.0), 1.0);
-      vec4 refracted = getTextureDispersion(u_bg, u_blurredBg, edgeH, refOffset, u_refDispersion);
-      baseColor = mix(refracted, vec4(u_tint.rgb, 1.0), u_tint.a * 0.8);
+      float blurMix = u_blurEdge > 0 ? 1.0 : edgeH;
+      vec2 refOffset = -unitNormal * edgeFactor * u_refDistance * vec2(u_resolution.y / max(u_resolution.x, 1.0), 1.0);
+      vec4 refracted = getTextureDispersion(u_bg, u_blurredBg, blurMix, refOffset, u_refDispersion);
+      baseColor = mix(refracted, vec4(u_tint.rgb, 1.0), u_tint.a * 0.72);
     }
-    vec3 fresnelLCH = SRGB_TO_LCH(mix(vec3(1.0), u_tint.rgb, u_tint.a * 0.5));
-    fresnelLCH.x = clamp(fresnelLCH.x + 20.0 * fresnelFactor * u_refFresnelFactor, 0.0, 100.0);
+
+    vec3 fresnelLCH = SRGB_TO_LCH(mix(vec3(1.0), u_tint.rgb, u_tint.a * 0.35));
+    fresnelLCH.x = clamp(fresnelLCH.x + 22.0 * fresnelFactor * u_refFresnelFactor, 0.0, 100.0);
     baseColor = mix(baseColor, vec4(LCH_TO_SRGB(fresnelLCH), 1.0), clamp(fresnelFactor * u_refFresnelFactor * 0.7 * normLen, 0.0, 1.0));
 
-    vec3 glareLCH = SRGB_TO_LCH(mix(baseColor.rgb, u_tint.rgb, u_tint.a * 0.5));
+    vec3 glareLCH = SRGB_TO_LCH(mix(baseColor.rgb, u_tint.rgb, u_tint.a * 0.35));
     glareLCH.x = clamp(glareLCH.x + 150.0 * glareAngleFactor * glareGeoFactor, 0.0, 120.0);
-    glareLCH.y += 30.0 * glareAngleFactor * glareGeoFactor;
+    glareLCH.y += 28.0 * glareAngleFactor * glareGeoFactor;
     float glareWeight = clamp(glareAngleFactor * glareGeoFactor * normLen, 0.0, 1.0);
     baseColor = mix(baseColor, vec4(LCH_TO_SRGB(glareLCH), 1.0), glareWeight);
 
     baseColor.rgb *= 1.0 - darkEdgeOpacity;
     fragColor = mix(bgTex, baseColor, shapeCov);
   } else {
-    // Transparent desktop overlay mode: real Chromium backdrop-filter supplies behind-window blur,
-    // while WebGL2 renders SDF superellipse/ear optical tint + Snell boundary refraction caustic +
-    // LCH Fresnel reflection + restrained specular glare strictly along the optical rim.
-    vec3 opticalCol = u_tint.rgb;
-    float baseAlpha = clamp(u_tint.a * 0.84, 0.22, 0.84);
+    // Transparent Windows Desktop Overlay (native DWM composition + WebGL2 physical edge optics):
+    // Keep interior genuinely crystal-clear so real Windows desktop & moving windows stay visible
+    // without muddy opaque grey paint, while rendering authentic LCH Fresnel + dual-sided glare +
+    // Snell caustic meniscus + subtle dark refractive contact bevel around the superellipse/ear rim.
     float distFromTopPx = max((u_resolution.y - gl_FragCoord.y) / max(u_dpr, 1.0), 0.0);
-    float topMask = u_topFlush == 1 ? smoothstep(0.5, 6.0, distFromTopPx) : 1.0;
+    float topMask = u_topFlush == 1 ? smoothstep(0.5, 5.5, distFromTopPx) : 1.0;
 
-    // Convex optical lens overhead skylight gradient (depth without muddy grey haze)
-    float lensSheen = pow(clamp(gl_FragCoord.y / max(u_resolution.y, 1.0), 0.0, 1.0), 2.4) * (u_isLight == 1 ? 0.05 : 0.075);
+    vec3 glassTint = u_tint.rgb;
+    float baseInterior = u_isLight == 1
+      ? clamp(u_tint.a * 0.92, 0.36, 0.78)
+      : clamp(u_tint.a * 0.62, 0.10, 0.56);
+    float interiorAlpha = clamp(mix(baseInterior, u_scrimBoost, step(0.01, u_scrimBoost)), 0.10, 0.88);
 
-    float rimBand = (1.0 - smoothstep(0.5, max(u_refThickness * 0.82, 11.0), nmerged)) * topMask;
-    float causticEdge = clamp(edgeFactor * 8.0 * u_refDistance, 0.0, 1.0) * rimBand;
-    vec3 refrTint = u_isLight == 1 ? vec3(0.98, 0.99, 1.0) : vec3(0.74, 0.91, 1.0);
-    if (u_refDispersion > 0.05 && causticEdge > 0.02) {
-      float dispShift = clamp(sin(glareAng * 0.5), -1.0, 1.0) * 0.06 * (u_refDispersion / 8.0);
-      refrTint += vec3(dispShift, 0.0, -dispShift);
+    // Subtle overhead optical skylight sheen strictly near upper curve (restrained so text contrast never washes out)
+    float sheenScale = u_isLight == 1 ? 0.10 : mix(0.045, 0.024, step(0.01, u_scrimBoost));
+    float topSheen = (1.0 - smoothstep(0.0, 14.0, distFromTopPx)) * sheenScale * topMask;
+
+    // Physical Snell meniscus band inside 0..u_refThickness
+    float meniscusBand = (1.0 - smoothstep(0.0, max(refThick * 0.88, 8.0), nmerged)) * topMask;
+    float caustic = clamp(edgeFactor * 7.5 * u_refDistance, 0.0, 1.0) * meniscusBand;
+
+    // Restrained chromatic micro-dispersion strictly along curved meniscus (N_R/N_G/N_B, never rainbow border)
+    vec3 meniscusCol = u_isLight == 1 ? vec3(0.99, 0.995, 1.0) : LCH_TO_SRGB(vec3(94.0, 6.0, 226.0));
+    if (u_refDispersion > 0.05 && caustic > 0.03) {
+      float phaseShift = clamp(sin(glareAng * 0.5), -1.0, 1.0) * 0.055 * (u_refDispersion / 8.0);
+      meniscusCol += vec3(phaseShift * 0.85, 0.0, -phaseShift * 1.15);
     }
 
-    float fresnelWeight = clamp(fresnelFactor * u_refFresnelFactor * 0.36 * normLen * rimBand, 0.0, 0.44);
-    vec3 fresnelHighlight = u_isLight == 1 ? vec3(1.0) : LCH_TO_SRGB(vec3(95.0, 7.0, 228.0));
+    // LCH Fresnel Reflection Halo
+    float fresnelWeight = clamp(fresnelFactor * u_refFresnelFactor * 0.68 * normLen * topMask, 0.0, 0.62);
+    vec3 fresnelLCH = SRGB_TO_LCH(mix(vec3(0.96, 0.98, 1.0), glassTint, 0.25));
+    fresnelLCH.x = clamp(fresnelLCH.x + 22.0 * fresnelFactor * u_refFresnelFactor, 0.0, 100.0);
+    vec3 fresnelCol = u_isLight == 1 ? vec3(1.0) : LCH_TO_SRGB(fresnelLCH);
 
-    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * 0.38 * normLen * rimBand, 0.0, 0.48);
-    vec3 col = mix(opticalCol, refrTint, causticEdge * 0.26) + vec3(lensSheen);
-    col = mix(col, fresnelHighlight, fresnelWeight);
-    col = mix(col, vec3(1.0), glareWeight);
-    col *= (1.0 - darkEdgeOpacity * 0.45 * topMask);
+    // Opposing Diagonal LCH Solar Specular Glare
+    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * 0.72 * normLen * topMask, 0.0, 0.76);
+    vec3 glareLCH = SRGB_TO_LCH(mix(glassTint, vec3(0.94, 0.97, 1.0), 0.72));
+    glareLCH.x = clamp(glareLCH.x + 120.0 * glareAngleFactor * glareGeoFactor, 0.0, 100.0);
+    glareLCH.y = min(glareLCH.y + 14.0 * glareAngleFactor * glareGeoFactor, 26.0);
+    vec3 glareCol = u_isLight == 1 ? vec3(1.0) : LCH_TO_SRGB(glareLCH);
 
-    float outAlpha = clamp(baseAlpha + fresnelWeight * 0.28 + glareWeight * 0.24 + causticEdge * 0.12 + darkEdgeOpacity * 0.16 * topMask, 0.0, 0.92);
+    // Composite crystal body -> caustic meniscus -> LCH Fresnel -> LCH Glare -> 1px refractive dark bevel
+    vec3 col = glassTint + vec3(topSheen);
+    col = mix(col, meniscusCol, caustic * (u_isLight == 1 ? 0.34 : 0.42));
+    col = mix(col, fresnelCol, fresnelWeight);
+    col = mix(col, glareCol, glareWeight);
+    col *= (1.0 - darkEdgeOpacity * (u_isLight == 1 ? 0.24 : 0.48) * topMask);
+
+    float rimAlphaBoost = fresnelWeight * 0.44 + glareWeight * 0.50 + caustic * 0.22 + darkEdgeOpacity * 0.28 * topMask;
+    float outAlpha = clamp(max(interiorAlpha, interiorAlpha + rimAlphaBoost * (1.0 - interiorAlpha * 0.65)), 0.0, 0.94);
     float finalAlpha = outAlpha * shapeCov;
     fragColor = vec4(col * finalAlpha, finalAlpha);
   }

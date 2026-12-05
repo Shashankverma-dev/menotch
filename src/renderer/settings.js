@@ -264,12 +264,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     const edgeColor = showEdgeLight
       ? (edge.color === 'music' ? '#38bdf8' : (edge.color || '#38bdf8'))
       : 'transparent';
-    const edgeWidth = `${edge.width || 1.5}px`;
+    const edgeWidth = `${Math.max(0.85, Math.min(1.25, Number(edge.width) || 1.15))}px`;
 
     // Apply edge mode class to simNotch for dynamic styling (strictly suppressed in hover, matching real app)
-    simNotch.classList.remove('edgelight-runner', 'edgelight-solid', 'edgelight-pulse', 'edgelight-rainbow', 'edge-mode-runner', 'edge-mode-solid', 'edge-mode-pulse', 'edge-mode-rainbow');
+    simNotch.classList.remove('edgelight-shimmer', 'edgelight-runner', 'edgelight-solid', 'edgelight-pulse', 'edgelight-rainbow', 'edge-mode-shimmer', 'edge-mode-runner', 'edge-mode-solid', 'edge-mode-pulse', 'edge-mode-rainbow');
     if (showEdgeLight) {
-      simNotch.classList.add(`edgelight-${edge.style}`);
+      const mStyle = edge.style === 'runner' ? 'shimmer' : (edge.style || 'shimmer');
+      simNotch.classList.add(`edgelight-${mStyle}`);
     }
 
     const isMinimalOrTucked = (currentSettings.visibility === 'minimal' && previewState === 'resting') || (currentSettings.visibility === 'smart' && simMaxWindow?.classList.contains('active') && previewState === 'resting');
@@ -842,6 +843,42 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  // Hover Sensitivity Segmented Control
+  const segHoverDelay = document.getElementById('segHoverDelay');
+  if (segHoverDelay) {
+    const btns = segHoverDelay.querySelectorAll('.seg-btn');
+    btns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        btns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentSettings.hoverDelayMs = Number(btn.dataset.val) || 120;
+        saveSettings();
+      });
+    });
+  }
+
+  // Motion Style Segmented Control
+  const segMotionStyle = document.getElementById('segMotionStyle');
+  if (segMotionStyle) {
+    const btns = segMotionStyle.querySelectorAll('.seg-btn');
+    btns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        btns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        const val = btn.dataset.val || 'smooth';
+        currentSettings.motionStyle = val;
+        if (val === 'snappy') {
+          currentSettings.expandDurationMs = 145;
+          currentSettings.collapseDurationMs = 125;
+        } else if (val === 'smooth') {
+          currentSettings.expandDurationMs = 210;
+          currentSettings.collapseDurationMs = 175;
+        }
+        saveSettings();
+      });
+    });
+  }
+
   // Display Monitor Selection (Authentic Multi-Monitor Support)
   const selDisplay = document.getElementById('selDisplay');
   const displayInfoText = document.getElementById('displayInfoText');
@@ -1211,12 +1248,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!currentSettings.notchLiquidGlass) {
       currentSettings.notchLiquidGlass = {
         enabled: true, preset: 'apple-liquid-glass', finish: 'adaptive',
-        displacementScale: 0, blurAmount: 0.28, saturation: 165, brightness: 1.06,
+        displacementScale: 0, blurAmount: 0.22, saturation: 155, brightness: 1.04,
         aberrationIntensity: 0, elasticity: 0, cornerRadius: 24,
-        padding: '0px', overLight: false, mode: 'standard', tintOpacity: 0.44, tintColor: '',
-        borderOpacity: 0.44, shadowIntensity: 0.42,
-        refractionIntensity: 0.46, fresnelIntensity: 0.52, glareIntensity: 0.42,
-        dispersionIntensity: 0.18, shapeSmoothing: 85, performanceMode: false,
+        padding: '0px', overLight: false, mode: 'standard', tintOpacity: 0.24, tintColor: '',
+        borderOpacity: 0.50, shadowIntensity: 0.34,
+        refractionIntensity: 0.62, fresnelIntensity: 0.60, glareIntensity: 0.78,
+        dispersionIntensity: 0.24, shapeSmoothing: 92, performanceMode: false,
         compactWidth: 216, compactHeight: 28, expandedWidth: 420, expandedHeight: 224,
         hoverExpansion: true, autoExpansion: true
       };
@@ -1229,12 +1266,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (!currentSettings.customTaskbar.liquidGlass) {
       currentSettings.customTaskbar.liquidGlass = {
         enabled: true, preset: 'apple-liquid-glass', finish: 'adaptive',
-        displacementScale: 0, blurAmount: 0.22, saturation: 145, brightness: 1.04,
+        displacementScale: 0, blurAmount: 0.22, saturation: 155, brightness: 1.04,
         aberrationIntensity: 0, elasticity: 0, cornerRadius: 22,
-        padding: '0px', overLight: false, mode: 'standard', tintOpacity: 0.50, tintColor: '',
-        borderOpacity: 0.42, shadowIntensity: 0.34,
-        refractionIntensity: 0.46, fresnelIntensity: 0.52, glareIntensity: 0.42,
-        dispersionIntensity: 0.18, shapeSmoothing: 85, performanceMode: false
+        padding: '0px', overLight: false, mode: 'standard', tintOpacity: 0.24, tintColor: '',
+        borderOpacity: 0.50, shadowIntensity: 0.34,
+        refractionIntensity: 0.62, fresnelIntensity: 0.60, glareIntensity: 0.78,
+        dispersionIntensity: 0.24, shapeSmoothing: 92, performanceMode: false
       };
     }
     return currentSettings.customTaskbar.liquidGlass;
@@ -1360,8 +1397,10 @@ document.addEventListener('DOMContentLoaded', async () => {
         t.preset = presetId;
         t.enabled = true;
         if (window.MeNotchGlass && presetId !== 'custom') {
+          const prevAutoDim = t.autoDimming;
           const pCfg = window.MeNotchGlass.getPresetConfig(presetId, role);
           Object.assign(t, pCfg);
+          if (role === 'notch' && prevAutoDim !== undefined) t.autoDimming = prevAutoDim;
         }
         commit();
       });
@@ -1532,11 +1571,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     },
     chkEnabledId: 'chkNotchLgEnabled',
-    presetRowId: 'notchLgPresetRow',
-    opacityId: 'rngNotchLgOpacity', opacityTxtId: 'txtNotchLgOpacity',
-    blurId: 'rngNotchLgBlurAmount', blurTxtId: 'txtNotchLgBlurAmount',
-    perfChkId: 'chkNotchLgPerfMode'
+    presetRowId: 'notchLgPresetRow'
   });
+
+  const chkNotchLgAutoDimming = document.getElementById('chkNotchLgAutoDimming');
+  if (chkNotchLgAutoDimming) {
+    chkNotchLgAutoDimming.addEventListener('change', (e) => {
+      const t = ensureNotchLiquidGlass();
+      t.autoDimming = Boolean(e.target.checked);
+      currentSettings.theme = 'liquid-glass';
+      document.body.dataset.theme = 'liquid-glass';
+      syncLiquidGlassStudiosUi();
+      saveSettings();
+    });
+  }
 
   function syncLiquidGlassStudiosUi() {
     const syncOne = (cfg, map) => {
@@ -1612,11 +1660,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       heightId: 'rngTbLgHeight', heightTxtId: 'txtTbLgHeight', padSel: 'selTbLgPadding'
     });
     syncOne(nCfg, {
-      role: 'notch', chk: 'chkNotchLgEnabled', presetRow: 'notchLgPresetRow',
-      opacity: 'rngNotchLgOpacity', opacityTxt: 'txtNotchLgOpacity',
-      blur: 'rngNotchLgBlurAmount', blurTxt: 'txtNotchLgBlurAmount',
-      perfChk: 'chkNotchLgPerfMode'
+      role: 'notch', chk: 'chkNotchLgEnabled', presetRow: 'notchLgPresetRow'
     });
+    const autoDimEl = document.getElementById('chkNotchLgAutoDimming');
+    if (autoDimEl) autoDimEl.checked = nCfg.autoDimming !== false;
     const notchLgSection = document.getElementById('sectionNotchLiquidGlass');
     const notchLgBadge = document.getElementById('notchLgStatusBadge');
     const activeTheme = currentSettings.theme || 'liquid-glass';
@@ -2376,27 +2423,13 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
-  // Appearance: Surface Controls (Images 1 & 2 standard)
+  // Appearance: Surface Controls
   const chkOutline = document.getElementById('chkOutline');
   if (chkOutline) {
     chkOutline.addEventListener('change', () => {
       if (!currentSettings.surface) currentSettings.surface = {};
       currentSettings.surface.outline = chkOutline.checked;
       saveSettings();
-    });
-  }
-
-  const segOutlineWidth = document.getElementById('segOutlineWidth');
-  if (segOutlineWidth) {
-    const btns = segOutlineWidth.querySelectorAll('.seg-btn');
-    btns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        btns.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        if (!currentSettings.surface) currentSettings.surface = {};
-        currentSettings.surface.outlineWidth = btn.dataset.val;
-        saveSettings();
-      });
     });
   }
 
@@ -2420,8 +2453,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const chkEdgeLightEnable = document.getElementById('chkEdgeLightEnable');
   const edgeSwatchesRow = document.getElementById('edgeSwatchesRow');
   const edgeStylePills = document.getElementById('edgeStylePills');
-  const edgeWidthPills = document.getElementById('edgeWidthPills');
-  const edgeSpeedPills = document.getElementById('edgeSpeedPills');
 
   if (chkEdgeLightEnable) {
     chkEdgeLightEnable.addEventListener('change', () => {
@@ -2455,34 +2486,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       currentSettings.edgeLight.style = btn.dataset.style;
       updatePreviewContour();
       saveSettings();
-    });
-  }
-
-  if (edgeWidthPills) {
-    const btns = edgeWidthPills.querySelectorAll('.seg-btn');
-    btns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        btns.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        if (!currentSettings.edgeLight) currentSettings.edgeLight = {};
-        currentSettings.edgeLight.width = parseFloat(btn.dataset.width) || 1.5;
-        updatePreviewContour();
-        saveSettings();
-      });
-    });
-  }
-
-  if (edgeSpeedPills) {
-    const btns = edgeSpeedPills.querySelectorAll('.seg-btn');
-    btns.forEach(btn => {
-      btn.addEventListener('click', () => {
-        btns.forEach(b => b.classList.remove('active'));
-        btn.classList.add('active');
-        if (!currentSettings.edgeLight) currentSettings.edgeLight = {};
-        currentSettings.edgeLight.speed = parseFloat(btn.dataset.speed) || 3.2;
-        updatePreviewContour();
-        saveSettings();
-      });
     });
   }
 
@@ -2741,6 +2744,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         btns.forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         currentSettings.remindersTarget = btn.dataset.val;
+        saveSettings();
+      });
+    });
+  }
+
+  const segNotifDuration = document.getElementById('segNotifDuration');
+  if (segNotifDuration) {
+    const btns = segNotifDuration.querySelectorAll('.seg-btn');
+    btns.forEach(btn => {
+      btn.addEventListener('click', () => {
+        btns.forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        if (!currentSettings.liveActivities) currentSettings.liveActivities = {};
+        currentSettings.liveActivities.notifDurationMs = Number(btn.dataset.val) || 5000;
         saveSettings();
       });
     });
@@ -4077,10 +4094,23 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
 
-    // 7. Opens on
+    // 7. Opens on, Hover sensitivity & Motion style
     if (segOpensOn) {
       segOpensOn.querySelectorAll('.seg-btn').forEach(b => {
         b.classList.toggle('active', b.dataset.val === currentSettings.opensOn);
+      });
+    }
+    if (segHoverDelay) {
+      const curHd = Number(currentSettings.hoverDelayMs ?? 120);
+      const bucket = curHd <= 90 ? '70' : (curHd >= 190 ? '240' : '120');
+      segHoverDelay.querySelectorAll('.seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.val === bucket);
+      });
+    }
+    if (segMotionStyle) {
+      const curMs = currentSettings.motionStyle || 'smooth';
+      segMotionStyle.querySelectorAll('.seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.val === curMs);
       });
     }
 
@@ -4096,20 +4126,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       });
     }
     if (edgeStylePills) {
+      const normalizedStyle = edge.style === 'runner' ? 'shimmer' : (edge.style || 'shimmer');
       edgeStylePills.querySelectorAll('.edge-style-btn').forEach(b => {
-        b.classList.toggle('active', b.dataset.style === (edge.style || 'runner'));
-      });
-    }
-    if (edgeWidthPills) {
-      edgeWidthPills.querySelectorAll('.seg-btn').forEach(b => {
-        const val = parseFloat(b.dataset.width) || 1.5;
-        b.classList.toggle('active', Math.abs(val - (parseFloat(edge.width) || 1.5)) < 0.1);
-      });
-    }
-    if (edgeSpeedPills) {
-      edgeSpeedPills.querySelectorAll('.seg-btn').forEach(b => {
-        const val = parseFloat(b.dataset.speed) || 3.2;
-        b.classList.toggle('active', Math.abs(val - (parseFloat(edge.speed) || 3.2)) < 0.2);
+        b.classList.toggle('active', b.dataset.style === normalizedStyle);
       });
     }
 
@@ -4129,11 +4148,6 @@ document.addEventListener('DOMContentLoaded', async () => {
     // 9b. Surface controls
     const surf = currentSettings.surface || {};
     if (chkOutline) chkOutline.checked = surf.outline !== false;
-    if (segOutlineWidth) {
-      segOutlineWidth.querySelectorAll('.seg-btn').forEach(b => {
-        b.classList.toggle('active', b.dataset.val === (surf.outlineWidth || '1px'));
-      });
-    }
     if (segShadow) {
       segShadow.querySelectorAll('.seg-btn').forEach(b => {
         b.classList.toggle('active', b.dataset.val === (surf.shadow || 'medium'));
@@ -4167,8 +4181,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     actCheckboxes.forEach(chk => {
       const key = chk.id.replace('act', '');
       const lowerKey = key.charAt(0).toLowerCase() + key.slice(1);
-      chk.checked = acts[lowerKey] !== undefined ? !!acts[lowerKey] : true;
+      const defChecked = lowerKey === 'privateNotifications' ? false : true;
+      chk.checked = acts[lowerKey] !== undefined ? !!acts[lowerKey] : defChecked;
     });
+    if (segNotifDuration) {
+      const nd = String(acts.notifDurationMs || 5000);
+      segNotifDuration.querySelectorAll('.seg-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.val === nd);
+      });
+    }
     musicSwatches.forEach(s => {
       const activeColor = acts.musicColor === 'rainbow' ? 'pet-eye' : (acts.musicColor || 'pet-eye');
       s.classList.toggle('active', s.dataset.color === activeColor);

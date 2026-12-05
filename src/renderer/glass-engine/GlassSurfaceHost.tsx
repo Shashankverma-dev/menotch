@@ -34,23 +34,48 @@ function parseHexToTuple(hex: string): [number, number, number] | null {
   return [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255];
 }
 
+function resolveNotchScrimBoost(resolved: LiquidGlassSurfaceConfig, role: 'taskbar' | 'notch' | 'popup'): number {
+  if (role !== 'notch') return 0;
+  const isLight = resolved.overLight || resolved.finish === 'pearl';
+  const density = resolved.surfaceDensity || 'resting';
+  const autoDim = resolved.autoDimming !== false;
+  if (isLight) {
+    return density === 'expanded' ? 0.84 : (density === 'banner' ? 0.80 : 0.72);
+  }
+  if (resolved.finish === 'clear') {
+    if (!autoDim) return density === 'expanded' ? 0.34 : 0.22;
+    return density === 'expanded' ? 0.50 : (density === 'banner' ? 0.44 : 0.30);
+  }
+  if (resolved.finish === 'tinted') {
+    return density === 'expanded' ? 0.78 : (density === 'banner' ? 0.70 : 0.56);
+  }
+  // Default: Apple Regular (Adaptive smoked obsidian translucency for effortless legibility on bright desktops)
+  if (!autoDim) return density === 'expanded' ? 0.58 : (density === 'banner' ? 0.52 : 0.44);
+  return density === 'expanded' ? 0.76 : (density === 'banner' ? 0.72 : 0.70);
+}
+
 function resolveTintTuple(resolved: LiquidGlassSurfaceConfig, role: 'taskbar' | 'notch' | 'popup'): [number, number, number, number] {
   const isLight = resolved.overLight || resolved.finish === 'pearl';
-  const darkFloor = role === 'popup' ? 0.44 : role === 'taskbar' ? 0.36 : 0.36;
+  // Balanced translucent optical glass floor: clear enough for background colors, readable over bright white
+  const darkFloor = role === 'popup' ? 0.36 : 0.24;
   const rgb = resolved.tintColor ? parseHexToTuple(resolved.tintColor) : null;
   if (rgb) {
     return [rgb[0], rgb[1], rgb[2], Math.min(0.86, Math.max(darkFloor, resolved.tintOpacity))];
   }
   if (isLight) {
-    return [0.95, 0.97, 0.99, Math.min(0.86, Math.max(0.56, resolved.tintOpacity))];
+    return [0.97, 0.98, 1.0, Math.min(0.88, Math.max(role === 'notch' ? 0.72 : 0.48, resolved.tintOpacity))];
   }
   if (resolved.finish === 'tinted') {
-    return [0.05, 0.12, 0.24, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))];
+    return role === 'notch'
+      ? [0.05, 0.08, 0.14, Math.min(0.84, Math.max(darkFloor, resolved.tintOpacity))]
+      : [0.06, 0.13, 0.25, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))];
   }
   if (resolved.finish === 'clear') {
-    return [0.04, 0.06, 0.10, Math.min(0.72, Math.max(darkFloor * 0.85, resolved.tintOpacity))];
+    return [0.04, 0.06, 0.10, Math.min(0.72, Math.max(0.12, resolved.tintOpacity))];
   }
-  return [0.05, 0.07, 0.11, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))];
+  return role === 'notch'
+    ? [0.04, 0.055, 0.09, Math.min(0.84, Math.max(darkFloor, resolved.tintOpacity))]
+    : [0.06, 0.08, 0.13, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))];
 }
 
 function tupleToRgba(t: [number, number, number, number], alphaScale = 1): string {
@@ -67,19 +92,19 @@ function buildStaticBackingStyle(
 ) {
   const isLight = resolved.overLight || resolved.finish === 'pearl';
   const tint = resolveTintTuple(resolved, role);
-  const sheen = isLight ? 'rgba(255, 255, 255, 0.24)' : 'rgba(255, 255, 255, 0.06)';
-  const background = `linear-gradient(180deg, ${sheen} 0%, transparent 32%), linear-gradient(180deg, ${tupleToRgba(tint, 0.90)} 0%, ${tupleToRgba(tint, 1.06)} 100%)`;
+  const sheen = isLight ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.05)';
+  const background = `linear-gradient(180deg, ${sheen} 0%, transparent 28%), linear-gradient(180deg, ${tupleToRgba(tint, 0.88)} 0%, ${tupleToRgba(tint, 1.04)} 100%)`;
 
   const borderAlpha = resolved.borderOpacity;
   const borderColor = isLight
     ? `rgba(15, 23, 42, ${Math.min(0.22, Math.max(0.11, borderAlpha * 0.24)).toFixed(2)})`
-    : `rgba(255, 255, 255, ${Math.min(0.34, Math.max(0.18, borderAlpha * 0.48)).toFixed(2)})`;
+    : `rgba(255, 255, 255, ${Math.min(0.32, Math.max(0.16, borderAlpha * 0.42)).toFixed(2)})`;
   const innerRim = isLight
     ? `rgba(255, 255, 255, ${Math.min(0.95, Math.max(0.72, borderAlpha)).toFixed(2)})`
-    : `rgba(255, 255, 255, ${Math.min(0.36, Math.max(0.18, borderAlpha * 0.46)).toFixed(2)})`;
-  const shadowAlpha = (resolved.shadowIntensity * (isLight ? 0.12 : 0.24)).toFixed(2);
+    : `rgba(255, 255, 255, ${Math.min(0.34, Math.max(0.18, borderAlpha * 0.44)).toFixed(2)})`;
+  const shadowAlpha = (resolved.shadowIntensity * (isLight ? 0.12 : 0.22)).toFixed(2);
   const shadowBlur = Math.round(8 + resolved.shadowIntensity * 12);
-  const blurPx = Math.round(10 + resolved.blurAmount * 34);
+  const blurPx = Math.round(6 + resolved.blurAmount * 28);
 
   return {
     tint,
@@ -144,17 +169,27 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
     });
     rendererRef.current = renderer;
 
+    let scheduledRaf: number | null = null;
+    const scheduleDraw = () => {
+      if (scheduledRaf !== null) return;
+      if (typeof requestAnimationFrame === 'function') {
+        scheduledRaf = requestAnimationFrame(() => {
+          scheduledRaf = null;
+          drawNow();
+        });
+      } else {
+        drawNow();
+      }
+    };
     const ro = typeof ResizeObserver !== 'undefined'
-      ? new ResizeObserver(() => drawNow())
+      ? new ResizeObserver(() => scheduleDraw())
       : null;
     if (ro) ro.observe(canvas);
     drawNow();
-    const rafOnce = typeof requestAnimationFrame === 'function'
-      ? requestAnimationFrame(() => drawNow())
-      : null;
+    scheduleDraw();
 
     return () => {
-      if (rafOnce !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafOnce);
+      if (scheduledRaf !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(scheduledRaf);
       if (ro) ro.disconnect();
       renderer.dispose();
       if (rendererRef.current === renderer) rendererRef.current = null;
@@ -177,6 +212,7 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
     shaderParams.topFlush,
     shaderParams.earX,
     shaderParams.earY,
+    shaderParams.scrimBoost,
     shaderParams.tintRgba[0],
     shaderParams.tintRgba[1],
     shaderParams.tintRgba[2],
@@ -209,7 +245,11 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
     return null;
   }
 
-  const optical = buildStaticBackingStyle(resolved, role);
+  const scrimBoost = resolveNotchScrimBoost(resolved, role);
+  const optical = buildStaticBackingStyle(
+    scrimBoost > 0 ? { ...resolved, tintOpacity: Math.max(resolved.tintOpacity, scrimBoost) } : resolved,
+    role
+  );
   const shaderParams: LiquidGlassShaderParams = useMemo(() => ({
     hasBackdrop: false,
     isLight: optical.isLight,
@@ -226,6 +266,7 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
     topFlush: Boolean(resolved.topFlush),
     earX: resolved.earX || 0,
     earY: resolved.earY || 0,
+    scrimBoost,
   }), [
     optical.isLight,
     optical.blurPx,
@@ -244,6 +285,7 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
     resolved.topFlush,
     resolved.earX,
     resolved.earY,
+    scrimBoost,
   ]);
 
   const appliedRadius = resolved.topFlush ? '0px' : `${resolved.cornerRadius}px`;
@@ -302,8 +344,11 @@ const LiquidGlassPreviewInner: React.FC<LiquidGlassPreviewProps> = ({ config, ro
     isLight: optical.isLight,
     cornerRadius: Math.min(22, resolved.cornerRadius),
     shapeSmoothing: resolved.shapeSmoothing,
-    tintRgba: [optical.tint[0], optical.tint[1], optical.tint[2], Math.min(0.68, resolved.tintOpacity)],
-    blurRadiusPx: optical.blurPx,
+    // Match iyinchao/liquid-glass-studio transparent crystal tint so optical bending & dispersion pop in Preview
+    tintRgba: optical.isLight
+      ? [0.98, 0.99, 1.0, Math.min(0.24, resolved.tintOpacity * 0.35)]
+      : [1.0, 1.0, 1.0, Math.min(0.14, resolved.tintOpacity * 0.25)],
+    blurRadiusPx: Math.max(1, Math.round(1 + resolved.blurAmount * 14)),
     refractionIntensity: resolved.refractionIntensity,
     fresnelIntensity: resolved.fresnelIntensity,
     glareIntensity: resolved.glareIntensity,
