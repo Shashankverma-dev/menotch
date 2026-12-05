@@ -1,0 +1,2226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' http://127.0.0.1:* https://open.er-api.com https://api.open-meteo.com;">
+  <title>MeNotch</title>
+  <link rel="stylesheet" href="bundles/glass-host.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- UPPER LINE INDICATOR (Visible when notch is in Hidden Visibility mode per Settings Card 4) -->
+  <div id="notchUpperLineIndicator" class="notch-upper-line-indicator"></div>
+
+  <!-- TOP BEZEL HAIRLINE BEAM (Visible when notch is in Line Style per Settings Card 1) -->
+  <div id="notchLineBezelBeam" class="notch-line-bezel-beam"></div>
+
+  <!-- MAIN NOTCH CONTAINER -->
+  <div id="notchContainer" class="notch-container collapsed">
+    
+    <!-- SVG VECTOR CONTOUR FRAME (Mathematical Concave Shoulders, Pure #000000 Fill, Precision 1px Specular Border) -->
+    <svg id="notchFrameSvg" class="notch-frame-svg" overflow="visible" shape-rendering="geometricPrecision">
+      <defs>
+        <!-- 1. Pure Pitch Obsidian Black Fill (#000000) -->
+        <linearGradient id="notchBgGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#000000" />
+          <stop offset="100%" stop-color="#000000" />
+        </linearGradient>
+
+        <!-- 2. Cyber Carbon Crossweave Pattern (High-Tech 3D Twill Weave) -->
+        <pattern id="notchPatternCarbon" width="12" height="12" patternUnits="userSpaceOnUse">
+          <rect width="12" height="12" fill="#0b0c10" />
+          <polygon points="0,0 6,0 12,6 12,12 6,12 0,6" fill="#151821" />
+          <polygon points="6,0 12,0 6,6 0,6" fill="#1f2430" />
+          <polygon points="6,6 12,6 6,12 0,12" fill="#141720" />
+          <line x1="0" y1="0" x2="12" y2="12" stroke="rgba(255, 255, 255, 0.08)" stroke-width="0.75" />
+          <line x1="6" y1="0" x2="12" y2="6" stroke="rgba(255, 255, 255, 0.05)" stroke-width="0.5" />
+          <line x1="0" y1="6" x2="6" y2="12" stroke="rgba(255, 255, 255, 0.05)" stroke-width="0.5" />
+        </pattern>
+
+        <!-- 3. Emerald Ceramic Gradient (Lustrous Deep Reflective Imperial Jade) -->
+        <linearGradient id="notchGradEmerald" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#062e22" />
+          <stop offset="35%" stop-color="#031f17" />
+          <stop offset="70%" stop-color="#02140f" />
+          <stop offset="100%" stop-color="#010a08" />
+        </linearGradient>
+
+        <!-- 4. Frosted Glass Gradient (Translucent Apple Acrylic Frost) -->
+        <linearGradient id="notchGradFrost" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1e293b" stop-opacity="0.95" />
+          <stop offset="50%" stop-color="#141d2b" stop-opacity="0.92" />
+          <stop offset="100%" stop-color="#0b111a" stop-opacity="0.9" />
+        </linearGradient>
+
+        <!-- 5. Rose Gold Metallic Gradient (Warm Anodized Metallic Alloy) -->
+        <linearGradient id="notchGradRose" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#2c141d" />
+          <stop offset="40%" stop-color="#1f0d14" />
+          <stop offset="80%" stop-color="#15080d" />
+          <stop offset="100%" stop-color="#0a0306" />
+        </linearGradient>
+
+        <!-- 6. Apple Liquid Glass Optical Lens Gradients (NotchPixel Top-Connected Glass Standard) -->
+        <linearGradient id="notchGradLiquidGlass" x1="0" y1="0" x2="0.1" y2="1">
+          <stop offset="0%" stop-color="#141822" stop-opacity="0.80" />
+          <stop offset="48%" stop-color="#0b0d14" stop-opacity="0.84" />
+          <stop offset="100%" stop-color="#10141e" stop-opacity="0.88" />
+        </linearGradient>
+        <linearGradient id="notchGradLiquidClear" x1="0" y1="0" x2="0.1" y2="1">
+          <stop offset="0%" stop-color="#181c26" stop-opacity="0.72" />
+          <stop offset="50%" stop-color="#0d1018" stop-opacity="0.78" />
+          <stop offset="100%" stop-color="#121620" stop-opacity="0.82" />
+        </linearGradient>
+        <linearGradient id="notchGradLiquidTint" x1="0" y1="0" x2="0.2" y2="1">
+          <stop offset="0%" stop-color="#224472" stop-opacity="0.76" />
+          <stop offset="50%" stop-color="#0e2240" stop-opacity="0.82" />
+          <stop offset="100%" stop-color="#09162a" stop-opacity="0.86" />
+        </linearGradient>
+        <linearGradient id="notchGradLiquidPearl" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92" />
+          <stop offset="50%" stop-color="#f1f5f9" stop-opacity="0.86" />
+          <stop offset="100%" stop-color="#e2e8f0" stop-opacity="0.90" />
+        </linearGradient>
+        <linearGradient id="notchLiquidRimGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.30" />
+          <stop offset="35%" stop-color="#ffffff" stop-opacity="0.12" />
+          <stop offset="85%" stop-color="#ffffff" stop-opacity="0.18" />
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0.24" />
+        </linearGradient>
+
+        <!-- 7. Anodized Silver Aluminum Expanded Panel Gradient (collapsed stays #000000) -->
+        <linearGradient id="notchGradSilverExpanded" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#f4f7fb" />
+          <stop offset="55%" stop-color="#e6ebf2" />
+          <stop offset="100%" stop-color="#dbe2ec" />
+        </linearGradient>
+      </defs>
+      <!-- Background Fill -->
+      <path id="notchBgPath" class="notch-bg-path" fill="#000000" />
+      <!-- Subtle Specular Micro-Border (Matches Reference Image 3) -->
+      <path id="notchBaseBorderPath" class="notch-base-border-path" fill="none" stroke="rgba(255, 255, 255, 0.16)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round" />
+      <!-- Thin Animated Edge Light Path (Luminous Precision Contour) -->
+      <path id="notchEdgeLightPath" class="notch-edge-light-path" fill="none" stroke="var(--edge-color, #38bdf8)" stroke-width="1.5" stroke-linecap="round" />
+      <!-- Legacy Download Edge Path (Suppressed in Apple Matte Live Activity design) -->
+      <path id="notchDownloadEdgePath" class="notch-download-edge-path" fill="none" stroke="none" stroke-width="0" />
+    </svg>
+
+    <!-- NotchPixel Ambient Music Backdrop Glow Layer (Authentic Artwork Radial Blend) -->
+    <div id="notchAmbientGlow" class="notch-ambient-glow"></div>
+    <!-- Persistent React rdev/liquid-glass-react Optical Lens Layer -->
+    <div class="mn-lg-mount" id="notchGlassHost"></div>
+
+    <!-- COMPANION & STATUS STAGE -->
+    <div id="desktopPetStage" class="desktop-pet-stage">
+      <!-- Companion Actor (Cosmo Orbit Robot, TwoCode Visor, or Minimal Cat) -->
+      <div id="petActor" class="pet-actor mode-vayli" title="Companion Stage">
+        
+        <!-- 1. COSMO ORBIT COMPANION (Reference Character with Dynamic Gaze, Signals & Orbit Ring) -->
+        <div class="vayli-body-wrapper cosmo-body-wrapper" id="vayliBodyWrapper">
+          <div class="orb-floating-shadow"></div>
+          
+          <!-- Signal Wave Arcs (from Reference Image top-right) -->
+          <div class="orb-signal-arcs" id="orbSignalArcs">
+            <svg class="signal-svg" viewBox="0 0 100 45" fill="none">
+              <path class="sig-arc-main" d="M 28 36 A 32 32 0 0 1 74 36" stroke="#3494ea" stroke-width="4.5" stroke-linecap="round"/>
+              <path class="sig-tick" d="M 82 26 L 87 31" stroke="#3494ea" stroke-width="3.5" stroke-linecap="round"/>
+              <circle class="sig-dot" cx="92" cy="38" r="2.2" fill="#3494ea"/>
+            </svg>
+          </div>
+          
+          <!-- Glowing Orbital Ring Back -->
+          <div class="orb-ring-back" id="orbRingBack"></div>
+          
+          <!-- Robot Base Chassis (Blank Visor for live gaze tracking) -->
+          <img id="vayliPetBodyImg" class="vayli-pet-img body-img" src="../assets/new_avatar/blank_visor_256.png" alt="Cosmo" />
+          
+          <!-- Interactive 60fps Eye Tracking Layer -->
+          <div id="vayliEyeLayer" class="vayli-eye-layer">
+            <div class="vayli-eye eye-left"><div id="vayliPupilL" class="vayli-pupil"></div></div>
+            <div class="vayli-eye eye-right"><div id="vayliPupilR" class="vayli-pupil"></div></div>
+          </div>
+          
+          <!-- Happy Closed Eye Arcs Overlay (from Reference Image) -->
+          <img id="orbHappyEyesImg" class="orb-happy-eyes-img" src="../assets/new_avatar/happy_eyes_256.png" alt="" />
+          
+          <!-- Glowing Orbital Ring Front -->
+          <div class="orb-ring-front" id="orbRingFront"></div>
+          
+          <img id="vayliPetPropImg" class="vayli-pet-img prop-img hidden" src="../assets/pet/props.idle.png" alt="" />
+        </div>
+
+        <!-- 2. TWOCODE TERMINAL VISOR (Mascot with Traffic-Light Loopback Antenna) -->
+        <div class="robo-body-wrapper" id="roboBodyWrapper">
+          <div class="robo-antenna">
+            <div class="antenna-stem"></div>
+            <div id="antennaBulb" class="antenna-bulb"></div>
+          </div>
+          <div class="robo-body">
+            <div class="robo-visor">
+              <div class="robo-eye eye-left"><div id="roboPupilLeft" class="robo-pupil"></div></div>
+              <div class="robo-eye eye-right"><div id="roboPupilRight" class="robo-pupil"></div></div>
+            </div>
+            <div class="robo-chest-light"></div>
+          </div>
+          <div class="robo-hands">
+            <div class="robo-hand left"></div>
+            <div class="robo-hand right"></div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- Effects Layer -->
+      <div id="petEffectsLayer" class="pet-effects-layer"></div>
+    </div>
+
+    <!-- RESTING NOTCH PILL (Native Screen Notch - Reference Images 2 & 3) -->
+    <div id="collapsedPill" class="collapsed-pill mode-resting">
+      
+      <!-- MODE 1: NATIVE CLOCK & BATTERY RESTING STATE (Image 2 & 3: 2:34 PM + ⚡ [====] 96) -->
+      <div class="pill-slot slot-resting" id="pillSlotResting">
+        <div class="resting-slot-left">
+          <span class="resting-clock" id="restingClockText">2:34 PM</span>
+        </div>
+        <div class="resting-slot-center" id="restingSlotCenter">
+          <div id="restingCenterPetStage" class="resting-center-pet-stage"></div>
+          <!-- Download Indicator (Reference: media_1793853071476_a8635ae4.jpg) -->
+          <div id="restingDownloadIndicator" class="resting-download-indicator hidden" title="Click to open Downloads folder">
+            <!-- Sparks on start or celebration on complete -->
+            <svg id="restingDownloadSparks" class="resting-download-sparks hidden" viewBox="0 0 16 16" fill="none">
+              <path d="M8 1 L9.5 5.5 L14 7 L9.5 8.5 L8 13 L6.5 8.5 L2 7 L6.5 5.5 Z" fill="#ffffff"/>
+              <line x1="12" y1="2" x2="15" y2="5" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round"/>
+              <line x1="13" y1="1" x2="16" y2="2" stroke="#ffffff" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>
+            <!-- Clean Matte Download Glyph (arrow down with tray) -->
+            <svg id="restingDownloadGlyph" class="resting-download-glyph" viewBox="0 0 14 14" fill="none">
+              <path d="M7 2 V8.5 M4.5 6.2 L7 8.7 L9.5 6.2" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+              <path d="M3 11 H11" stroke="#ffffff" stroke-width="1.6" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+        <div class="resting-slot-right">
+          <div class="resting-weather" id="restingWeatherGroup" title="Current Weather">
+            <span id="restingWeatherIcon" style="display:inline-flex;align-items:center;"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg></span>
+            <span id="restingWeatherTemp" class="resting-weather-temp">--°</span>
+          </div>
+          <div class="resting-battery" id="restingBatteryGroup" title="System Battery & Power">
+            <svg id="restingChargingBolt" class="resting-bolt-svg" width="9" height="13" viewBox="0 0 9 13" fill="none" shape-rendering="geometricPrecision">
+              <path d="M 5.5 0.5 L 1 7 L 4.8 7 L 4 12.5 L 9 5.2 L 5.2 5.2 Z" fill="#22c55e" />
+            </svg>
+            <svg id="restingBatteryCapsule" class="resting-battery-capsule" width="24" height="12" viewBox="0 0 24 12" fill="none" shape-rendering="geometricPrecision">
+              <rect x="0.5" y="0.5" width="20" height="11" rx="3.2" stroke="rgba(255, 255, 255, 0.75)" stroke-width="1" fill="rgba(0, 0, 0, 0.5)" />
+              <path d="M 22 4 C 22.8 4 23.2 4.6 23.2 5.3 L 23.2 6.7 C 23.2 7.4 22.8 8 22 8" fill="rgba(255, 255, 255, 0.75)" />
+              <rect id="restingBatteryFill" x="2" y="2" width="16" height="8" rx="1.6" fill="#22c55e" />
+            </svg>
+            <span class="resting-battery-num" id="restingBatteryNum">96</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 0: ANIMATED NOTCH PET COMPANION (Reference: media_1793622506672_bc1b72a7.jpg) -->
+      <div class="pill-slot slot-pet hidden" id="pillSlotPet">
+        <div class="vayli-pet-notch-stage" id="vayliPetNotchStage" title="Notch Companion (Click to interact)">
+          <div id="notchAnimatedPetStage" class="notch-animated-pet-stage"></div>
+        </div>
+      </div>
+
+
+      <!-- MODE 2: MINIMAL COLLAPSED ARROW (Image 9/10: Minimal Visibility Mode) -->
+      <div class="pill-slot slot-minimal-arrow hidden" id="pillSlotMinimalArrow">
+        <svg width="12" height="7" viewBox="0 0 12 7" fill="none">
+          <path d="M1 1L6 6L11 1" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+      </div>
+
+      <!-- MODE 2: MUSIC PLAYER (100% Real Windows Media / Spotify / Chrome via SMTC - Reference Image) -->
+      <div class="pill-slot slot-music hidden" id="pillSlotMusic">
+        <img id="pillMusicArt" class="pill-music-art" src="../assets/brand/mark-128.png" alt="Media" />
+        <div class="pill-music-info">
+          <span id="pillMusicTitle" class="pill-music-title">No media playing</span>
+          <span class="pill-music-dot" id="pillMusicDot">·</span>
+          <span id="pillMusicArtist" class="pill-music-artist">Windows Media</span>
+          <div class="pill-music-lyrics hidden" id="pillMusicLyrics" title="Live Synced Lyrics (LRCLIB)">
+            <span id="pillMusicLyricsText" class="pill-lyrics-text"></span>
+          </div>
+        </div>
+        <div class="pill-music-visualizer" id="pillMusicVisualizer" title="Now Playing">
+          <span class="vis-bar vis-bar-1"></span>
+          <span class="vis-bar vis-bar-2"></span>
+          <span class="vis-bar vis-bar-3"></span>
+          <span class="vis-bar vis-bar-4"></span>
+        </div>
+        <div class="pill-music-controls" id="pillMusicControls">
+          <button id="pillBtnPlayPause" class="pill-media-btn" title="Play/Pause" aria-label="Play or Pause">
+            <svg id="pillPlayIcon" class="pill-play-svg" width="9" height="9" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+          </button>
+          <button id="pillBtnNext" class="pill-media-btn" title="Next Track" aria-label="Next Track">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5 4 15 12 5 20 5 4"/>
+              <line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.5"/>
+            </svg>
+          </button>
+        </div>
+        <div class="pill-music-progress-bar"><div class="pill-music-progress-fill" id="pillMusicProgressFill" style="width: 0%;"></div></div>
+      </div>
+
+      <!-- MODE 3: TIMERS / FOCUS SESSION (Reference Image 1: Stopwatch + 18:40 + Circular Pause Button) -->
+      <div class="pill-slot slot-timer hidden" id="pillSlotTimer" title="Focus Timer (Click to open Focus)">
+        <div class="pill-timer-lead">
+          <svg class="pill-stopwatch-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="10" y1="2" x2="14" y2="2"></line>
+            <line x1="12" y1="2" x2="12" y2="5"></line>
+            <circle cx="12" cy="14" r="8"></circle>
+            <polyline points="12 10 12 14 15 14"></polyline>
+          </svg>
+          <span id="pillTimerDigits" class="pill-timer-digits">18:40</span>
+        </div>
+        <button id="pillTimerToggleBtn" class="pill-timer-circle-btn pill-ctrl-btn" title="Pause / Resume" aria-label="Pause or Resume">
+          <svg class="pill-timer-btn-icon" width="8" height="9" viewBox="0 0 8 9" fill="currentColor">
+            <rect x="0.6" y="0.5" width="2.4" height="8" rx="1.2" fill="#ffffff"></rect>
+            <rect x="5.0" y="0.5" width="2.4" height="8" rx="1.2" fill="#ffffff"></rect>
+          </svg>
+        </button>
+      </div>
+
+      <!-- MODE 4: VOLUME LEVEL (Apple-Grade Dynamic Island HUD) -->
+      <div class="pill-slot slot-volume hidden" id="pillSlotVolume">
+        <div class="pill-volume-icon-box" id="pillVolumeIconBox">
+          <svg class="pill-volume-svg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+            <path class="pill-vol-wave-1" d="M15.54 8.46a5 5 0 0 1 0 7.07" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <path class="pill-vol-wave-2" d="M19.07 4.93a10 10 0 0 1 0 14.14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <div class="pill-volume-track"><div class="pill-volume-bar" id="pillVolumeBar" style="width: 58%;"></div></div>
+        <span id="pillVolumeValue" class="pill-volume-value">58%</span>
+      </div>
+
+      <!-- MODE 5: COPIED TOAST (Clean Vector Icon + High-Contrast Label) -->
+      <div class="pill-slot slot-copied hidden" id="pillSlotCopied">
+        <div class="notch-toast-row">
+          <svg class="notch-toast-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+          </svg>
+          <span class="notch-toast-bold">Copied</span>
+          <span class="notch-toast-dot">·</span>
+          <span class="notch-toast-sub" id="pillCopiedType">Image</span>
+        </div>
+      </div>
+
+      <!-- MODE 8: SCREENSHOT COPIED TO CLIPBOARD TOAST (Image 2) -->
+      <div class="pill-slot slot-screenshot hidden" id="pillSlotScreenshot">
+        <div class="np-screenshot-toast-row">
+          <div class="np-screenshot-thumb-box">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+            </svg>
+          </div>
+          <div class="np-screenshot-toast-meta">
+            <span class="np-screenshot-toast-title" id="pillScreenshotTitle">Screenshot copied to clipboard</span>
+            <span class="np-screenshot-toast-sub" id="pillScreenshotSub">Automatically saved to screenshots folder.</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODE 9: DEVICE CONNECTED TOAST -->
+      <div class="pill-slot slot-device hidden" id="pillSlotDevice">
+        <div class="notch-toast-row">
+          <svg class="notch-toast-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
+          </svg>
+          <span class="notch-toast-bold" id="pillDeviceName">Audio Device</span>
+          <span class="notch-toast-sub" id="pillDeviceStatus">Connected</span>
+        </div>
+      </div>
+
+      <!-- MODE 10: NATIVE SYSTEM & APP NOTIFICATION ISLAND (Apple Dynamic Island Grade) -->
+      <div class="pill-slot slot-notification hidden" id="pillSlotNotification" title="Notification">
+        <!-- Leading Apple App Icon Squircle -->
+        <div class="notif-badge-box" id="notifBadgeBox">
+          <div class="notif-badge-icon" id="notifBadgeIcon"></div>
+        </div>
+
+        <!-- Notification Content (Row 1: App · Sender · Time, Row 2: Message/Body) -->
+        <div class="notif-content-col" id="notifContentCol">
+          <div class="notif-title-row" id="notifTitleRow">
+            <span class="notif-app-name" id="notifAppName">WHATSAPP</span>
+            <span class="notif-meta-dot" id="notifMetaDot1">·</span>
+            <span class="notif-title-text" id="notifTitleText">Simar ✨</span>
+            <span class="notif-meta-dot" id="notifMetaDot2">·</span>
+            <span class="notif-meta-time" id="notifMetaTime">now</span>
+          </div>
+          <div class="notif-body-row" id="notifBodyRow">
+            <span class="notif-desc-text" id="notifDescText">Ap ky krre ho</span>
+          </div>
+        </div>
+
+        <!-- Right Dismiss Close Button -->
+        <div class="notif-action-box" id="notifActionBox">
+          <button class="notif-dismiss-btn" id="notifDismissBtn" type="button" title="Dismiss">
+            <svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M4 4l8 8M12 4l-8 8"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- MODE 11: UNIVERSAL BROWSER DOWNLOAD ISLAND (Apple Dynamic Island Live Activity) -->
+      <div class="pill-slot slot-download hidden" id="pillSlotDownload" title="Click to open Downloads folder">
+        <!-- Leading Apple Frosted Squircle with Live Circular Progress Ring -->
+        <div class="download-badge-box" id="downloadBadgeBox">
+          <svg class="download-ring-svg" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle class="download-ring-track" cx="12" cy="12" r="9.5" stroke-width="1.8" />
+            <circle class="download-ring-progress" id="downloadRingProgress" cx="12" cy="12" r="9.5" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="59.69" stroke-dashoffset="59.69" />
+          </svg>
+          <svg id="downloadIconArrow" class="download-badge-icon" viewBox="0 0 16 16" fill="none">
+            <path d="M8 3.6 V10.2 M5.4 7.8 L8 10.4 L10.6 7.8" stroke="#ffffff" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M4.6 12.2 H11.4" stroke="#ffffff" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <svg id="downloadIconCheck" class="download-badge-icon hidden" viewBox="0 0 16 16" fill="none">
+            <path d="M3.6 8.3 L6.7 11.4 L12.5 5.2" stroke="#30d158" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+
+        <!-- Content Column: 2-Row Apple Live Activity (Filename + Byte Readout / Progress Bar + %) -->
+        <div class="download-content-col" id="downloadContentCol">
+          <div class="download-meta-row">
+            <span class="download-filename-text" id="downloadFilenameText">Downloading…</span>
+            <span class="download-size-text" id="downloadSizeText"></span>
+          </div>
+          <div class="download-progress-row" id="downloadProgressRow">
+            <div class="download-bar-track">
+              <div class="download-bar-fill" id="downloadBarFill" style="width: 0%;"></div>
+            </div>
+            <span class="download-percent-text" id="downloadPercentText">0%</span>
+          </div>
+          <div class="download-complete-sub hidden" id="downloadCompleteSub">Saved to Downloads · Click to open</div>
+        </div>
+      </div>
+
+      <!-- MODE 6: YOUR MESSAGE (Minimal SVG coffee cup icon + message) -->
+      <div class="pill-slot slot-message hidden" id="pillSlotMessage" title="Your Message (Click to customize in Settings)">
+        <span class="pill-msg-part-1" id="pillMsgPart1">Back in 10</span>
+        <span class="pill-msg-sep" id="pillMsgSep">—</span>
+        <span class="pill-msg-part-2" id="pillMsgPart2">grabbing chai</span>
+        <span class="pill-msg-icon" id="pillMsgIcon" style="display:inline-flex;align-items:center;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg></span>
+      </div>
+
+      <!-- MODE 7: PET BUDDY & GREETINGS / HYDRATION -->
+      <div class="pill-slot slot-chai-buddy hidden" id="pillSlotChaiBuddy">
+        <div class="pill-chai-avatar-container" id="pillChaiAvatarBox" title="MeNotch Companion">
+          <div class="chai-eye-pet-visor" id="pillChaiEyePet">
+            <span class="chai-eye left"></span>
+            <span class="chai-eye right"></span>
+          </div>
+        </div>
+        <span class="pill-chai-greeting" id="pillChaiGreeting">Good morning!</span>
+        <div class="pill-chai-props" id="pillChaiProps">
+          <span class="pill-prop-tea" id="pillPropTea" title="Break"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/></svg></span>
+          <span class="pill-prop-pot" id="pillPropPot" title="Focus"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg></span>
+        </div>
+        <div class="pill-chai-actions hidden" id="pillChaiActions">
+          <button class="pill-water-quick-btn" id="btnPillLogWater" title="Log Water Intake">Drink (0/8)</button>
+        </div>
+      </div>
+
+      <!-- MODE 8: NOTCHPIXEL NOTE GLANCE -->
+      <div class="pill-slot slot-note hidden" id="pillSlotNote" title="Note (Click to open editor)">
+        <span class="note-amber-dot"></span>
+        <span class="pill-note-title">NOTE:</span>
+        <span class="pill-note-preview" id="pillNotePreview">Click to write a note</span>
+      </div>
+
+      <!-- MODE 9: NOTCHPIXEL GAMING TELEMETRY HUD (Exact Match: media_1794227049672_32dd7427.png) -->
+      <div class="pill-slot slot-gaming hidden" id="pillSlotGaming" title="Gaming Telemetry (Click to toggle pin)">
+        <div class="np-gaming-strip">
+          <!-- 1. FPS -->
+          <div class="np-game-item">
+            <span class="np-game-lbl">FPS</span>
+            <span class="np-game-val" id="gameFpsVal">-</span>
+          </div>
+
+          <!-- 2. CPU -->
+          <div class="np-game-item">
+            <span class="np-game-lbl">CPU</span>
+            <span class="np-game-val" id="gameCpuVal">10%</span>
+          </div>
+
+          <!-- 3. GPU & Temp -->
+          <div class="np-game-item">
+            <span class="np-game-lbl">GPU</span>
+            <span class="np-game-val" id="gameGpuVal">1%</span>
+            <span class="np-game-val" id="gameGpuTemp">57°</span>
+          </div>
+
+          <!-- 4. RAM -->
+          <div class="np-game-item">
+            <span class="np-game-lbl">RAM</span>
+            <span class="np-game-val" id="gameRamVal">70%</span>
+          </div>
+
+          <!-- 5. Download Speed -->
+          <div class="np-game-item">
+            <span class="np-game-arrow">↓</span>
+            <span class="np-game-val" id="gameNetDownVal">8</span>
+            <span class="np-game-unit" id="gameNetDownUnit">KB/s</span>
+          </div>
+
+          <!-- 6. Upload Speed -->
+          <div class="np-game-item">
+            <span class="np-game-arrow">↑</span>
+            <span class="np-game-val" id="gameNetUpVal">288</span>
+            <span class="np-game-unit" id="gameNetUpUnit">KB/s</span>
+          </div>
+
+          <!-- 7. Time (12-Hour AM/PM) -->
+          <div class="np-game-item">
+            <span class="np-game-time" id="gameTimeVal">05:54 PM</span>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- EXPANDED NOTCH DASHBOARD -->
+    <div id="expandedDashboard" class="expanded-dashboard">
+      
+      <!-- NOTCHPIXEL TOP EMBEDDED DOCK (Images 1, 2, 3 Standard) -->
+      <nav class="notchpixel-top-dock" id="notchpixelTopDock">
+        <div class="np-dock-left">
+          <!-- 1. Music (Active dot beneath when playing) -->
+          <button class="np-dock-btn active" data-tab="tab-music" id="npDockBtnMusic" title="Now Playing (Music)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+            </svg>
+            <span class="np-dock-dot" id="npMusicActiveDot"></span>
+          </button>
+          <!-- 2. Web Links -->
+          <button class="np-dock-btn" data-tab="tab-links" id="npDockBtnLinks" title="Quick Links & Web">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20M12 2a14.5 14.5 0 0 1 0 20M2 12h20"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 3. Notifications & Reminders -->
+          <button class="np-dock-btn" data-tab="tab-reminders" id="npDockBtnNotifs" title="Notifications & Reminders">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 4. File Shelf -->
+          <button class="np-dock-btn" data-tab="tab-shelf" id="npDockBtnShelf" title="File Shelf">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 7. Clipboard History -->
+          <button class="np-dock-btn" data-tab="tab-clipboard" id="npDockBtnClipboard" title="Clipboard History">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 8. Home Dashboard / Grid -->
+          <button class="np-dock-btn" data-tab="tab-home" id="npDockBtnHome" title="Home Grid & Cards">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- Weather Forecast -->
+          <button class="np-dock-btn" data-tab="tab-weather" id="npDockBtnWeather" title="Weather Forecast">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 7. Equalizer / System Utility (Image 3 Sliders) -->
+          <button class="np-dock-btn" data-tab="tab-system" id="npDockBtnSystem" title="System Utility">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 8. Metrics Matrix -->
+          <button class="np-dock-btn" data-tab="tab-ai" id="npDockBtnMetrics" title="System Metrics">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 9. Phone Drop -->
+          <button class="np-dock-btn" data-tab="tab-drop" id="npDockBtnDrop" title="Phone Drop">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <!-- 10. Audio Output / Ready for Calls -->
+          <button class="np-dock-btn" data-tab="tab-audio" id="btnAudioOutputToggleTop" title="Ready for Calls & Audio">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
+            </svg>
+            <span class="np-dock-dot"></span>
+          </button>
+          <span class="np-dock-sep">|</span>
+          <!-- 11. Settings Gear -->
+          <button class="np-dock-btn" id="btnHeaderSettingsTop" title="Settings">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+        </div>
+        <!-- Quick Glass / Theme Finish Toggle (Reference Image 2 Right Circle) -->
+        <button class="np-dock-btn np-dock-palette-btn" id="btnHeaderThemeTop" title="Cycle Liquid Glass Finish">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="13.5" cy="6.5" r="0.6" fill="currentColor"/><circle cx="17.5" cy="10.5" r="0.6" fill="currentColor"/><circle cx="8.5" cy="7.5" r="0.6" fill="currentColor"/><circle cx="6.5" cy="12.5" r="0.6" fill="currentColor"/>
+            <path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
+          </svg>
+        </button>
+      </nav>
+      
+      <!-- VAYLI EXACT TOP HEADER (Image 10: [ ◖◗ ] Home | Sunday, 1 Nov  ...  100% [====] 🎨 ⚙ ✕) -->
+      <header class="vayli-header" id="vayliHeader">
+        <div class="vayli-header-left">
+          <!-- Robot Face Capsule [ ◖ ◗ ] -->
+          <div class="vayli-robot-pill" id="headerRobotPill" title="MeNotch Companion">
+            <span class="robot-bracket">[</span>
+            <div class="robot-face-screen">
+              <span class="robot-face-eye left"></span>
+              <span class="robot-face-eye right"></span>
+            </div>
+            <span class="robot-bracket">]</span>
+          </div>
+
+          <!-- Bold Title & Date -->
+          <span class="vayli-header-title">Home</span>
+          <span class="vayli-header-divider">|</span>
+          <span class="vayli-header-date" id="headerLiveDate">--</span>
+        </div>
+
+        <div class="vayli-header-right">
+          <!-- Inline System Volume Bar (Left side of battery icon · Gravitas Apple Grade) -->
+          <div class="header-volume-group" id="headerVolumeGroup" title="System Volume (Drag or scroll wheel to adjust)">
+            <button class="header-vol-mute-btn" id="btnHomeVolumeMute" title="Mute / Unmute" aria-label="Mute / Unmute">
+              <svg id="homeVolumeMuteIcon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              </svg>
+            </button>
+            <div class="header-vol-track" id="homeVolumeTrack">
+              <div class="header-vol-fill" id="homeVolumeFill" style="width: 50%;"></div>
+              <input type="range" class="header-vol-input" id="homeVolumeSlider" min="0" max="100" value="50" step="1" title="Adjust Volume" />
+            </div>
+            <span class="header-vol-pct" id="homeVolumeValBadge">50%</span>
+          </div>
+
+          <div class="header-status-sep"></div>
+
+          <!-- Live Battery Pill & Number -->
+          <div class="vayli-header-battery" id="headerBatteryBox" title="System Battery">
+            <span class="header-battery-pct" id="headerBatteryPct">100%</span>
+            <div class="header-battery-bar">
+              <div class="header-battery-fill" id="headerBatteryFill" style="width: 100%;"></div>
+            </div>
+          </div>
+
+          <!-- Quick Search & Spotlight (NotchPixel Command Palette) -->
+          <button id="btnHeaderSearch" class="vayli-icon-btn" title="Quick Search & Launcher (Ctrl+K or Ctrl+Space)" aria-label="Search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+          </button>
+
+          <!-- Theme / Edge Light Toggle Button -->
+          <button id="btnHeaderTheme" class="vayli-icon-btn" title="Appearance & Edge Light (Images 4 & 5)" aria-label="Appearance">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M12 2a10 10 0 0 1 10 10c0 5.52-4.48 10-10 10"/>
+            </svg>
+          </button>
+
+          <!-- Settings Button -->
+          <button id="btnHeaderSettings" class="vayli-icon-btn" title="Settings" aria-label="Settings">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+
+          <!-- Close / Collapse Button -->
+          <button id="collapseBtn" class="vayli-icon-btn close-btn" title="Close (Esc)" aria-label="Close">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"/>
+              <line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- MAIN CONTENT PANELS -->
+      <main class="notch-content">
+        
+        <!-- 0. NOTCHPIXEL HERO MUSIC PLAYER (Reference Images 2 & 3 Standard) -->
+        <section id="tab-music" class="tab-panel tab-music-panel active">
+          <div class="np-music-stage">
+            <!-- Row 1: Artwork, Title/Artist, Transport Controls -->
+            <div class="np-music-top-row">
+              <!-- Left: Artwork with Floating App Source Badge -->
+              <div class="np-music-art-wrapper">
+                <img id="npMusicArt" class="np-music-art" src="../assets/brand/mark-128.png" alt="Artwork" />
+                <div class="np-music-badge" id="npMusicAppBadge">
+                  <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>
+                  </svg>
+                </div>
+              </div>
+
+              <!-- Track info in middle -->
+              <div class="np-music-meta">
+                <div id="npMusicSong" class="np-music-title">No media playing</div>
+                <div id="npMusicArtist" class="np-music-artist">Ready</div>
+              </div>
+              
+              <!-- Transport Controls on right: Pure white icons, sleek and borderless -->
+              <div class="np-music-controls">
+                <button class="np-ctrl-btn" id="npMusicPrev" title="Previous Track" aria-label="Previous Track">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="11 19 2 12 11 5 11 19"/><polygon points="22 19 13 12 22 5 22 19"/>
+                  </svg>
+                </button>
+                <button class="np-ctrl-btn np-play-btn" id="npMusicPlay" title="Play / Pause" aria-label="Play or Pause">
+                  <svg id="npPlayIcon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="5 3 19 12 5 21 5 3"/>
+                  </svg>
+                </button>
+                <button class="np-ctrl-btn" id="npMusicNext" title="Next Track" aria-label="Next Track">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                    <polygon points="13 19 22 12 13 5 13 19"/><polygon points="2 19 11 12 2 5 2 19"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Row 2: Full-Width Multi-Style Interactive Scrubber (Wave / Pixels / Comet / Song shape / Simple / Hearts) -->
+            <div class="np-music-scrubber-row" id="npMusicScrubber" title="Seek Track">
+              <svg class="np-wave-svg" id="npWaveSvg" width="100%" height="14" viewBox="0 0 392 14" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="npCometGrad" x1="0" y1="0" x2="1" y2="0">
+                    <stop offset="0%" stop-color="var(--theme-accent, #f472b6)" stop-opacity="0.1" />
+                    <stop offset="65%" stop-color="var(--theme-accent, #f472b6)" stop-opacity="0.75" />
+                    <stop offset="100%" stop-color="#ffffff" stop-opacity="1" />
+                  </linearGradient>
+                  <filter id="npGlowHeadFilter" x="-60%" y="-60%" width="220%" height="220%">
+                    <feGaussianBlur in="SourceGraphic" stdDeviation="2" result="blur" />
+                    <feMerge>
+                      <feMergeNode in="blur" />
+                      <feMergeNode in="SourceGraphic" />
+                    </feMerge>
+                  </filter>
+                </defs>
+                <!-- Unplayed track line -->
+                <line id="npWaveRemainingLine" x1="0" y1="7" x2="392" y2="7" stroke="rgba(255, 255, 255, 0.22)" stroke-width="2.5" stroke-linecap="round" />
+                <!-- Played sinusoidal squiggly wave line (accent pink #f472b6) -->
+                <path id="npWavePlayedPath" d="M 0 7" stroke="var(--theme-accent, #f472b6)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+                <!-- Dynamic group for custom engine layers (pixels, comet sparks, equalizer bars, hearts) -->
+                <g id="npScrubberCustomLayer"></g>
+                <!-- Playhead thumb: white vertical rounded bar -->
+                <rect id="npWaveThumbBar" x="0" y="1" width="3.5" height="12" rx="1.75" fill="#ffffff" />
+              </svg>
+            </div>
+
+            <!-- Row 3: Elapsed Time, Centered Speaker & Volume Slider, Remaining Time -->
+            <div class="np-music-bottom-row">
+              <span class="np-time-txt elapsed" id="npMusicTimeElapsed">0:00</span>
+              
+              <div class="np-vol-control-box" id="npVolControlBox" title="Adjust Volume">
+                <button class="np-vol-icon-btn" id="npBtnVolumeMute" title="Mute / Unmute" aria-label="Mute / Unmute">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                  </svg>
+                </button>
+                <div class="np-vol-bar-track" id="npVolumeTrack">
+                  <div class="np-vol-bar-fill" id="npVolumeFill" style="width: 50%;"></div>
+                  <input type="range" class="np-vol-slider" id="npVolumeSlider" min="0" max="100" value="50" step="1" aria-label="Volume Slider" />
+                </div>
+              </div>
+
+              <span class="np-time-txt remaining" id="npMusicTimeRemaining">--:--</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- NOTCHPIXEL SYSTEM & CONTROL CENTER PANEL (Image 5 Standard) -->
+        <section id="tab-system" class="tab-panel tab-system-panel">
+          <div class="np-controls-stage">
+            <div class="np-controls-main">
+              <!-- Left: Two Vertical Pill Sliders (Brightness & Volume) -->
+              <div class="np-vert-sliders">
+                <!-- Brightness Slider -->
+                <div class="np-vert-slider-wrapper" id="npSliderBrightness" title="Display Brightness">
+                  <div class="np-vert-slider-track">
+                    <div class="np-vert-slider-fill" id="npBrightnessFill" style="height: 71%;"></div>
+                    <div class="np-vert-slider-content">
+                      <span class="np-slider-pct" id="npBrightnessVal">71%</span>
+                      <svg class="np-slider-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
+                      </svg>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Volume Slider -->
+                <div class="np-vert-slider-wrapper" id="npSliderVolume" title="Master Volume">
+                  <div class="np-vert-slider-track">
+                    <div class="np-vert-slider-fill" id="npVolumeVertFill" style="height: 78%;"></div>
+                    <div class="np-vert-slider-content">
+                      <span class="np-slider-pct" id="npVolumeVertVal">78%</span>
+                      <svg class="np-slider-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                      </svg>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right: 2x3 Quick Action Tiles -->
+              <div class="np-quick-tiles">
+                <!-- Wi-Fi -->
+                <button class="np-tile-btn active" id="npTileWifi">
+                  <div class="np-tile-icon blue">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/>
+                    </svg>
+                  </div>
+                  <div class="np-tile-text">
+                    <span class="np-tile-title">Wi-Fi</span>
+                    <span class="np-tile-sub">On</span>
+                  </div>
+                </button>
+
+                <!-- Bluetooth -->
+                <button class="np-tile-btn active" id="npTileBt">
+                  <div class="np-tile-icon blue">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/>
+                    </svg>
+                  </div>
+                  <div class="np-tile-text">
+                    <span class="np-tile-title">Bluetooth</span>
+                    <span class="np-tile-sub">On</span>
+                  </div>
+                </button>
+
+                <!-- Night Light -->
+                <button class="np-tile-btn" id="npTileNightLight">
+                  <div class="np-tile-icon gray">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                    </svg>
+                  </div>
+                  <div class="np-tile-text">
+                    <span class="np-tile-title">Night light</span>
+                    <span class="np-tile-sub">Off</span>
+                  </div>
+                </button>
+
+                <!-- Focus -->
+                <button class="np-tile-btn" id="npTileFocus">
+                  <div class="np-tile-icon gray">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
+                    </svg>
+                  </div>
+                  <div class="np-tile-text">
+                    <span class="np-tile-title">Focus</span>
+                    <span class="np-tile-sub">Off</span>
+                  </div>
+                </button>
+
+                <!-- Mute -->
+                <button class="np-tile-btn" id="npTileMute">
+                  <div class="np-tile-icon gray">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>
+                    </svg>
+                  </div>
+                  <div class="np-tile-text">
+                    <span class="np-tile-title">Mute</span>
+                    <span class="np-tile-sub">Sound on</span>
+                  </div>
+                </button>
+
+                <!-- Battery -->
+                <button class="np-tile-btn" id="npTileBattery">
+                  <div class="np-tile-icon green">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><line x1="22" y1="11" x2="22" y2="13"/>
+                    </svg>
+                  </div>
+                  <div class="np-tile-text">
+                    <span class="np-tile-title">100%</span>
+                    <span class="np-tile-sub">Plugged in</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <!-- Bottom: Power Modes Segmented Control -->
+            <div class="np-power-modes-bar">
+              <div class="np-power-segment" id="npPowerModesSegment">
+                <button class="np-power-pill" data-mode="battery">Battery</button>
+                <button class="np-power-pill" data-mode="balanced">Balanced</button>
+                <button class="np-power-pill active" data-mode="performance">Performance</button>
+              </div>
+            </div>
+
+            <!-- Water Hydration & Wellness Quick Bar in Control Panel -->
+            <div class="np-wellness-quick-bar" id="npWellnessQuickBar">
+              <div class="np-wellness-info">
+                <span class="np-wellness-icon" style="display:inline-flex;align-items:center;color:#38bdf8;">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+                </span>
+                <span class="np-wellness-text" id="npWellnessStatusTxt">Hydration: 0/8 glasses (Every 1h)</span>
+              </div>
+              <div class="np-wellness-actions">
+                <button class="np-wellness-btn" id="btnQuickLogWater" title="Log 1 Glass of Water">+ Log Glass</button>
+                <button class="np-wellness-toggle active" id="btnQuickToggleWater" title="Toggle Water Reminder">On</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- NOTCHPIXEL REMINDERS & NOTIFICATION PANEL (Images 4 & 7) -->
+        <section id="tab-reminders" class="tab-panel tab-reminders-panel">
+          <!-- Mode A: Single Ringing Reminder (Snooze 10 min / Done) -->
+          <div class="np-reminder-stage hidden" id="npReminderRingingStage">
+            <div class="np-reminder-icon-box">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+              </svg>
+            </div>
+            <div class="np-reminder-meta">
+              <div class="np-reminder-title" id="npReminderTitle">Stand-up with the design team</div>
+              <div class="np-reminder-sub" id="npReminderSub">Reminder · 8:25 AM</div>
+            </div>
+            <div class="np-reminder-actions">
+              <button class="np-rem-btn snooze" id="btnReminderSnooze">Snooze 10 min</button>
+              <button class="np-rem-btn done" id="btnReminderDone">Done</button>
+            </div>
+          </div>
+
+          <!-- Mode B: Notifications List (Clean Desktop Action Center) -->
+          <div class="np-notifs-stage" id="npNotifsListStage">
+            <div class="np-notifs-list" id="npNotifsItemsList">
+              <div class="np-notifs-empty" id="npNotifsEmptyState">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="opacity: 0.35;">
+                  <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+                </svg>
+                <span>All caught up</span>
+              </div>
+            </div>
+
+            <!-- Footer: 4 notices · 3 new · Clear all -->
+            <div class="np-notifs-footer">
+              <span class="np-notifs-count-hint" id="npNotifsCountHint">0 notifications</span>
+              <button class="np-notifs-clear-all" id="btnNotifsClearAll">Clear all</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 1. VAYLI HOME PANEL (2x2 Grid + Center Bell Button) -->
+        <section id="tab-home" class="tab-panel">
+          <div class="home-2x2-wrapper">
+            <!-- Card 1: Calendar & Date (Top-Left) -->
+            <div class="home-card-2x2 card-calendar" id="homeCardCalendar">
+              <div class="cal-top-row">
+                <div class="cal-big-day-group">
+                  <span class="cal-big-number" id="calBigDay">8</span>
+                  <div class="cal-day-month">
+                    <span class="cal-day-name" id="calDayName">SUN</span>
+                    <span class="cal-month-name" id="calMonthName">NOV</span>
+                  </div>
+                </div>
+                <span class="cal-week-badge" id="calWeekBadge">Week 45</span>
+              </div>
+              <div class="cal-week-strip" id="calWeekStrip">
+                <!-- Rendered dynamically: 7 columns (S M T W T F S) with current day in capsule pill -->
+              </div>
+            </div>
+
+            <!-- Card 2: Focus Timer (Top-Right) -->
+            <div class="home-card-2x2 card-focus-timer" id="homeCardFocus">
+              <div class="focus-ring-box">
+                <svg class="focus-ring-svg" viewBox="0 0 60 60">
+                  <circle class="focus-ring-bg" cx="30" cy="30" r="23"/>
+                  <circle class="focus-ring-fill" id="focusHomeRingFill" cx="30" cy="30" r="23" stroke-dasharray="144.5" stroke-dashoffset="0"/>
+                </svg>
+                <span class="focus-ring-digits" id="focusHomeDigits">25:00</span>
+              </div>
+              <div class="focus-timer-details">
+                <div class="focus-timer-title">Focus timer</div>
+                <div class="focus-timer-sub" id="focusHomePresetSub">25 + 5 min</div>
+                <div class="focus-controls-row">
+                  <button class="focus-btn-play-circle" id="btnFocusHomePlay" title="Start / Pause">
+                    <svg id="focusHomePlaySvg" width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                      <polygon points="6 4 20 12 6 20 6 4"/>
+                    </svg>
+                  </button>
+                  <div class="focus-stepper-pill">
+                    <button class="focus-stepper-btn" id="btnFocusMinus" title="Decrease 5m">−</button>
+                    <button class="focus-stepper-btn" id="btnFocusPlus" title="Increase 5m">+</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card 3: Weather (Bottom-Left) -->
+            <div class="home-card-2x2 card-weather-glance vcard-weather" id="homeCardWeather" style="cursor: pointer;" title="Open Forecast">
+              <div class="weather-top-row">
+                <span class="weather-big-temp" id="weatherHomeTemp">29°</span>
+                <div class="weather-icon-wrap" id="weatherHomeIcon">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+                  </svg>
+                </div>
+              </div>
+              <div class="weather-divider"></div>
+              <div class="weather-bottom-row">
+                <span class="weather-condition-text" id="weatherHomeCondition">Partly cloudy</span>
+                <span class="weather-high-low" id="weatherHomeHighLow">H 30°  L 22°</span>
+              </div>
+            </div>
+
+            <!-- Card 4: System Metrics (Bottom-Right) -->
+            <div class="home-card-2x2 card-system-metrics" id="homeCardMetrics">
+              <div class="metric-row cpu-row">
+                <span class="metric-name">CPU</span>
+                <div class="metric-track"><div class="metric-bar cpu-bar" id="cpuMetricBar" style="width: 48%;"></div><span class="metric-dot white" id="cpuMetricDot" style="left: 48%;"></span></div>
+                <span class="metric-val" id="cpuMetricVal">48%</span>
+              </div>
+              <div class="metric-row gpu-row">
+                <span class="metric-name">GPU</span>
+                <div class="metric-track"><div class="metric-bar gpu-bar" id="gpuMetricBar" style="width: 15%;"></div><span class="metric-dot cyan" id="gpuMetricDot" style="left: 15%;"></span></div>
+                <span class="metric-val" id="gpuMetricVal">15% <span class="metric-temp" id="gpuTempMetricVal">54°</span></span>
+              </div>
+              <div class="metric-row ram-row">
+                <span class="metric-name">RAM</span>
+                <div class="metric-track"><div class="metric-bar ram-bar" id="ramMetricBar" style="width: 76%;"></div><span class="metric-dot orange" id="ramMetricDot" style="left: 76%;"></span></div>
+                <span class="metric-val" id="ramMetricVal">76%</span>
+              </div>
+              <div class="metric-net-row">
+                <span class="net-speed-item"><span class="net-arrow down">↓</span> <span id="netSpeedDown">7 KB/s</span></span>
+                <span class="net-speed-item"><span class="net-arrow up">↑</span> <span id="netSpeedUp">277 KB/s</span></span>
+              </div>
+            </div>
+
+            <!-- Center Floating Action Button (Bell icon) -->
+            <button class="home-center-bell-btn" id="btnHomeCenterBell" title="Notifications & Alerts">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+              </svg>
+            </button>
+          </div>
+        </section>
+
+        <!-- NOTCHPIXEL CALLS & AUDIO UTILITY PANEL (Apple-Grade Control Center Design) -->
+        <section id="tab-audio" class="tab-panel tab-audio-panel">
+          <div class="audio-calls-stage" id="audioCallsStage">
+            <!-- Header: Title, subtitle, and live privacy status pill -->
+            <div class="audio-calls-header">
+              <div class="audio-header-text">
+                <div class="audio-ready-title">Ready for Calls</div>
+                <div class="audio-ready-sub">Audio & video pre-flight check</div>
+              </div>
+              <div class="audio-status-pill" id="audioCallsStatusPill">
+                <span class="audio-status-dot"></span>
+                <span class="audio-status-label" id="audioStatusPillLabel">Mic Ready</span>
+              </div>
+            </div>
+
+            <!-- Card 1: Output Speaker / Headphones Card -->
+            <div class="audio-device-card" id="audioOutputCard">
+              <div class="audio-card-top">
+                <div class="audio-pill-left">
+                  <div class="audio-device-icon-box">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/>
+                    </svg>
+                  </div>
+                  <div class="audio-device-select-wrap">
+                    <select id="audioOutputSelect" class="audio-device-dropdown" title="Select Speaker / Headphones">
+                      <option value="default">Headphones</option>
+                    </select>
+                    <svg class="audio-select-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </div>
+                </div>
+                <div class="audio-card-right-meta">
+                  <button class="audio-pill-test-btn" id="btnTestSpeaker" title="Test audio playback">Test</button>
+                  <span class="audio-slider-val" id="audioOutputVolumeVal">80%</span>
+                </div>
+              </div>
+              <div class="audio-slider-subrow">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="audio-sub-icon">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                </svg>
+                <div class="audio-slider-container">
+                  <input type="range" id="audioOutputVolumeSlider" class="audio-gravitas-slider" min="0" max="100" value="80" title="Output device volume" />
+                </div>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="audio-sub-icon">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07"/>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Card 2: Input Microphone Card -->
+            <div class="audio-device-card" id="audioInputCard">
+              <div class="audio-card-top">
+                <div class="audio-pill-left">
+                  <div class="audio-device-icon-box">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+                    </svg>
+                  </div>
+                  <div class="audio-device-select-wrap">
+                    <select id="audioInputSelect" class="audio-device-dropdown" title="Select Microphone">
+                      <option value="default">Microphone Array</option>
+                    </select>
+                    <svg class="audio-select-chevron" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+                  </div>
+                </div>
+                <div class="audio-card-right-meta">
+                  <!-- Live Siri-style voice waveform visualizer -->
+                  <div class="audio-siri-waveform" id="audioSiriWaveform" title="Microphone activity">
+                    <span class="wave-bar"></span>
+                    <span class="wave-bar"></span>
+                    <span class="wave-bar"></span>
+                    <span class="wave-bar"></span>
+                    <span class="wave-bar"></span>
+                  </div>
+                  <button class="audio-pill-test-btn" id="btnTestMic" title="Test microphone input and hear playback">Test</button>
+                  <span class="audio-slider-val" id="audioInputGainVal">85%</span>
+                </div>
+              </div>
+              <div class="audio-slider-subrow">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="audio-sub-icon">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><line x1="12" y1="19" x2="12" y2="22"/>
+                </svg>
+                <div class="audio-slider-container">
+                  <input type="range" id="audioInputGainSlider" class="audio-gravitas-slider" min="0" max="100" value="85" title="Mic sensitivity / gain" />
+                </div>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="audio-sub-icon">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Apple Quick Action Bar (Mute Toggle & Camera Preview) -->
+            <div class="audio-actions-row">
+              <button class="audio-action-pill mute-btn" id="btnAudioMicToggle" title="Toggle microphone mute">
+                <svg id="audioMicSvg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>
+                  <path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/>
+                </svg>
+                <span id="audioMicStateText">Mute Microphone</span>
+              </button>
+
+              <button class="audio-action-pill camera-btn" id="btnCheckCamera" title="Check Camera Feed">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>
+                </svg>
+                <span>Check Camera</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Camera Live Preview Sheet / Modal -->
+          <div class="audio-camera-modal hidden" id="audioCameraModal">
+            <div class="camera-modal-header">
+              <div class="camera-modal-title">
+                <span class="camera-dot-live"></span>
+                <span>Camera Preview</span>
+              </div>
+              <button class="camera-modal-close" id="btnCloseCameraModal" title="Close Camera Preview">✕</button>
+            </div>
+            <div class="camera-video-container">
+              <video id="audioCameraVideo" autoplay playsinline muted></video>
+              <div class="camera-status-overlay" id="cameraStatusOverlay">
+                <span id="cameraStatusText">Connecting camera…</span>
+              </div>
+            </div>
+            <div class="camera-modal-footer">
+              <button class="camera-opt-btn" id="btnToggleCameraMirror">Mirror: On</button>
+              <button class="camera-good-btn" id="btnCameraLooksGood">Looks good ✓</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. SYSTEM & HARDWARE TELEMETRY TAB (100% Real Windows System Data) -->
+        <section id="tab-ai" class="tab-panel">
+          
+          <!-- Real Hardware Telemetry Grid (100% Genuine Windows System Data) -->
+          <div id="hardwareTelemetryGrid" class="hardware-telemetry-grid">
+            
+            <!-- CPU Card -->
+            <div class="apple-card hw-card">
+              <div class="card-header">
+                <div class="hw-head-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2">
+                    <rect width="18" height="18" x="3" y="3" rx="2"/><line x1="9" y1="9" x2="9" y2="15"/><line x1="15" y1="9" x2="15" y2="15"/><line x1="9" y1="2" x2="9" y2="4"/><line x1="15" y1="2" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="22"/><line x1="15" y1="20" x2="15" y2="22"/>
+                  </svg>
+                  <h3 id="hwCpuModelTitle">Processor</h3>
+                </div>
+                <span class="meta-caption" id="hwCpuCoresLabel">-- Cores</span>
+              </div>
+              <div class="hw-metrics-row">
+                <div class="hw-kpi">
+                  <span class="hw-kpi-val" id="hwCpuPct">0%</span>
+                  <span class="hw-kpi-sub">Total Load</span>
+                </div>
+                <div class="hw-kpi">
+                  <span class="hw-kpi-val" id="hwCpuSpeed">-- MHz</span>
+                  <span class="hw-kpi-sub">Clock Speed</span>
+                </div>
+              </div>
+              <div class="hw-graph-box">
+                <canvas id="hwCpuCanvas" width="180" height="18" class="hw-sparkline"></canvas>
+              </div>
+            </div>
+
+            <!-- Memory (RAM) Card -->
+            <div class="apple-card hw-card">
+              <div class="card-header">
+                <div class="hw-head-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2">
+                    <path d="M6 19v-3"/><path d="M10 19v-3"/><path d="M14 19v-3"/><path d="M18 19v-3"/><path d="M2 11h20v5H2z"/><path d="M6 11V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v5"/>
+                  </svg>
+                  <h3>System Memory (RAM)</h3>
+                </div>
+                <span class="meta-caption" id="hwMemTotalLabel">-- GB</span>
+              </div>
+              <div class="hw-metrics-row">
+                <div class="hw-kpi">
+                  <span class="hw-kpi-val" id="hwMemPct">0%</span>
+                  <span class="hw-kpi-sub">Committed</span>
+                </div>
+                <div class="hw-kpi">
+                  <span class="hw-kpi-val" id="hwMemUsed">-- / -- GB</span>
+                  <span class="hw-kpi-sub">Used / Total</span>
+                </div>
+              </div>
+              <div class="hw-graph-box">
+                <canvas id="hwMemCanvas" width="180" height="18" class="hw-sparkline"></canvas>
+              </div>
+            </div>
+
+            <!-- Storage (Drive C:) Card -->
+            <div class="apple-card hw-card">
+              <div class="card-header">
+                <div class="hw-head-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2">
+                    <rect width="20" height="14" x="2" y="5" rx="2"/><circle cx="6" cy="12" r="1"/><circle cx="10" cy="12" r="1"/>
+                  </svg>
+                  <h3>Storage (C: Drive)</h3>
+                </div>
+                <span class="meta-caption" id="hwDiskTotalLabel">-- GB Total</span>
+              </div>
+              <div class="hw-metrics-row">
+                <div class="hw-kpi">
+                  <span class="hw-kpi-val" id="hwDiskPct">0%</span>
+                  <span class="hw-kpi-sub">Used Space</span>
+                </div>
+                <div class="hw-kpi">
+                  <span class="hw-kpi-val" id="hwDiskFree">-- GB Free</span>
+                  <span class="hw-kpi-sub" id="hwDiskUsedSub">-- GB Used</span>
+                </div>
+              </div>
+              <div class="hw-progress-track">
+                <div class="hw-progress-fill" id="hwDiskBar" style="width: 0%;"></div>
+              </div>
+            </div>
+
+            <!-- Host & Network Card -->
+            <div class="apple-card hw-card">
+              <div class="card-header">
+                <div class="hw-head-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2">
+                    <rect width="18" height="12" x="3" y="4" rx="2"/><line x1="2" y1="20" x2="22" y2="20"/>
+                  </svg>
+                  <h3 id="hwHostTitle">Windows System</h3>
+                </div>
+                <span class="meta-caption" id="hwUptimeLabel">Uptime --</span>
+              </div>
+              <div class="hw-spec-details">
+                <div class="hw-spec-line">
+                  <span class="hw-spec-lbl">Platform</span>
+                  <span class="hw-spec-val" id="hwOsRelease">Windows NT</span>
+                </div>
+                <div class="hw-spec-line">
+                  <span class="hw-spec-lbl">Network Interface</span>
+                  <span class="hw-spec-val" id="hwNetAddress">127.0.0.1</span>
+                </div>
+              </div>
+
+              
+            </div>
+
+          </div>
+
+          <!-- Terminal AI & CLI Hub (Hidden background container so no background listeners break) -->
+          <div id="tcMonitorGrid" class="tc-monitor-grid hidden" style="display: none !important;">
+            
+            <!-- Urgent Approval Banner (Shown only when a real CLI tool asks for user approval) -->
+            <div id="aiPermissionBanner" class="tc-permission-banner hidden" style="grid-column: 1 / -1;">
+              <div class="tc-banner-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+                </svg>
+              </div>
+              <div class="tc-banner-body">
+                <div class="tc-banner-header">
+                  <span class="tc-banner-title">Action Approval Required</span>
+                  <span class="tc-banner-source" id="permissionAgentLabel">Agent via loopback :47823</span>
+                </div>
+                <div id="bannerCommand" class="tc-banner-command">-</div>
+              </div>
+              <div class="tc-banner-actions">
+                <button id="btnAllowTool" class="tc-btn-allow">Allow</button>
+                <button id="btnDenyTool" class="tc-btn-deny">Deny</button>
+              </div>
+            </div>
+            
+            <!-- Left Column: CLI Target Selector & System Status -->
+            <div class="tc-sidebar">
+              <div class="tc-sidebar-head">
+                <div class="tc-ai-status-pill">
+                  <span id="aiLiveLamp" class="tc-lamp ready"></span>
+                  <strong id="aiActiveName">Antigravity</strong>
+                </div>
+                <span class="tc-port-tag">127.0.0.1:47823</span>
+              </div>
+
+              <!-- CLI Target Switcher (Antigravity · Claude Code · ChatGPT) -->
+              <div class="tc-cli-selector-section">
+                <div class="tc-step-kicker">Target AI CLI</div>
+                <div class="tc-cli-pills" id="tcCliPillGroup">
+                  <button class="tc-cli-btn active" data-cli="antigravity" title="Select Google Antigravity Agent (agy)">
+                    <span class="cli-icon-dot antigravity">✦</span>
+                    <span class="cli-name">Antigravity</span>
+                    <span class="cli-cmd-badge">agy</span>
+                  </button>
+                  <button class="tc-cli-btn" data-cli="claude" title="Select Anthropic Claude Code (claude)">
+                    <span class="cli-icon-dot claude">✳</span>
+                    <span class="cli-name">Claude Code</span>
+                    <span class="cli-cmd-badge">claude</span>
+                  </button>
+                  <button class="tc-cli-btn" data-cli="chatgpt" title="Select OpenAI ChatGPT / Codex">
+                    <span class="cli-icon-dot chatgpt">⬡</span>
+                    <span class="cli-name">ChatGPT</span>
+                    <span class="cli-cmd-badge">gpt</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Execution Timeline -->
+              <div class="tc-steps-container">
+                <div class="tc-step-kicker">Execution Timeline</div>
+                <div id="aiStepsList" class="tc-steps">
+                  <div class="tc-step done">
+                    <b class="tc-ok"></b>
+                    <span>
+                      <em>Listener Active</em>
+                      <small>Port 47823 loopback</small>
+                    </span>
+                  </div>
+                  <div class="tc-step running" id="activeStepItem">
+                    <b class="tc-spin"></b>
+                    <span>
+                      <em id="stepActionTitle">Agent Ready</em>
+                      <small id="stepActionSub">Ready for prompt / CLI hook</small>
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Action & Hook Buttons -->
+              <div class="tc-quick-tools">
+                <button id="btnLaunchCliApp" class="tc-action-btn primary" title="Launch selected CLI directly in a new terminal window">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="4 17 10 11 4 5"></polyline>
+                    <line x1="12" y1="19" x2="20" y2="19"></line>
+                  </svg>
+                  <span id="lblLaunchCliTitle">Launch agy</span>
+                </button>
+              </div>
+
+            </div>
+
+            <!-- Right Column: Active Task Card & Interaction Hub -->
+            <div class="tc-main-card">
+              <div class="tc-card-head">
+                <div class="tc-head-left">
+                  <span class="tc-card-label" id="aiCardTargetLabel">Active Target: Antigravity (agy)</span>
+                  <h4 id="aiPromptText" class="tc-card-prompt">Ready. Enter an instruction below to dispatch or open app.</h4>
+                </div>
+                <span id="aiStateBadge" class="tc-status-tag ready">Ready</span>
+              </div>
+
+              <div class="tc-command-section">
+                <span class="tc-card-label">Current Tool / Command</span>
+                <div class="tc-code-wrapper">
+                  <pre id="aiToolText" class="tc-code">-</pre>
+                </div>
+              </div>
+
+              <div class="tc-turn-history-section">
+                <div class="tc-history-header">
+                  <span class="tc-card-label">Session Trace History</span>
+                  <span id="aiHistoryCount" class="tc-history-count">0 turns recorded</span>
+                </div>
+                <div id="aiHistoryList" class="tc-history-list">
+                  <div class="tc-empty-state">No recent terminal AI sessions recorded yet. Enter a prompt or run a CLI hook.</div>
+                </div>
+              </div>
+
+              <!-- Direct Dispatch & App Launcher Bar -->
+              <div class="tc-reply-section">
+                <div class="tc-reply-row" id="tcReplyRow">
+                  <div class="tc-input-wrapper">
+                    <input type="text" id="aiReplyInput" class="tc-reply-input" placeholder="Send instruction to Antigravity (agy)...">
+                    <span class="tc-input-hint">↵ Enter</span>
+                  </div>
+                  <button id="btnSendAIReply" class="tc-send-btn" title="Send instruction to CLI agent & open app">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <line x1="22" y1="2" x2="11" y2="13"></line>
+                      <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                    </svg>
+                    <span>Send</span>
+                  </button>
+                  <button id="btnDirectOpenApp" class="tc-open-btn" title="Open selected application or web interface directly">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                      <polyline points="15 3 21 3 21 9"></polyline>
+                      <line x1="10" y1="14" x2="21" y2="3"></line>
+                    </svg>
+                    <span>Open App</span>
+                  </button>
+                </div>
+              </div>
+
+            </div>
+
+          </div>
+        </section>
+
+
+
+        <!-- 4. NOTCHPIXEL CLIPBOARD TAB (Image: media_1794052103606_f6f3bd97.jpg) -->
+        <section id="tab-clipboard" class="tab-panel tab-clipboard-panel">
+          <div class="np-clip-stage">
+            <!-- Filter Pills Bar -->
+            <div class="np-clip-filter-bar">
+              <div class="np-clip-pills">
+                <button class="np-filter-pill active" data-filter="all">All</button>
+                <button class="np-filter-pill" data-filter="text">Text</button>
+                <button class="np-filter-pill" data-filter="links">Links</button>
+                <button class="np-filter-pill" data-filter="images">Images</button>
+                <button class="np-filter-pill" data-filter="files">Files</button>
+                <button class="np-filter-pill" data-filter="snippets">Snippets</button>
+              </div>
+              <button class="np-clip-clear-btn" id="btnClearClipboardTop" title="Clear non-pinned clips">Clear</button>
+            </div>
+
+            <!-- Horizontal Cards Carousel Deck -->
+            <div class="np-clip-deck-wrapper">
+              <!-- Floating Prev Arrow -->
+              <button class="np-clip-arrow-btn prev" id="btnClipDeckPrev" title="Previous items" aria-label="Previous items">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 18 9 12 15 6"/>
+                </svg>
+              </button>
+              <div class="np-clip-deck" id="npClipDeck">
+                <!-- Dynamically populated clipboard cards -->
+              </div>
+              <!-- Floating Next Arrow -->
+              <button class="np-clip-arrow-btn next" id="btnClipDeckNext" title="Next items" aria-label="Next items">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="9 18 15 12 9 6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- 5. FILE SHELF TAB (Exact Apple Reference Layout: Full-Width Illustrated Icon Carousel & Select Mode) -->
+        <section id="tab-shelf" class="tab-panel">
+          <div class="shelf-panel-container" id="shelfPanelContainer">
+            <!-- Top Header Bar: Left ("Shelf · 3 selected") | Right (Browse: +, Select / Select Mode: 🗑, All, Done) -->
+            <div class="shelf-header-bar">
+              <div class="shelf-header-left">
+                <span class="shelf-header-title" id="shelfCanvasName">Shelf</span>
+                <span class="shelf-header-meta" id="shelfStatusLabel">· Empty</span>
+              </div>
+
+              <!-- Browse Mode Actions -->
+              <div class="shelf-header-actions" id="shelfBrowseActions">
+                <button class="shelf-icon-btn" id="btnShelfAdd" type="button" title="Add files to Shelf" aria-label="Add files">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <line x1="12" y1="5" x2="12" y2="19"/>
+                    <line x1="5" y1="12" x2="19" y2="12"/>
+                  </svg>
+                </button>
+                <button class="shelf-pill-btn" id="btnShelfSelect" type="button">Select</button>
+              </div>
+
+              <!-- Select Mode Actions (Exact Reference: Trash Icon + All Pill + Done Cream Pill) -->
+              <div class="shelf-header-actions hidden" id="shelfSelectActions">
+                <button class="shelf-icon-btn shelf-trash-btn" id="btnShelfDeleteSelected" type="button" title="Remove selected from Shelf" aria-label="Delete selected">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"/>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
+                    <line x1="10" y1="11" x2="10" y2="17"/>
+                    <line x1="14" y1="11" x2="14" y2="17"/>
+                  </svg>
+                </button>
+                <button class="shelf-pill-btn" id="btnShelfSelectAll" type="button">All</button>
+                <button class="shelf-done-btn" id="btnShelfDone" type="button">Done</button>
+              </div>
+            </div>
+
+            <!-- Main Full-Width Drop Stage & Illustrated File Carousel -->
+            <div class="shelf-stage" id="shelfDashedStage">
+              <input type="file" id="shelfFileInput" multiple style="display: none;">
+
+              <!-- Empty State Dropzone -->
+              <div class="shelf-empty-center-notice" id="shelfEmptyNotice">
+                <div class="shelf-empty-icon-wrap">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
+                  </svg>
+                </div>
+                <div class="shelf-center-row">
+                  <span>Drop files, folders, or paste <kbd class="shelf-kbd">Ctrl+V</kbd></span>
+                  <span class="shelf-center-divider">·</span>
+                  <button class="shelf-choose-link" id="btnChooseFilesLink" type="button">Browse</button>
+                </div>
+              </div>
+
+              <!-- Horizontal Illustrated File Carousel (5 Visible Tiles + Floating Frosted Chevrons) -->
+              <div class="shelf-deck-wrapper hidden" id="shelfDeckWrapper">
+                <button class="shelf-deck-arrow-btn prev" id="btnShelfDeckPrev" type="button" title="Previous files" aria-label="Previous files">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 18 9 12 15 6"/>
+                  </svg>
+                </button>
+                <div class="shelf-staged-grid" id="shelfStagedGrid"></div>
+                <button class="shelf-deck-arrow-btn next" id="btnShelfDeckNext" type="button" title="Next files" aria-label="Next files">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 18 15 12 9 6"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. PHONE DROP TAB (Clean, Professional AirDrop P2P Transfer) -->
+        <section id="tab-drop" class="tab-panel">
+          <div class="drop-panel-container">
+            <!-- Top Mode Switcher Bar -->
+            <div class="drop-nav-switcher">
+              <button class="drop-nav-btn active" id="btnDropNavBeam" type="button">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                <span>Beam files</span>
+              </button>
+              <button class="drop-nav-btn" id="btnDropNavQr" type="button">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+                <span>Pair QR</span>
+              </button>
+            </div>
+
+            <!-- Stage 1: Clean File Drop Stage -->
+            <div class="drop-dashed-container" id="dropDashedContainer">
+              <!-- Upload Device Emblem -->
+              <div class="drop-device-emblem" id="btnDropCircleUpload" title="Click to browse files">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <rect width="14" height="20" x="5" y="2" rx="2" ry="2"/>
+                  <polyline points="9 11 12 8 15 11"/>
+                  <line x1="12" y1="8" x2="12" y2="15"/>
+                </svg>
+              </div>
+
+              <!-- Main Heading & Subtitle -->
+              <h3 class="drop-main-title">Beam files to phone</h3>
+              <p class="drop-sub-title" id="btnDropChooseFiles">Drop files here, or browse from PC</p>
+
+              <!-- Clean Actions Row -->
+              <div class="drop-actions-row">
+                <button class="drop-browse-btn" id="btnDropBrowse" type="button">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
+                  </svg>
+                  <span>Browse files</span>
+                </button>
+              </div>
+
+              <!-- Staged files on Desk link/badge -->
+              <div class="drop-staged-feedback hidden" id="dropStagedFeedback">
+                <button class="drop-staged-count-pill" id="dropStagedCountPill" title="Open File Shelf to view files">
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/>
+                  </svg>
+                  <span>0 files ready on desk</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Stage 2: QR Pairing Overlay / Sheet -->
+            <div class="drop-pairing-sheet hidden" id="dropPairingSheet">
+              <div class="drop-pairing-header">
+                <div class="drop-pairing-title-row">
+                  <span class="drop-pairing-title">Pair Phone via Wi-Fi</span>
+                  <span class="drop-lan-tag">Local network</span>
+                </div>
+                <button class="drop-close-sheet-btn" id="btnCloseDropSheet" title="Back to file drop" aria-label="Close QR">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                </button>
+              </div>
+
+              <div class="drop-qr-card">
+                <div class="drop-qr-frame">
+                  <img id="dropQrImg" class="drop-qr-img" src="" alt="Pairing QR Code" />
+                </div>
+                <p class="drop-qr-caption">Scan with Phone Camera on the same Wi-Fi</p>
+                <div class="drop-url-box">
+                  <span class="drop-url-text" id="dropServerUrlText">Loading Wi-Fi link...</span>
+                  <button class="drop-copy-url-btn" id="btnCopyDropUrl" title="Copy Wi-Fi URL">Copy</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. SCREEN TIME TAB (Exact Layout matching Image 4) -->
+        <section id="tab-screentime" class="tab-panel">
+          <div class="screentime-panel-container">
+            <!-- Left Column: Today & 7 Days -->
+            <div class="screentime-col-left">
+              <!-- Card 1: Today -->
+              <div class="screentime-card st-card-today">
+                <span class="st-card-heading">Today</span>
+                <div class="st-big-time-row">
+                  <span class="st-big-time" id="stTodayBigTime">0m</span>
+                  <span class="st-big-label">Screen time</span>
+                </div>
+                <!-- Circular Ring Progress -->
+                <div class="st-ring-row">
+                  <svg class="st-ring-svg" width="36" height="36" viewBox="0 0 36 36">
+                    <circle cx="18" cy="18" r="14" fill="none" stroke="rgba(255, 255, 255, 0.12)" stroke-width="3"/>
+                    <circle id="stRingCircle" cx="18" cy="18" r="14" fill="none" stroke="#ffffff" stroke-width="3" stroke-dasharray="88" stroke-dashoffset="88" stroke-linecap="round"/>
+                  </svg>
+                  <div class="st-ring-info">
+                    <span class="st-ring-text" id="stRingLimitText">Daily Budget: 6h limit <span class="st-edit-pen">✎</span></span>
+                  </div>
+                </div>
+                <div class="st-card-footer">
+                  <span id="stAppsUsedCount">0 Apps used</span>
+                </div>
+              </div>
+
+              <!-- Card 2: Last 7 days -->
+              <div class="screentime-card st-card-week">
+                <span class="st-card-heading">Last 7 days</span>
+                <!-- 7 vertical pill bars -->
+                <div class="st-week-bars-row" id="stWeekBarsRow">
+                  <div class="st-day-col"><div class="st-vbar" style="height: 0%;"></div><span class="st-day-lbl">Mon</span></div>
+                  <div class="st-day-col"><div class="st-vbar" style="height: 0%;"></div><span class="st-day-lbl">Tue</span></div>
+                  <div class="st-day-col"><div class="st-vbar" style="height: 0%;"></div><span class="st-day-lbl">Wed</span></div>
+                  <div class="st-day-col"><div class="st-vbar" style="height: 0%;"></div><span class="st-day-lbl">Thu</span></div>
+                  <div class="st-day-col"><div class="st-vbar" style="height: 0%;"></div><span class="st-day-lbl">Fri</span></div>
+                  <div class="st-day-col"><div class="st-vbar" style="height: 0%;"></div><span class="st-day-lbl">Sat</span></div>
+                  <div class="st-day-col active"><div class="st-vbar active" style="height: 0%;"></div><span class="st-day-lbl active">Sun</span></div>
+                </div>
+                <div class="st-week-footer">
+                  <span id="stWeekAvgText">avg 0m</span>
+                  <span id="stWeekTodayText">Today</span>
+                </div>
+              </div>
+
+              
+            </div>
+
+            <!-- Right Column: By app -->
+            <div class="screentime-col-right">
+              <div class="screentime-card st-card-byapp">
+                <div class="st-byapp-header">
+                  <span class="st-byapp-title">By app</span>
+                  <button class="st-refresh-btn" id="btnRefreshScreenTime" title="Refresh Usage">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
+                    </svg>
+                  </button>
+                </div>
+                
+                <div class="st-app-list" id="stAppList">
+                  <div style="font-size: 12px; color: rgba(255, 255, 255, 0.4); text-align: center; padding: 36px 0;">Loading activity data...</div>
+                </div>
+              </div>
+
+              
+            </div>
+          </div>
+        </section>
+
+        <!-- 6. WEATHER FORECAST TAB -->
+        <section id="tab-weather" class="tab-panel">
+          <div class="weather-panel-container">
+            <!-- Top Controls Row -->
+            <div class="weather-top-bar">
+              <div class="weather-city-selector-group">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>
+                </svg>
+                <select id="weatherCityDropdown" class="weather-city-dropdown">
+                  <option value="auto" selected>Current Location (Auto)</option>
+                  <option value="New Delhi">New Delhi, India</option>
+                  <option value="Bengaluru">Bengaluru, India</option>
+                  <option value="Mumbai">Mumbai, India</option>
+                  <option value="London">London, UK</option>
+                  <option value="New York">New York, USA</option>
+                  <option value="San Francisco">San Francisco, USA</option>
+                  <option value="Tokyo">Tokyo, Japan</option>
+                  <option value="Paris">Paris, France</option>
+                  <option value="Dubai">Dubai, UAE</option>
+                  <option value="Singapore">Singapore</option>
+                  <option value="Sydney">Sydney, Australia</option>
+                </select>
+              </div>
+              <div class="weather-refresh-group">
+                <span class="weather-updated-time" id="weatherUpdatedTime">Updated just now</span>
+                <button class="weather-refresh-btn" id="btnWeatherRefresh" title="Refresh Forecast">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                    <path d="M3 3v5h5"/>
+                    <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+                    <path d="M16 21h5v-5"/>
+                  </svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- Two-Column Weather Layout -->
+            <div class="weather-grid-split">
+              <!-- Left Column: Hero Current Conditions -->
+              <div class="weather-hero-card">
+                <div class="weather-hero-header">
+                  <div>
+                    <h2 class="weather-hero-city" id="weatherHeroCity">--</h2>
+                    <span class="weather-hero-date" id="weatherHeroDate">--</span>
+                  </div>
+                  <div class="weather-hero-badge" id="weatherHeroIcon">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#93c5fd" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>
+                  </div>
+                </div>
+
+                <div class="weather-hero-temp-row">
+                  <span class="weather-big-temp" id="weatherHeroTemp">--°</span>
+                  <div class="weather-temp-meta">
+                    <span class="weather-hero-condition" id="weatherHeroCondition">Updating...</span>
+                    <span class="weather-hero-range" id="weatherHeroRange">--</span>
+                    <span class="weather-hero-feels" id="weatherHeroFeels">--</span>
+                  </div>
+                </div>
+
+                <!-- Atmospheric Details 2x2 grid -->
+                <div class="weather-metrics-grid">
+                  <div class="weather-metric-item">
+                    <span class="metric-label">HUMIDITY</span>
+                    <span class="metric-val" id="weatherMetricHumidity">--</span>
+                  </div>
+                  <div class="weather-metric-item">
+                    <span class="metric-label">WIND</span>
+                    <span class="metric-val" id="weatherMetricWind">--</span>
+                  </div>
+                  <div class="weather-metric-item">
+                    <span class="metric-label">UV INDEX</span>
+                    <span class="metric-val" id="weatherMetricUV">--</span>
+                  </div>
+                  <div class="weather-metric-item">
+                    <span class="metric-label">AIR QUALITY</span>
+                    <span class="metric-val" id="weatherMetricAQI">--</span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Right Column: Forecast (Hourly & 5-Day) -->
+              <div class="weather-forecast-card">
+                <!-- Hourly Strip -->
+                <div class="weather-section-title">HOURLY FORECAST</div>
+                <div class="weather-hourly-row" id="weatherHourlyRow"></div>
+
+                <!-- 5-Day Forecast List -->
+                <div class="weather-section-title">5-DAY OUTLOOK</div>
+                <div class="weather-daily-list" id="weatherDailyList"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. QUICK SITES & APPS TAB (Globe Button) - Reference: media_1794226500681_b81cb034.png -->
+        <section id="tab-links" class="tab-panel">
+          <div class="apple-card links-card full-width-card quick-sites-card">
+            <!-- Quick Web Search Bar -->
+            <div class="web-search-bar" id="webSearchBar">
+              <select id="searchEngineSelect" class="web-search-select" title="Search Engine">
+                <option value="google" selected>Google</option>
+                <option value="youtube">YouTube</option>
+                <option value="github">GitHub</option>
+                <option value="stackoverflow">Stack Overflow</option>
+              </select>
+              <input type="text" id="webSearchQuery" class="web-search-input" placeholder="Search the web or paste link..." autocomplete="off">
+              <button id="btnExecuteSearch" class="web-search-btn" title="Search">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8"/>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+              </button>
+            </div>
+
+            <!-- Quick Sites Grid (3 columns, rounded brand cards + add site) -->
+            <div id="pinnedLinksGrid" class="quick-sites-grid"></div>
+
+            <!-- Footer Caption Helper (Exact text from reference screenshot) -->
+            <div class="quick-sites-footer">
+              Add a site: any page, signed in, one click away.
+            </div>
+
+            <!-- Inline Add Shortcut Modal/Sheet -->
+            <div id="quickSiteAddModal" class="quick-site-modal hidden">
+              <div class="quick-site-modal-content">
+                <div class="quick-site-modal-header">
+                  <span class="modal-title">Add Web Shortcut</span>
+                  <button id="btnCancelAddSite" class="modal-close-btn" title="Cancel">&times;</button>
+                </div>
+                <div class="quick-site-modal-inputs">
+                  <input type="text" id="inputSiteUrl" placeholder="URL (e.g. netflix.com, github.com)..." autocomplete="off" spellcheck="false">
+                  <input type="text" id="inputSiteTitle" placeholder="Title (optional, auto-detected)..." autocomplete="off">
+                </div>
+                <!-- Popular One-Click Presets -->
+                <div class="quick-site-presets">
+                  <button class="preset-pill" data-title="Netflix" data-url="https://netflix.com">Netflix</button>
+                  <button class="preset-pill" data-title="Discord" data-url="https://discord.com">Discord</button>
+                  <button class="preset-pill" data-title="Reddit" data-url="https://reddit.com">Reddit</button>
+                  <button class="preset-pill" data-title="ChatGPT" data-url="https://chatgpt.com">ChatGPT</button>
+                  <button class="preset-pill" data-title="Twitch" data-url="https://twitch.tv">Twitch</button>
+                  <button class="preset-pill" data-title="GitHub" data-url="https://github.com">GitHub</button>
+                </div>
+                <div class="quick-site-modal-actions">
+                  <button id="btnConfirmAddSite" class="btn btn-primary btn-sm">Add Shortcut</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. QUICK SCRATCHPAD & NOTES TAB -->
+        <section id="tab-notes" class="tab-panel">
+          <div class="apple-card notes-card full-width-card">
+            <div class="card-header">
+              <h3>Notes</h3>
+              <span class="meta-caption" id="notesSaveStatus">Autosaved</span>
+            </div>
+            <textarea id="quickNoteTextarea" class="apple-textarea" placeholder="Type quick notes here..."></textarea>
+            
+            <div class="checklist-section">
+              <div class="checklist-header">
+                <span class="sub-title">Checklist</span>
+                <div class="add-chk-row">
+                  <input type="text" id="newChkInput" placeholder="New task...">
+                  <button id="btnAddChk" class="btn-xs btn-primary">Add</button>
+                </div>
+              </div>
+              <div id="checklistItemsContainer" class="checklist-items"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 7. TOOLS & CONVERTER TAB -->
+        <section id="tab-tools" class="tab-panel">
+          <!-- Specialist Subnav for Tools & Focus -->
+          <div class="specialist-subnav tools-subnav" id="toolsSubnav">
+            <button class="subnav-btn active" data-sub="focus" id="subnavFocus">Focus & Guard</button>
+            <button class="subnav-btn" data-sub="hydration" id="subnavHydration">Hydration & Pet</button>
+            <button class="subnav-btn" data-sub="converter" id="subnavConverter">Converter</button>
+            <button class="subnav-btn" data-sub="calendar" id="subnavCalendar">Calendar & Clocks</button>
+          </div>
+
+          <div class="tools-grid" id="toolsGrid" data-active-sub="focus">
+            
+            <!-- 1. Focus Timer (Pomodoro & Deep Work Session) -->
+            <div class="apple-card timer-card" data-subtool="focus">
+              <div class="focus-card-header">
+                <div class="focus-header-titles">
+                  <span class="focus-eyebrow">Pomodoro & Flow</span>
+                  <h3 class="focus-card-title">Focus Session</h3>
+                </div>
+              </div>
+
+              <div class="timer-center-block">
+                <div id="focusDisplay" class="timer-display">25:00</div>
+                <div class="focus-progress-track">
+                  <div id="focusProgressFill" class="focus-progress-fill" style="width: 0%;"></div>
+                </div>
+              </div>
+
+              <div class="timer-presets" title="Select Focus Duration">
+                <button class="preset-btn active" data-mins="25">25 min</button>
+                <button class="preset-btn" data-mins="50">50 min</button>
+                <button class="preset-btn" data-mins="60">1 hr</button>
+                <button class="preset-btn" data-mins="120">2 hr</button>
+                <button class="preset-btn" data-mins="15">15 min</button>
+                <button class="preset-btn" data-mins="5">5 min</button>
+              </div>
+
+              <div class="timer-actions">
+                <button id="btnFocusStart" class="btn btn-primary" title="Start / Pause Focus">Start Focus</button>
+                <button id="btnFocusReset" class="btn btn-secondary" title="Reset Timer to Preset">Reset</button>
+              </div>
+
+              <!-- Gravitas Audio Ambience -->
+              <div class="focus-ambience-section">
+                <div class="focus-ambience-header">
+                  <span class="focus-ambience-lbl">Focus Ambience</span>
+                  <span class="focus-ambience-state" id="focusAmbienceState">Off</span>
+                </div>
+                <div class="focus-ambience-pills" id="focusAmbiencePills">
+                  <button class="ambience-pill active" data-sound="none">Mute</button>
+                  <button class="ambience-pill" data-sound="rain">🌧️ Rain</button>
+                  <button class="ambience-pill" data-sound="brown">🌊 Waves</button>
+                  <button class="ambience-pill" data-sound="alpha">⚡ Alpha 432Hz</button>
+                </div>
+              </div>
+
+              <!-- Daily Focus Stats / Streak -->
+              <div class="focus-streak-row">
+                <div class="focus-streak-item">
+                  <span class="focus-streak-val" id="focusStreakCount">1 Day</span>
+                  <span class="focus-streak-lbl">Streak</span>
+                </div>
+                <div class="focus-streak-item">
+                  <span class="focus-streak-val" id="focusTodayTotal">25m</span>
+                  <span class="focus-streak-lbl">Today's Focus</span>
+                </div>
+                <div class="focus-streak-item">
+                  <span class="focus-streak-val" id="focusSessionsDone">1</span>
+                  <span class="focus-streak-lbl">Completed</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- 2. Digital Stopwatch (Tool #12) -->
+            <div class="apple-card stopwatch-card" data-subtool="focus">
+              <div class="focus-card-header">
+                <div class="focus-header-titles">
+                  <span class="focus-eyebrow">Precision Timing</span>
+                  <h3 class="focus-card-title">Digital Stopwatch</h3>
+                </div>
+              </div>
+
+              <div class="timer-center-block">
+                <div id="stopwatchDisplay" class="timer-display stopwatch-display">00:00.0</div>
+              </div>
+
+              <div class="timer-actions">
+                <button id="btnStopwatchToggle" class="btn btn-primary" title="Start / Pause Stopwatch">Start</button>
+                <button id="btnStopwatchReset" class="btn btn-secondary" title="Reset Stopwatch">Reset</button>
+              </div>
+            </div>
+
+            <!-- 3. Focus Guard (Mindful Distraction Interceptor) -->
+            <div class="apple-card focus-guard-card" data-subtool="focus">
+              <div class="focus-card-header">
+                <div class="focus-header-titles">
+                  <span class="focus-eyebrow">Mindful Interceptor</span>
+                  <h3 class="focus-card-title">Focus Guard</h3>
+                </div>
+                <label class="toggle-pill-switch" title="Toggle Focus Guard">
+                  <input type="checkbox" id="chkFocusGuardActive">
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <p class="guard-card-desc">Calm breathing pause before distracting platforms. Gives you a mindful moment to choose flow over impulse.</p>
+
+              <div class="guard-stats-row">
+                <div class="guard-stat-box">
+                  <span class="guard-stat-val" id="guardStatAsked">1</span>
+                  <span class="guard-stat-label">Intercepts</span>
+                </div>
+                <div class="guard-stat-box">
+                  <span class="guard-stat-val" id="guardStatBack">0</span>
+                  <span class="guard-stat-label">Turned Back</span>
+                </div>
+                <div class="guard-stat-box">
+                  <span class="guard-stat-val" id="guardStatAnyway">1</span>
+                  <span class="guard-stat-label">Opened Anyway</span>
+                </div>
+              </div>
+
+              <div class="guard-sites-section">
+                <span class="guard-section-lbl">Guarded Platforms:</span>
+                <div class="guard-site-pills" id="guardSitePills">
+                  <label class="guard-site-pill checked" title="Guard YouTube"><input type="checkbox" data-site="youtube" checked><span class="site-dot yt"></span>YouTube</label>
+                  <label class="guard-site-pill checked" title="Guard TikTok"><input type="checkbox" data-site="tiktok" checked><span class="site-dot tt"></span>TikTok</label>
+                  <label class="guard-site-pill checked" title="Guard Instagram"><input type="checkbox" data-site="instagram" checked><span class="site-dot ig"></span>Instagram</label>
+                  <label class="guard-site-pill checked" title="Guard Reddit"><input type="checkbox" data-site="reddit" checked><span class="site-dot rd"></span>Reddit</label>
+                  <label class="guard-site-pill checked" title="Guard X / Twitter"><input type="checkbox" data-site="x" checked><span class="site-dot tw"></span>X / Twitter</label>
+                  <label class="guard-site-pill checked" title="Guard Netflix"><input type="checkbox" data-site="netflix" checked><span class="site-dot nf"></span>Netflix</label>
+                  <label class="guard-site-pill checked" title="Guard Twitch"><input type="checkbox" data-site="twitch" checked><span class="site-dot twc"></span>Twitch</label>
+                  <label class="guard-site-pill" title="Guard Discord"><input type="checkbox" data-site="discord"><span class="site-dot dc"></span>Discord</label>
+                </div>
+              </div>
+
+              <div class="guard-interval-section">
+                <span class="guard-section-lbl">Re-intercept After:</span>
+                <div class="guard-interval-pills" id="guardIntervalPills">
+                  <button class="btn-xs guard-interval-btn active" data-allow="15">15 min</button>
+                  <button class="btn-xs guard-interval-btn" data-allow="30">30 min</button>
+                  <button class="btn-xs guard-interval-btn" data-allow="60">1 hr</button>
+                  <button class="btn-xs guard-interval-btn" data-allow="120">2 hr</button>
+                </div>
+              </div>
+
+              <div class="guard-config-row">
+                <div class="guard-config-group">
+                  <span class="guard-config-label">Pause:</span>
+                  <div class="guard-wait-pills" id="guardWaitPills">
+                    <button class="btn-xs guard-wait-btn active" data-wait="5">5s</button>
+                    <button class="btn-xs guard-wait-btn" data-wait="10">10s</button>
+                    <button class="btn-xs guard-wait-btn" data-wait="15">15s</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Water Hydration & Pet Care Card -->
+            <div class="apple-card hydration-card" data-subtool="hydration" id="hydrationToolsCard">
+              <div class="card-header">
+                <div>
+                  <span class="meta-caption">PET CARE & HEALTH</span>
+                  <h3>Water Hydration Reminder</h3>
+                </div>
+                <label class="toggle-pill-switch" title="Toggle Water Reminders">
+                  <input type="checkbox" id="chkHydrationActive" checked>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+              <p class="guard-card-desc">Your pet buddy reminds you to drink water and stay healthy with cute animations throughout your workday.</p>
+
+              <div class="hydration-control-row">
+                <div class="hydration-interval-group">
+                  <span class="guard-section-lbl">Remind Every:</span>
+                  <div class="hydration-interval-pills" id="hydrationIntervalPills">
+                    <button class="btn-xs hydration-interval-btn" data-interval="30">30 min</button>
+                    <button class="btn-xs hydration-interval-btn active" data-interval="60">1 hour</button>
+                    <button class="btn-xs hydration-interval-btn" data-interval="120">2 hours</button>
+                    <button class="btn-xs hydration-interval-btn" data-interval="180">3 hours</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="hydration-tracker-block">
+                <div class="hydration-glasses-visual" id="hydrationGlassesVisual"></div>
+                <div class="hydration-progress-footer">
+                  <span class="hydration-progress-text" id="hydrationProgressText">0 / 8 glasses today</span>
+                  <div class="hydration-actions">
+                    <button class="btn btn-xs btn-primary" id="btnToolsLogGlass">+ Drink Glass 💧</button>
+                    <button class="btn btn-xs btn-secondary" id="btnToolsResetGlass">Reset</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Units & Currency Converter -->
+            <div class="apple-card converter-card" data-subtool="converter">
+              <div class="card-header">
+                <h3>Units & Currency Converter</h3>
+                <span class="meta-caption">Real-Time Evaluation</span>
+              </div>
+              
+              <div class="converter-box">
+                <div class="converter-input-row">
+                  <input type="number" id="convertAmount" value="100" class="conv-input">
+                  <select id="convFromSelect" class="conv-select">
+                    <option value="USD">USD ($)</option>
+                    <option value="INR">INR (₹)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                    <option value="JPY">JPY (¥)</option>
+                    <option value="ft">Feet (ft)</option>
+                    <option value="cm">Centimeters (cm)</option>
+                    <option value="kg">Kilograms (kg)</option>
+                    <option value="lbs">Pounds (lbs)</option>
+                    <option value="C">Celsius (°C)</option>
+                    <option value="F">Fahrenheit (°F)</option>
+                  </select>
+                  <span class="conv-arrow">→</span>
+                  <select id="convToSelect" class="conv-select">
+                    <option value="INR">INR (₹)</option>
+                    <option value="USD">USD ($)</option>
+                    <option value="EUR">EUR (€)</option>
+                    <option value="GBP">GBP (£)</option>
+                    <option value="cm">Centimeters (cm)</option>
+                    <option value="ft">Feet (ft)</option>
+                    <option value="lbs">Pounds (lbs)</option>
+                    <option value="kg">Kilograms (kg)</option>
+                    <option value="F">Fahrenheit (°F)</option>
+                    <option value="C">Celsius (°C)</option>
+                  </select>
+                  <button id="btnDoConvert" class="btn btn-primary btn-sm">Convert</button>
+                </div>
+                
+                <div class="converter-result-box" id="converterResultBox">
+                  <span class="result-label">Output:</span>
+                  <span id="convertResultText" class="result-val">-</span>
+                </div>
+
+                <div class="recent-conversions-list" id="recentConversionsList">
+                  <span class="recent-label">Recent Calculations:</span>
+                  <div id="recentConversionsItems" class="recent-items"></div>
+                </div>
+              </div>
+
+              <!-- Image Squeezer & Converter (Tool 8) -->
+              <div class="converter-strip-card">
+                <div class="converter-strip-header">
+                  <div class="conv-head-title">
+                    <span>🖼️ Image Squeezer & Converter</span>
+                  </div>
+                  <span class="meta-caption">Offline Desktop Native</span>
+                </div>
+                <div class="conv-controls-row">
+                  <div class="conv-opt-group">
+                    <span class="conv-label">Format:</span>
+                    <div class="conv-format-btns">
+                      <button class="conv-fmt-btn active" data-fmt="png">PNG</button>
+                      <button class="conv-fmt-btn" data-fmt="jpg">JPG</button>
+                      <button class="conv-fmt-btn" data-fmt="ico">ICO</button>
+                    </div>
+                  </div>
+                  <div class="conv-opt-group">
+                    <span class="conv-label">Quality:</span>
+                    <select id="convQualitySelect" class="conv-select" style="min-width: 90px; padding: 2px 6px; font-size: 11px;">
+                      <option value="85">85% High</option>
+                      <option value="60">60% Medium</option>
+                      <option value="max500">&lt; 500 KB</option>
+                      <option value="max1000">&lt; 1 MB</option>
+                    </select>
+                  </div>
+                  <button id="btnConvertShelfImage" class="btn btn-xs btn-primary">Convert Shelf File</button>
+                </div>
+                <div class="conv-feedback-text" id="convStatusFeedback">Stage an image on the Shelf tab to convert or compress.</div>
+              </div>
+            </div>
+
+            <!-- Calendar & Agenda Card (Vayli Tool 10) -->
+            <div class="apple-card calendar-card" data-subtool="calendar">
+              <div class="card-header">
+                <h3>Calendar & Agenda</h3>
+                <span class="meta-caption" id="nextEventCountdown">No upcoming events</span>
+              </div>
+              <div class="agenda-list" id="calendarAgendaList"></div>
+              <div class="agenda-add-row">
+                <input type="text" id="newCalTitle" placeholder="Meeting / reminder title...">
+                <input type="time" id="newCalTime" value="16:00" class="time-input">
+                <button id="btnAddCalEvent" class="btn-xs btn-primary">Add</button>
+              </div>
+            </div>
+
+            <!-- World Team Clocks Card (Vayli Tool 11) -->
+            <div class="apple-card clock-card" data-subtool="calendar">
+              <div class="card-header">
+                <h3>World Team Clock</h3>
+                <span class="meta-caption">Distributed Sync</span>
+              </div>
+              <div class="world-clocks-grid" id="worldClocksGrid"></div>
+            </div>
+
+          </div>
+        </section>
+
+      </main>
+
+      <!-- NOTCHPIXEL SPOTLIGHT / COMMAND PALETTE OVERLAY -->
+      <div id="notchSpotlightModal" class="notch-spotlight-modal hidden">
+        <div class="spotlight-backdrop" id="spotlightBackdrop"></div>
+        <div class="spotlight-palette">
+          <div class="spotlight-search-bar">
+            <svg class="spotlight-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input type="text" id="spotlightInput" class="spotlight-input" placeholder="Search apps, settings, commands, or web..." autocomplete="off" spellcheck="false" />
+            <button id="btnSpotlightClear" class="spotlight-clear-btn hidden" title="Clear">
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+            <span class="spotlight-esc-hint">ESC</span>
+          </div>
+          
+          <div class="spotlight-results" id="spotlightResults"></div>
+
+          <div class="spotlight-footer">
+            <div class="spotlight-footer-hint">
+              <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+              <span><kbd>↵</kbd> run</span>
+              <span><kbd>esc</kbd> dismiss</span>
+            </div>
+            <div class="spotlight-footer-brand">
+              <span class="spotlight-brand-dot"></span> MeNotch Spotlight
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- NOTCHPIXEL NOTE MODAL / FLYOUT (Verbatim from NotchPixel BuildNote & DrawNoteTile) -->
+      <div id="notchNoteModal" class="notch-note-modal hidden">
+        <div class="note-modal-backdrop" id="noteModalBackdrop"></div>
+        <div class="note-modal-sheet">
+          <div class="note-modal-header">
+            <div class="note-modal-title-col">
+              <div class="note-modal-title-row">
+                <span class="note-amber-dot"></span>
+                <span class="note-modal-title">Note</span>
+              </div>
+              <span class="note-modal-sub">Kept as you type. The widget shows the first lines.</span>
+            </div>
+            <div class="note-modal-actions">
+              <button type="button" id="btnNoteClear" class="note-action-btn btn-ghost" title="Clear note">Clear</button>
+              <button type="button" id="btnNoteDone" class="note-action-btn btn-done" title="Close and keep">Done</button>
+            </div>
+          </div>
+          <div class="note-modal-body">
+            <textarea id="notchNoteEditor" class="notch-note-textarea" placeholder="Click to write a note..."></textarea>
+          </div>
+          <div class="note-modal-footer">
+            <div class="note-footer-status">
+              <span class="note-status-dot" id="notchNoteStatusDot"></span>
+              <span id="notchNoteSaveStatus">Autosaved</span>
+            </div>
+            <span class="note-footer-hint">Esc or Done to close</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="bundles/glass-runtime.js"></script>
+  <script src="notchpixel-search.js"></script>
+  <script src="pet-system.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>

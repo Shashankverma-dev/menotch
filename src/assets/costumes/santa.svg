@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 56" width="64" height="56" fill="none">
+  <defs>
+    <!-- Rich Crimson Velvet Cap Gradient -->
+    <linearGradient id="santaVelvetGrad" x1="16" y1="12" x2="48" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f87171" />
+      <stop offset="25%" stop-color="#ef4444" />
+      <stop offset="70%" stop-color="#dc2626" />
+      <stop offset="100%" stop-color="#991b1b" />
+    </linearGradient>
+    <!-- Fold Shading -->
+    <linearGradient id="santaFoldShadow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#7f1d1d" stop-opacity="0.8" />
+      <stop offset="100%" stop-color="#ef4444" stop-opacity="0" />
+    </linearGradient>
+    <!-- Soft Fleece Trim & Pom-Pom Gradient -->
+    <linearGradient id="santaFleeceGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="70%" stop-color="#f1f5f9" />
+      <stop offset="100%" stop-color="#cbd5e1" />
+    </linearGradient>
+    <!-- Drop Shadow Filter -->
+    <filter id="santaShadow" x="-10%" y="-10%" width="125%" height="130%">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.2" flood-color="#000000" flood-opacity="0.45" />
+    </filter>
+  </defs>
+
+  <g filter="url(#santaShadow)">
+    <!-- Main Velvet Cap Body (Curving and drooping over to the right) -->
+    <path d="M 12 38 C 10 24, 20 12, 34 8 C 42 6, 50 10, 52 18 C 53 23, 50 28, 48 32 C 46 26, 42 20, 36 17 C 28 13, 20 22, 18 38 Z" 
+          fill="url(#santaVelvetGrad)" />
+
+    <!-- Solid Velvet Body Fill beneath fold -->
+    <path d="M 12 38 C 14 26, 26 18, 38 18 C 46 18, 49 26, 50 38 Q 31 42 12 38 Z" 
+          fill="url(#santaVelvetGrad)" />
+
+    <!-- Drooping Tail Folding Rightwards -->
+    <path d="M 38 10 C 47 11, 56 16, 56 26 C 56 31, 52 36, 48 40 C 46 36, 46 30, 48 24 C 50 18, 44 14, 38 10 Z" 
+          fill="#b91c1c" />
+
+    <!-- Velvet Fabric Fold Crease -->
+    <path d="M 28 22 C 34 24, 42 22, 46 28" stroke="url(#santaFoldShadow)" stroke-width="2.2" stroke-linecap="round" fill="none" />
+    <path d="M 20 18 C 24 14, 32 10, 36 9" stroke="rgba(255, 255, 255, 0.45)" stroke-width="1.6" stroke-linecap="round" fill="none" />
+
+    <!-- Fluffy White Fleece Trim Brim -->
+    <path d="M 8 38 C 9 35, 13 34, 15 36 C 17 34, 21 34, 23 36 C 25 34, 29 34, 31 36 C 33 34, 37 34, 39 36 C 41 34, 45 34, 47 36 C 49 34, 53 35, 54 38 C 55 42, 51 45, 48 44 C 45 46, 40 46, 38 44 C 35 46, 30 46, 28 44 C 25 46, 20 46, 17 44 C 14 46, 10 44, 8 41 C 7 39, 7 38, 8 38 Z" 
+          fill="url(#santaFleeceGrad)" stroke="#cbd5e1" stroke-width="0.7" />
+
+    <!-- Fluffy Pom-Pom Ball at Tip of Fold -->
+    <circle cx="50" cy="41" r="6" fill="url(#santaFleeceGrad)" stroke="#cbd5e1" stroke-width="0.7" />
+    <circle cx="48.5" cy="39.5" r="2.5" fill="#ffffff" />
+    <!-- Soft fleece tuft details -->
+    <path d="M 45 38 Q 47 36 49 37 M 52 38 Q 54 40 55 43 M 46 43 Q 48 46 51 45" stroke="#94a3b8" stroke-width="0.8" stroke-linecap="round" fill="none" />
+  </g>
+</svg>
+

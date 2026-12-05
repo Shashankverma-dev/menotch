@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'unsafe-inline'; font-src 'self'; script-src 'self' 'unsafe-inline'">
+<title>Welcome to TwoCode</title>
+<!--
+  The welcome tour (welcome-main.cjs): five short steps the first time TwoCode starts.
+  Hi → where you live (and the language) → which AI you use → Robo's name → done.
+  On top: the TwoCode icon, with Robo's name under it once you picked one.
+-->
+<style>
+@font-face{font-family:Inter;src:url(assets/fonts/inter-latin-opsz-normal.woff2) format('woff2');font-weight:100 900}
+:root{--bg:#0e0f11;--card:#1c1c1e;--card2:#2c2c2e;--line:#3a3a3c;--text:#f5f5f7;--muted:#8e8e93;--ok:#30d158;--accent:#ff9f0a}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.45 Inter,"Segoe UI",sans-serif;-webkit-font-smoothing:antialiased;user-select:none}
+main{height:100%;display:flex;flex-direction:column;padding:28px 36px 30px}
+.dots{display:flex;gap:6px;justify-content:center;margin-bottom:18px}
+.dots i{width:6px;height:6px;border-radius:3px;background:var(--line);transition:width .3s,background .3s}
+.dots i.on{width:20px;background:var(--text)}
+.robo{display:flex;flex-direction:column;align-items:center;gap:8px;margin:4px 0 18px}
+.robo img{width:96px;height:96px;display:block;filter:drop-shadow(0 12px 28px rgba(0,0,0,.45))}
+.robo .tag{font-size:13px;color:var(--muted);min-height:18px}
+.step{flex:1;display:flex;flex-direction:column;animation:in .35s cubic-bezier(.2,.9,.3,1)}
+@keyframes in{from{opacity:0;transform:translateY(10px)}}
+h1{margin:0 0 6px;font-size:26px;line-height:1.15;font-weight:650;letter-spacing:-.4px;text-align:center;text-wrap:balance}
+p.sub{margin:0 0 22px;color:var(--muted);text-align:center;text-wrap:balance;overflow-wrap:anywhere}
+label.field{display:block;font-size:13px;color:var(--muted);margin:0 0 6px}
+select,input[type=text]{width:100%;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--text);font:inherit;padding:0 14px;outline:none;user-select:text}
+select:focus,input:focus{border-color:#6e6e73}
+.seg{display:flex;gap:6px;padding:4px;border-radius:12px;background:var(--card);margin-top:16px}
+.seg button{flex:1;height:38px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-weight:600;cursor:pointer}
+.seg button.on{background:var(--card2);color:var(--text)}
+.ai{display:flex;align-items:center;gap:14px;padding:14px 16px;border-radius:16px;background:var(--card);margin-bottom:10px}
+.ai .logo{width:40px;height:40px;border-radius:10px;display:grid;place-items:center;font-weight:700;color:#fff;flex:none}
+.ai b{display:block;font-weight:600}.ai small{color:var(--muted);font-size:12.5px}
+.ai .txt{flex:1;min-width:0}
+.ai button{height:36px;padding:0 16px;border-radius:10px;border:0;background:var(--text);color:#000;font:inherit;font-weight:600;cursor:pointer;flex:none}
+.ai button.off{background:var(--card2);color:var(--text)}
+.ai small.ok{color:var(--ok)}
+.ai button:disabled:not(.done){opacity:.5;cursor:default}
+.note{font-size:12.5px;color:var(--muted);text-align:center;margin-top:6px}
+ol.how{margin:0 auto 10px;padding:0;list-style:none;max-width:400px}
+ol.how li{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border-radius:14px;background:var(--card);margin-bottom:8px}
+ol.how li span{flex:none;width:24px;height:24px;border-radius:12px;background:var(--card2);display:grid;place-items:center;font-size:12px;font-weight:700}
+kbd{font:600 12px Inter,"Segoe UI",sans-serif;background:var(--card2);border:1px solid var(--line);border-bottom-width:2px;border-radius:6px;padding:1px 6px}
+.bar{display:flex;gap:10px;margin-top:auto;padding-top:16px}
+.bar button{height:48px;border-radius:14px;border:0;font:inherit;font-weight:650;cursor:pointer;transition:transform .1s}
+.bar button:active{transform:scale(.98)}
+.acct{display:grid;gap:10px;margin-top:22px}.acct button{height:50px;border-radius:14px;border:0;font:inherit;font-weight:650;cursor:pointer;transition:transform .1s}
+.acct .buy{background:var(--text);color:#000}.acct .sec{background:var(--card2);color:var(--text)}.acct button:active{transform:scale(.98)}
+.note{margin:12px 0 0;min-height:1.3em;font-size:13px;color:var(--muted)}
+.bar .back{width:110px;background:var(--card);color:var(--text)}
+.bar .next{flex:1;background:var(--text);color:#000}
+.bar .next.later{background:var(--card2);color:var(--text)} /* (the account step: Create account is the bright one) */
+.bar .skip{background:transparent;color:var(--muted);padding:0 14px}
+@media (prefers-reduced-motion:reduce){.step{animation:none}.dots i{transition:none}}
+</style></head>
+<body>
+<main>
+  <div class="dots" id="dots"></div>
+  <div class="robo"><img src="assets/icon-256.png" alt=""><div class="tag" id="tag"></div></div>
+  <div class="step" id="step"></div>
+</main>
+<script>
+const W = window.welcome;
+const COUNTRIES = [['NL', 'Netherlands', 'Nederland'], ['BE', 'Belgium', 'België'], ['DE', 'Germany', 'Duitsland'], ['GB', 'United Kingdom', 'Verenigd Koninkrijk'], ['US', 'United States', 'Verenigde Staten'],
+  ['FR', 'France', 'Frankrijk'], ['ES', 'Spain', 'Spanje'], ['IT', 'Italy', 'Italië'], ['PT', 'Portugal', 'Portugal'], ['IE', 'Ireland', 'Ierland'], ['CH', 'Switzerland', 'Zwitserland'],
+  ['AT', 'Austria', 'Oostenrijk'], ['DK', 'Denmark', 'Denemarken'], ['SE', 'Sweden', 'Zweden'], ['NO', 'Norway', 'Noorwegen'], ['FI', 'Finland', 'Finland'], ['PL', 'Poland', 'Polen'],
+  ['TR', 'Türkiye', 'Turkije'], ['MA', 'Morocco', 'Marokko'], ['SR', 'Suriname', 'Suriname'], ['CA', 'Canada', 'Canada'], ['MX', 'Mexico', 'Mexico'], ['BR', 'Brazil', 'Brazilië'],
+  ['IN', 'India', 'India'], ['ID', 'Indonesia', 'Indonesië'], ['JP', 'Japan', 'Japan'], ['KR', 'South Korea', 'Zuid-Korea'], ['AU', 'Australia', 'Australië'], ['ZA', 'South Africa', 'Zuid-Afrika'], ['XX', 'Somewhere else', 'Ergens anders']];
+const DUTCH = ['NL', 'BE', 'SR'];
+const guessCountry = () => { const r = (navigator.language || '').split('-')[1]?.toUpperCase(); return COUNTRIES.some(c => c[0] === r) ? r : 'XX'; };
+
+const a = { lang: 'en', country: '', name: 'Robo' }; // the answers
+let step = 0, ais = null, busy = {}, acct = null, acctNote = '';
+const ACCOUNT = 1, AIS = 3, NAMED = 4; // (step numbers: the account, which AI, and from the name on)
+// the account step only when TwoCode is paid, this PC has no account yet, and it is a Founder or not yet allowed
+const accountNeeded = () => !!acct && acct.on && !acct.account && (acct.founder || !acct.allowed);
+const nl = () => a.lang === 'nl', T = (en, nld) => nl() ? nld : en;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const $ = s => document.querySelector(s);
+
+const STEPS = [
+  () => `<h1>${T('Hi, I’m Robo.', 'Hoi, ik ben Robo.')}</h1>
+    <p class="sub">${T('I live at the top of your screen and keep an eye on your AI. Let’s set up TwoCode, it takes a minute.', 'Ik woon bovenaan je scherm en hou je AI in de gaten. We zetten TwoCode even goed, het duurt een minuutje.')}</p>
+    <div class="bar"><button class="next" data-go="next">${T('Let’s go', 'Beginnen')}</button></div>`,
+  () => { // your account (beta 52)
+    const ac = acct || {}, f = ac.founder;
+    return `<h1>${f ? T('⭐ You’re a Founder', '⭐ Jij bent founder') : T('Your TwoCode account', 'Je TwoCode-account')}</h1>
+    <p class="sub">${f ? T('You had TwoCode during the beta, so it’s free for you, forever. Make your free account, then you can use it on your other PCs too.', 'Jij had TwoCode tijdens de beta, dus voor jou is hij altijd gratis. Maak je gratis account, dan gebruik je hem ook op je andere pc\'s.')
+      : T(`Make your account once: ${esc(ac.price)}, and TwoCode is yours. Forever, on 3 PCs, with every update.`, `Maak één keer je account: ${esc(ac.price)}, en TwoCode is van jou. Voor altijd, op 3 pc's, met elke update.`)}</p>
+    <div class="acct">${f ? `<button class="buy" data-acct="free">${T('Make my free account', 'Maak mijn gratis account')}</button>`
+      : `<button class="buy" data-acct="buy">${T('Create account', 'Account maken')} · ${esc(ac.price)}</button><button class="sec" data-acct="signin">${T('I already have an account', 'Ik heb al een account')}</button>`}</div>
+    <p class="note" id="acctNote">${acctNote}</p>
+    <div class="bar"><button class="back" data-go="back">${T('Back', 'Terug')}</button><button class="next${f ? '' : ' later'}" data-go="next">${f ? T('Next', 'Volgende') : T('Later', 'Later')}</button></div>`; },
+  () => `<h1>${T('Where do you live?', 'Waar woon je?')}</h1>
+    <p class="sub">${T('So TwoCode speaks your language.', 'Zodat TwoCode jouw taal spreekt.')}</p>
+    <label class="field" for="country">${T('Country', 'Land')}</label>
+    <select id="country">${COUNTRIES.map(([c, en, nld]) => `<option value="${c}" ${a.country === c ? 'selected' : ''}>${esc(nl() ? nld : en)}</option>`).join('')}</select>
+    <div class="seg" role="radiogroup" aria-label="Language"><button data-lang="en" class="${a.lang === 'en' ? 'on' : ''}">English</button><button data-lang="nl" class="${a.lang === 'nl' ? 'on' : ''}">Nederlands</button></div>
+    <div class="bar"><button class="back" data-go="back">${T('Back', 'Terug')}</button><button class="next" data-go="next">${T('Next', 'Volgende')}</button></div>`,
+  () => {
+    const item = (id, name, by, colour, letter) => {
+      // connected: a green line and a button to disconnect again; not on this PC: nothing to connect
+      const c = ais?.list?.find(x => x.id === id), on = !!c?.on, missing = c && c.available === false && !on;
+      const label = busy[id] === 'on' ? T('Connecting…', 'Koppelen…') : busy[id] === 'off' ? T('Disconnecting…', 'Ontkoppelen…')
+        : on ? T('Disconnect', 'Ontkoppel') : missing ? T('Not found', 'Niet gevonden') : T('Connect', 'Koppel');
+      const sub = busy.err?.[id] || (on ? T('Connected ✓ · Robo follows it in the island.', 'Gekoppeld ✓ · Robo volgt hem in het eiland.') : missing ? T(`${name} is not on this PC yet.`, `${name} staat nog niet op deze pc.`) : by);
+      return `<div class="ai"><div class="logo" style="background:${colour}">${letter}</div><div class="txt"><b>${name}</b><small class="${on && !busy.err?.[id] ? 'ok' : ''}">${esc(sub)}</small></div>
+        <button data-connect="${id}" data-on="${on ? '0' : '1'}" class="${on ? 'off' : ''}" ${missing || busy[id] ? 'disabled' : ''}>${label}</button></div>`;
+    };
+    return `<h1>${T('Which AI do you use?', 'Welke AI gebruik je?')}</h1>
+      <p class="sub">${T('Robo shows what it is doing, asks you when it needs you and tells you when it is done.', 'Robo laat zien wat hij doet, vraagt het als hij je nodig heeft en zegt het als hij klaar is.')}</p>
+      ${item('claudecode', 'Claude Code', 'Anthropic', '#d97757', '✱')}${item('codex', 'Codex', 'OpenAI', '#3b82f6', 'C')}
+      <p class="note">${T('Only the status of your AI is read, on your own PC. You can change this later in Settings.', 'Alleen de status van je AI wordt gelezen, op je eigen pc. Dit kun je later aanpassen in Instellingen.')}</p>
+      <div class="bar"><button class="back" data-go="back">${T('Back', 'Terug')}</button><button class="next" data-go="next">${ais?.list?.some(x => ['claudecode', 'codex'].includes(x.id) && x.on) ? T('Next', 'Volgende') : T('Skip for now', 'Later doen')}</button></div>`;
+  },
+  () => `<h1>${T('What’s his name?', 'Hoe heet hij?')}</h1>
+    <p class="sub">${T('He answers to it in the chat, and it’s on his badges.', 'Daar luistert hij naar in de chat, en het staat op zijn badges.')}</p>
+    <label class="field" for="name">${T('Name', 'Naam')}</label>
+    <input type="text" id="name" maxlength="20" value="${esc(a.name)}" placeholder="Robo" autocomplete="off" spellcheck="false">
+    <div class="bar"><button class="back" data-go="back">${T('Back', 'Terug')}</button><button class="next" data-go="next">${T('Next', 'Volgende')}</button></div>`,
+  () => `<h1>${T(`All set! ${esc(a.name.trim() || 'Robo')} is ready.`, `Klaar! ${esc(a.name.trim() || 'Robo')} staat klaar.`)}</h1>
+    <p class="sub">${T('Three things to know:', 'Drie dingen om te weten:')}</p>
+    <ol class="how">
+      <li><span>1</span><div>${T('Press <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd> to open the island.', 'Druk op <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>T</kbd> om het eiland te openen.')}</div></li>
+      <li><span>2</span><div>${T('When your AI is done or needs you, the island tells you.', 'Is je AI klaar of heeft hij je nodig, dan zegt het eiland het.')}</div></li>
+      <li><span>3</span><div>${T('Settings, apps and updates are behind ⋯ in the island.', 'Instellingen, apps en updates zitten achter ⋯ in het eiland.')}</div></li>
+    </ol>
+    <div class="bar"><button class="back" data-go="back">${T('Back', 'Terug')}</button><button class="next" data-go="finish">${T('Open TwoCode', 'Open TwoCode')}</button></div>`
+];
+
+function render() {
+  $('#dots').innerHTML = STEPS.map((_, i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('');
+  $('#step').innerHTML = STEPS[step]();
+  document.documentElement.lang = a.lang;
+  $('#tag').textContent = step >= NAMED ? (a.name.trim() || 'Robo') : '';
+  const name = $('#name'); if (name) { name.focus(); name.select(); name.addEventListener('input', () => { a.name = name.value; $('#tag').textContent = name.value.trim() || 'Robo'; }); }
+  const country = $('#country'); if (country) country.addEventListener('change', () => { a.country = country.value; a.lang = DUTCH.includes(a.country) ? 'nl' : 'en'; render(); });
+}
+
+async function loadAis() { ais = await W.connections().catch(() => null); if (step === AIS) render(); }
+
+document.addEventListener('click', async e => {
+  const b = e.target.closest('button'); if (!b || b.disabled) return;
+  if (b.dataset.go === 'next') { step = Math.min(STEPS.length - 1, step + 1); if (step === ACCOUNT && !accountNeeded()) step++; if (step === AIS && !ais) loadAis(); render(); }
+  else if (b.dataset.go === 'back') { step = Math.max(0, step - 1); if (step === ACCOUNT && !accountNeeded()) step--; render(); }
+  else if (b.dataset.acct) { // Create account (Stripe; the password follows in Settings → Account), I have one, or a free Founder account
+    const r = await W.accountGo(b.dataset.acct === 'buy' ? 'buy' : 'account').catch(() => null);
+    acctNote = b.dataset.acct === 'buy' ? (r?.ok ? T('Finish paying in your browser. Then choose your password in the Account window.', 'Rond de betaling af in je browser. Kies daarna je wachtwoord in het Account-venster.')
+      : T('Buying is not open right now. Try again in a moment.', 'Kopen lukt nu even niet. Probeer het zo nog eens.')) : T('Do it in the Account window. Then come back here.', 'Doe het in het Account-venster. Kom daarna hier terug.');
+    render();
+  }
+  else if (b.dataset.go === 'finish') { b.disabled = true; await W.finish({ ...a, name: a.name.trim() || 'Robo' }); W.close(); }
+  else if (b.dataset.lang) { a.lang = b.dataset.lang; render(); }
+  else if (b.dataset.connect) {
+    const id = b.dataset.connect, on = b.dataset.on === '1'; busy[id] = on ? 'on' : 'off'; busy.err = { ...(busy.err || {}), [id]: '' }; render();
+    const r = await W.connect(id, on).catch(err => ({ ok: false, error: String(err?.message || err) }));
+    busy[id] = false;
+    if (r?.list) ais = r; else busy.err[id] = r?.error || T('That did not work. Try again in Settings.', 'Dat lukte niet. Probeer het later in Instellingen.');
+    render();
+  }
+});
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && step !== AIS) $('.bar .next')?.click(); });
+
+(async () => {
+  const p = await W.prefs().catch(() => null) || {};
+  a.country = p.country || guessCountry();
+  a.lang = p.lang === 'nl' || p.lang === 'en' ? p.lang : DUTCH.includes(a.country) ? 'nl' : 'en';
+  a.name = p.name && p.name !== 'TwoCode' ? p.name : 'Robo';
+  acct = await W.account().catch(() => null);
+  render();
+})();
+</script>
+</body></html>

@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 32" width="80" height="32" fill="none">
+  <defs>
+    <!-- Frame Gradient -->
+    <linearGradient id="shadesFrameGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#27272a" />
+      <stop offset="50%" stop-color="#18181b" />
+      <stop offset="100%" stop-color="#09090b" />
+    </linearGradient>
+    <!-- Dark Polarized Lenses Gradient -->
+    <linearGradient id="shadesLensGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="60%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#020617" />
+    </linearGradient>
+    <!-- Specular Reflection Glare -->
+    <linearGradient id="shadesGlareGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.65" />
+      <stop offset="45%" stop-color="#38bdf8" stop-opacity="0.25" />
+      <stop offset="80%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+    <!-- Drop Shadow Filter -->
+    <filter id="shadesShadow" x="-10%" y="-15%" width="120%" height="135%">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#000000" flood-opacity="0.65" />
+    </filter>
+  </defs>
+
+  <g filter="url(#shadesShadow)">
+    <!-- Outer Acetate Wayfarer Frame -->
+    <path d="M 6 6 C 14 5, 28 6, 36 8 C 38 8.5, 42 8.5, 44 8 C 52 6, 66 5, 74 6 C 76 6.5, 77 9, 75 14 C 73 21, 69 26, 56 26 C 45 26, 44 20, 44 17 C 44 15, 36 15, 36 17 C 36 20, 35 26, 24 26 C 11 26, 7 21, 5 14 C 3 9, 4 6.5, 6 6 Z" 
+          fill="url(#shadesFrameGrad)" stroke="rgba(255, 255, 255, 0.25)" stroke-width="0.9" />
+
+    <!-- Left Lens -->
+    <path d="M 9 9 C 16 8, 27 9, 34 11 C 34 17, 33 23, 23 23 C 13 23, 9 18, 8 13 C 7.5 11, 8 9, 9 9 Z" 
+          fill="url(#shadesLensGrad)" />
+    <!-- Left Lens Glare Reflection 1 -->
+    <path d="M 12 9 L 20 9 L 14 22 L 9 22 Z" fill="url(#shadesGlareGrad)" />
+    <!-- Left Lens Glare Reflection 2 -->
+    <path d="M 24 9.5 L 28 10 L 22 22.5 L 18 22 Z" fill="url(#shadesGlareGrad)" opacity="0.6" />
+
+    <!-- Right Lens -->
+    <path d="M 46 11 C 53 9, 64 8, 71 9 C 72 9, 72.5 11, 72 13 C 71 18, 67 23, 57 23 C 47 23, 46 17, 46 11 Z" 
+          fill="url(#shadesLensGrad)" />
+    <!-- Right Lens Glare Reflection 1 -->
+    <path d="M 49 10 L 57 9.5 L 51 22.5 L 47 22 Z" fill="url(#shadesGlareGrad)" />
+    <!-- Right Lens Glare Reflection 2 -->
+    <path d="M 61 9.5 L 65 9.5 L 59 22 L 55 22 Z" fill="url(#shadesGlareGrad)" opacity="0.6" />
+
+    <!-- Bridge Specular Line -->
+    <path d="M 37 9.5 Q 40 10.5 43 9.5" stroke="rgba(255, 255, 255, 0.45)" stroke-width="1.2" stroke-linecap="round" fill="none" />
+
+    <!-- Silver Corner Rivets -->
+    <ellipse cx="6" cy="8" rx="1.2" ry="0.8" fill="#e4e4e7" stroke="#71717a" stroke-width="0.4" />
+    <ellipse cx="74" cy="8" rx="1.2" ry="0.8" fill="#e4e4e7" stroke="#71717a" stroke-width="0.4" />
+  </g>
+</svg>
+

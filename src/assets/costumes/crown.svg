@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 48" width="64" height="48" fill="none">
+  <defs>
+    <!-- Metallic Gold Body Gradient -->
+    <linearGradient id="crownGoldGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="35%" stop-color="#facc15" />
+      <stop offset="70%" stop-color="#eab308" />
+      <stop offset="100%" stop-color="#ca8a04" />
+    </linearGradient>
+    <!-- Dark Gold Shadow / Crevice -->
+    <linearGradient id="crownGoldShadow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ca8a04" />
+      <stop offset="100%" stop-color="#854d0e" />
+    </linearGradient>
+    <!-- Royal Velvet Red Base Cushion -->
+    <linearGradient id="crownVelvetGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ef4444" />
+      <stop offset="100%" stop-color="#991b1b" />
+    </linearGradient>
+    <!-- Ruby Jewel -->
+    <radialGradient id="jewelRuby" cx="35%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#fca5a5" />
+      <stop offset="40%" stop-color="#ef4444" />
+      <stop offset="100%" stop-color="#7f1d1d" />
+    </radialGradient>
+    <!-- Emerald Jewel -->
+    <radialGradient id="jewelEmerald" cx="35%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#86efac" />
+      <stop offset="40%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#064e3b" />
+    </radialGradient>
+    <!-- Sapphire Jewel -->
+    <radialGradient id="jewelSapphire" cx="35%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#93c5fd" />
+      <stop offset="40%" stop-color="#3b82f6" />
+      <stop offset="100%" stop-color="#1e3a8a" />
+    </radialGradient>
+    <!-- Crown Glow & Drop Shadow -->
+    <filter id="crownFilter" x="-15%" y="-15%" width="130%" height="135%">
+      <feDropShadow dx="0" dy="3" stdDeviation="2.5" flood-color="#78350f" flood-opacity="0.45" />
+      <feDropShadow dx="0" dy="1" stdDeviation="4" flood-color="#f59e0b" flood-opacity="0.3" />
+    </filter>
+  </defs>
+
+  <g filter="url(#crownFilter)">
+    <!-- Velvet Base Cushion Band -->
+    <path d="M 10 39 Q 32 43 54 39 L 54 42 Q 32 46 10 42 Z" fill="url(#crownVelvetGrad)" />
+
+    <!-- Crown Main Sculpted Gold Silhouette (3 Sweeping Peaks + 2 Mid Notches) -->
+    <path d="M 10 38 L 8 18 C 10 18, 16 26, 20 27 L 32 10 L 44 27 C 48 26, 54 18, 56 18 L 54 38 Q 32 41 10 38 Z" 
+          fill="url(#crownGoldGrad)" stroke="#a16207" stroke-width="0.8" />
+
+    <!-- Inner Shading & Depth Lines for Peaks -->
+    <!-- Left peak crease -->
+    <path d="M 8 18 L 19 38" stroke="url(#crownGoldShadow)" stroke-width="1.2" opacity="0.4" />
+    <!-- Center peak crease -->
+    <path d="M 32 10 L 32 39" stroke="url(#crownGoldShadow)" stroke-width="1.4" opacity="0.4" />
+    <!-- Right peak crease -->
+    <path d="M 56 18 L 45 38" stroke="url(#crownGoldShadow)" stroke-width="1.2" opacity="0.4" />
+
+    <!-- Specular Highlight Bevel along Center Crest -->
+    <path d="M 32 10 L 31 38" stroke="#ffffff" stroke-width="1" opacity="0.75" />
+
+    <!-- Gold Arch Base Band -->
+    <rect x="9" y="36" width="46" height="4" rx="2" fill="url(#crownGoldGrad)" stroke="#854d0e" stroke-width="0.6" />
+
+    <!-- Spherical Golden Finials on Side Peaks -->
+    <circle cx="8" cy="17" r="3" fill="url(#crownGoldGrad)" stroke="#a16207" stroke-width="0.6" />
+    <circle cx="56" cy="17" r="3" fill="url(#crownGoldGrad)" stroke="#a16207" stroke-width="0.6" />
+    <!-- Center Peak Finial Cross / Sunburst -->
+    <circle cx="32" cy="9" r="3.5" fill="url(#crownGoldGrad)" stroke="#a16207" stroke-width="0.6" />
+    <circle cx="32" cy="9" r="1.2" fill="#ffffff" opacity="0.9" />
+
+    <!-- Gemstones -->
+    <!-- Center Majestic Ruby -->
+    <polygon points="32,23 35.5,27 32,32 28.5,27" fill="url(#jewelRuby)" stroke="#7f1d1d" stroke-width="0.5" />
+    <circle cx="31.2" cy="25" r="0.8" fill="#ffffff" opacity="0.85" />
+
+    <!-- Left Emerald Gem -->
+    <circle cx="18" cy="29" r="2.2" fill="url(#jewelEmerald)" stroke="#064e3b" stroke-width="0.5" />
+    <circle cx="17.4" cy="28.2" r="0.6" fill="#ffffff" opacity="0.8" />
+
+    <!-- Right Sapphire Gem -->
+    <circle cx="46" cy="29" r="2.2" fill="url(#jewelSapphire)" stroke="#1e3a8a" stroke-width="0.5" />
+    <circle cx="45.4" cy="28.2" r="0.6" fill="#ffffff" opacity="0.8" />
+
+    <!-- Embedded Band Pearls / Mini Diamonds -->
+    <circle cx="14" cy="38" r="1.3" fill="#ffffff" stroke="#e2e8f0" stroke-width="0.4" />
+    <circle cx="23" cy="38.3" r="1.3" fill="url(#jewelRuby)" />
+    <circle cx="32" cy="38.5" r="1.5" fill="#ffffff" stroke="#e2e8f0" stroke-width="0.4" />
+    <circle cx="41" cy="38.3" r="1.3" fill="url(#jewelEmerald)" />
+    <circle cx="50" cy="38" r="1.3" fill="#ffffff" stroke="#e2e8f0" stroke-width="0.4" />
+  </g>
+</svg>
+

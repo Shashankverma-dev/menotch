@@ -1,0 +1,12 @@
+node_modules/
+dist/
+runtime/
+.electron-cache/
+.backup-*/
+scratch/ref-*/
+*.exe
+*.dll
+*.pak
+*.bin
+*.asar
+*.log

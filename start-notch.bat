@@ -1,0 +1,69 @@
+@echo off
+setlocal enabledelayedexpansion
+title MeNotch Launcher
+
+echo ========================================================
+echo   MeNotch - Sync ^& Launch Environment
+echo ========================================================
+
+cd /d "%~dp0"
+
+:: 1. Force clear Electron/ASAR subshell overrides
+set "ELECTRON_RUN_AS_NODE="
+set "ELECTRON_NO_ASAR="
+
+:: 2. Terminate previous instances & orphan background daemons safely (never self-terminate)
+echo [*] Terminating previous instances...
+taskkill /F /IM MeNotch.exe >nul 2>&1
+taskkill /F /IM electron.exe >nul 2>&1
+powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -notlike '*Get-CimInstance*' -and ($_.CommandLine -like '*media-session.ps1*' -or $_.CommandLine -like '*notification-watch.ps1*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400" >nul 2>&1
+
+:: 3. Build React glass bundle & sync src/ into installed/dist bundles if present
+echo [*] Building ^& syncing latest source files...
+node "%~dp0sync-app.js"
+if errorlevel 1 (
+    echo [!] sync-app.js failed with exit code %errorlevel%.
+    exit /b %errorlevel%
+)
+
+:: 4. Launch MeNotch cleanly (attached with --dev, otherwise detached)
+echo [*] Launching MeNotch...
+echo --------------------------------------------------------
+if /I "%~1"=="--dev" (
+    shift
+    if exist "%~dp0runtime\electron.exe" (
+        "%~dp0runtime\electron.exe" . %1 %2 %3 %4 %5
+        exit /b %errorlevel%
+    )
+    node "%~dp0scripts\run.js" %*
+    exit /b %errorlevel%
+)
+
+set "EXE_PATH="
+set "EXE_ARGS="
+set "EXE_WORKDIR=%~dp0"
+
+if exist "%~dp0dist\win-unpacked\MeNotch.exe" (
+    set "EXE_PATH=%~dp0dist\win-unpacked\MeNotch.exe"
+    set "EXE_WORKDIR=%~dp0dist\win-unpacked"
+) else if exist "%LOCALAPPDATA%\Programs\MeNotch\MeNotch.exe" (
+    set "EXE_PATH=%LOCALAPPDATA%\Programs\MeNotch\MeNotch.exe"
+    set "EXE_WORKDIR=%LOCALAPPDATA%\Programs\MeNotch"
+) else if exist "%~dp0runtime\electron.exe" (
+    set "EXE_PATH=%~dp0runtime\electron.exe"
+    set "EXE_ARGS=."
+    set "EXE_WORKDIR=%~dp0"
+)
+
+if defined EXE_PATH (
+    powershell -NoProfile -Command "Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue; Remove-Item Env:ELECTRON_NO_ASAR -ErrorAction SilentlyContinue; $argList = @(); if ($env:EXE_ARGS) { $argList += $env:EXE_ARGS }; $extra = '%*'.Trim(); if ($extra) { $argList += ($extra -split '\s+') }; if ($argList.Count -gt 0) { Start-Process -FilePath $env:EXE_PATH -ArgumentList $argList -WorkingDirectory $env:EXE_WORKDIR } else { Start-Process -FilePath $env:EXE_PATH -WorkingDirectory $env:EXE_WORKDIR }"
+    if errorlevel 1 (
+        echo [!] Failed to start MeNotch from "%EXE_PATH%".
+        exit /b 1
+    )
+    echo [OK] MeNotch launched cleanly from "%EXE_PATH%".
+    exit /b 0
+)
+
+echo [!] No MeNotch.exe or runtime\electron.exe found.
+exit /b 1

@@ -1,0 +1,3289 @@
+// =============================================================================
+// MeNotch: Main Electron Process (Unified Super Notch - Vayli 18-Tool & TwoCode)
+// =============================================================================
+const { app, BrowserWindow, screen, ipcMain, globalShortcut, Tray, Menu, nativeImage, powerMonitor, dialog, clipboard, Notification, shell, session } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { createDefaultSettings, normalizeSettings, loadSettingsFileSafely } = require('./modules/settings-schema');
+
+// Normal well-behaved process priority to ensure zero system lag or foreground starvation
+try {
+  os.setPriority(process.pid, os.constants.priority.PRIORITY_NORMAL);
+} catch (_) { }
+
+// Guard against pipe closures when parent consoles detach
+try {
+  process.stdout?.on?.('error', (err) => { if (err && err.code === 'EPIPE') return; });
+  process.stderr?.on?.('error', (err) => { if (err && err.code === 'EPIPE') return; });
+} catch (_) { }
+
+// Stability, low-memory, and ultra-smooth frame pacing flags for Windows desktop environment
+app.commandLine.appendSwitch('disable-http2');
+app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
+app.commandLine.appendSwitch('disable-extensions');
+app.commandLine.appendSwitch('disable-component-extensions-with-background-pages');
+app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess,SpareRendererForSitePerProcess,Translate,OptimizationHints,MediaRouter,InterestFeedContentSuggestions');
+// Bounded V8 heap headroom (256MB cap) + idle GC hook & 16MB disk cache cap prevent RAM creep
+app.commandLine.appendSwitch('js-flags', '--expose-gc --max-old-space-size=256');
+app.commandLine.appendSwitch('disk-cache-size', '16777216');
+app.commandLine.appendSwitch('disable-breakpad');
+app.commandLine.appendSwitch('disable-component-update');
+// GPU rasterization without enable-zero-copy (enable-zero-copy causes DXGI DWM flickering on Windows transparent overlays)
+app.commandLine.appendSwitch('enable-gpu-rasterization');
+
+app.name = 'MeNotch';
+
+let logFile = '';
+function getLogFilePath() {
+  if (!logFile) {
+    try {
+      const userData = app.getPath('userData');
+      if (userData) logFile = path.join(userData, 'exit_reason.log');
+    } catch (err) { }
+    if (!logFile) logFile = path.join(__dirname, '..', 'exit_reason.log');
+  }
+  return logFile;
+}
+
+let lastLogMsg = '';
+let lastLogTime = 0;
+function logExit(msg) {
+  try {
+    const targetFile = getLogFilePath();
+    const now = Date.now();
+    // Rate-limit identical error messages to prevent disk spam
+    if (msg === lastLogMsg && (now - lastLogTime < 5000)) return;
+    lastLogMsg = msg;
+    lastLogTime = now;
+
+    // Cap log file at 1MB to prevent disk bloat
+    if (fs.existsSync(targetFile)) {
+      try {
+        const stat = fs.statSync(targetFile);
+        if (stat.size > 1024 * 1024) {
+          fs.writeFileSync(targetFile, `[${new Date().toISOString()}] Log truncated (size exceeded 1MB)\n`, 'utf8');
+        }
+      } catch (err) { }
+    }
+    fs.appendFileSync(targetFile, `[${new Date().toISOString()}] ${msg}\n`, 'utf8');
+  } catch (err) { }
+}
+
+// Emergency CLI recovery flag: restore native Windows taskbar & work area cleanly and exit
+const isRestoreMode = process.argv.includes('--restore-taskbar');
+const isSafeMode = process.argv.includes('--safe-mode');
+if (isRestoreMode) {
+  try {
+    const recoveryFile = path.join(app.getPath('userData'), 'native-taskbar-recovery.json');
+    fs.mkdirSync(path.dirname(recoveryFile), { recursive: true });
+    fs.writeFileSync(recoveryFile, JSON.stringify({
+      nativeHidden: false,
+      wasAutoHide: false,
+      updatedAt: Date.now(),
+      pid: process.pid
+    }), 'utf8');
+    const { execSync } = require('child_process');
+    const ps = `
+$sig = @'
+using System;
+using System.Runtime.InteropServices;
+public static class WinRst {
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct APPBARDATA { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage; public uint uEdge; public RECT rc; public IntPtr lParam; }
+  [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string w);
+  [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string w);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("shell32.dll")] public static extern UIntPtr SHAppBarMessage(uint msg, ref APPBARDATA pData);
+}
+'@
+Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue
+$h = [WinRst]::FindWindow('Shell_TrayWnd', $null)
+if ($h -ne [IntPtr]::Zero) {
+  [void][WinRst]::ShowWindow($h, 5)
+  $abd = New-Object WinRst+APPBARDATA
+  $abd.cbSize = [System.Runtime.InteropServices.Marshal]::SizeOf([type][WinRst+APPBARDATA])
+  $abd.hWnd = $h
+  $abd.lParam = [IntPtr]::Zero
+  [void][WinRst]::SHAppBarMessage(10, [ref]$abd)
+}
+$hs = [IntPtr]::Zero
+while (($hs = [WinRst]::FindWindowEx([IntPtr]::Zero, $hs, 'Shell_SecondaryTrayWnd', $null)) -ne [IntPtr]::Zero) {
+  [void][WinRst]::ShowWindow($hs, 5)
+}
+`;
+    const b64 = Buffer.from(ps, 'utf16le').toString('base64');
+    execSync(`powershell -NoProfile -EncodedCommand ${b64}`, { windowsHide: true, timeout: 8000, stdio: 'ignore' });
+  } catch (err) {
+    console.error('[MeNotch] --restore-taskbar error:', err?.message || err);
+  }
+  process.exit(0);
+}
+
+const gotTheLock = isRestoreMode ? true : app.requestSingleInstanceLock();
+if (!gotTheLock) {
+  logExit('Could not get single instance lock -> quitting');
+  app.quit();
+  process.exit(0);
+}
+
+app.on('second-instance', () => {
+  logExit('Received second-instance event -> expanding window');
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+  } else {
+    if (!mainWindow.isVisible()) mainWindow.showInactive();
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    expandWindow(false);
+  }
+});
+
+// Process-level crash prevention
+process.on('uncaughtException', (err) => {
+  logExit(`uncaughtException: ${err.stack || err.message}`);
+  console.error('[MeNotch] Uncaught exception prevented:', err.message);
+});
+process.on('unhandledRejection', (reason) => {
+  logExit(`unhandledRejection: ${reason}`);
+  console.error('[MeNotch] Unhandled rejection prevented:', reason);
+});
+process.on('exit', (code) => {
+  logExit(`process.on(exit) with code: ${code}`);
+});
+
+const ClipboardManager = require('./modules/clipboard');
+const FileShelf = require('./modules/shelf');
+const PhoneDropServer = require('./modules/drop-server');
+const AIMonitorHub = require('./modules/ai-monitor');
+const TimerManager = require('./modules/timer');
+const SystemMonitor = require('./modules/system-monitor');
+const NotesManager = require('./modules/notes-manager');
+const LinksManager = require('./modules/links-manager');
+const WeatherClient = require('./modules/weather-client');
+const ConverterEngine = require('./modules/converter');
+const CalendarManager = require('./modules/calendar');
+const WorldClockManager = require('./modules/world-clock');
+const ScreenTimeTracker = require('./modules/screen-time');
+const FileConverter = require('./modules/file-converter');
+const AnalyticsRevenueManager = require('./modules/analytics-revenue');
+const FocusGuardManager = require('./modules/focus-guard');
+const LyricsManager = require('./modules/lyrics');
+const MediaSessionController = require('./modules/media-controller');
+const BuddyManager = require('./modules/buddy');
+const NotificationWatcher = require('./modules/notification-watcher');
+const DownloadWatcher = require('./modules/download-watcher');
+const NotchPixelResourceManager = require('./modules/resource-manager');
+const TaskbarManager = require('./modules/taskbar-manager');
+const QRCode = require('qrcode');
+
+let mainWindow = null;
+let settingsWindow = null;
+let tray = null;
+let resourceManager = null;
+let isExpanded = false;
+let currentExpandedW = 420;
+let currentExpandedH = 210;
+let expandedLeaveIgnoreTimer = null;
+let isRetracting = false;
+let isPeeking = false;
+let isAppQuitting = false;
+let isForegroundMaximized = false;
+let isGameModeActive = false;
+let suppressHoverUntilLeave = false;
+let isNotchHovered = false;
+let notificationWatcher = null;
+let isNotificationActive = false;
+let currentNotificationW = null;
+let currentNotificationH = null;
+let notificationClearTimer = null;
+let downloadWatcher = null;
+let isDownloadActive = false;
+let downloadClearTimer = null;
+let isToastActive = false;
+let toastClearTimer = null;
+let isTimerActive = false;
+let isMusicActive = false;
+let wasOverPill = false;
+let hoverExpandTimer = null;
+let hoverLeaveTimer = null;
+let hiddenHideTimer = null;
+let peekLeaveTimer = null;
+let collapseIdleTimer = null;
+
+// Default Application Settings (Authoritative Schema)
+let settingsFile = '';
+let appSettings = createDefaultSettings();
+let settingsWriteTimer = null;
+let settingsPendingFlush = false;
+
+function writeSettingsAtomicSync() {
+  if (!settingsFile) return false;
+  const tmpFile = `${settingsFile}.tmp.${process.pid}`;
+  const payload = JSON.stringify(appSettings, null, 2);
+  try {
+    fs.writeFileSync(tmpFile, payload, 'utf8');
+    fs.renameSync(tmpFile, settingsFile);
+    settingsPendingFlush = false;
+    return true;
+  } catch (err) {
+    try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) {}
+    console.warn('[MeNotch] Atomic settings sync write failed:', err.message);
+    return false;
+  }
+}
+
+function flushSettingsSync() {
+  if (settingsWriteTimer) {
+    clearTimeout(settingsWriteTimer);
+    settingsWriteTimer = null;
+    settingsPendingFlush = true;
+  }
+  if (settingsPendingFlush) {
+    writeSettingsAtomicSync();
+  }
+}
+
+function persistSettingsAsync() {
+  settingsPendingFlush = true;
+  if (settingsWriteTimer) clearTimeout(settingsWriteTimer);
+  settingsWriteTimer = setTimeout(async () => {
+    settingsWriteTimer = null;
+    if (!settingsFile) return;
+    const tmpFile = `${settingsFile}.tmp.${process.pid}.${Date.now()}`;
+    const payload = JSON.stringify(appSettings, null, 2);
+    try {
+      await fs.promises.writeFile(tmpFile, payload, 'utf8');
+      await fs.promises.rename(tmpFile, settingsFile);
+      settingsPendingFlush = false;
+    } catch (err) {
+      try { await fs.promises.unlink(tmpFile); } catch (_) {}
+      console.warn('[MeNotch] Async atomic settings write failed:', err.message);
+    }
+  }, 120);
+}
+
+function applySecureNavigationPolicy(win) {
+  if (!win || win.isDestroyed()) return;
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+        shell.openExternal(parsed.href);
+      }
+    } catch (err) { }
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('file://')) {
+      event.preventDefault();
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+          shell.openExternal(parsed.href);
+        }
+      } catch (err) { }
+    }
+  });
+}
+
+function openSettingsWindow(targetTab) {
+  collapseWindow();
+  if (settingsWindow && !settingsWindow.isDestroyed()) {
+    if (settingsWindow.isMinimized()) settingsWindow.restore();
+    settingsWindow.show();
+    settingsWindow.setAlwaysOnTop(true);
+    settingsWindow.focus();
+    settingsWindow.setAlwaysOnTop(false);
+    if (targetTab && typeof targetTab === 'string') {
+      settingsWindow.webContents.send('settings:switch-tab', targetTab);
+    }
+    return;
+  }
+
+  const iconPath = path.join(__dirname, 'assets', 'brand', 'mark-128.png');
+
+  settingsWindow = new BrowserWindow({
+    title: 'MeNotch Settings',
+    width: 960,
+    height: 680,
+    minWidth: 840,
+    minHeight: 560,
+    center: true,
+    frame: false,
+    backgroundColor: '#0c0d0f',
+    show: false,
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  });
+
+  applySecureNavigationPolicy(settingsWindow);
+  settingsWindow.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+
+  settingsWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    console.log(`[Settings:${level}] ${message} (${sourceId}:${line})`);
+  });
+
+  settingsWindow.once('ready-to-show', () => {
+    settingsWindow.show();
+    settingsWindow.setAlwaysOnTop(true);
+    settingsWindow.focus();
+    settingsWindow.setAlwaysOnTop(false);
+    collapseWindow();
+    if (targetTab && typeof targetTab === 'string') {
+      settingsWindow.webContents.send('settings:switch-tab', targetTab);
+    }
+  });
+
+  settingsWindow.on('focus', () => {
+    collapseWindow();
+  });
+
+  settingsWindow.on('closed', () => {
+    settingsWindow = null;
+  });
+}
+
+// Dynamic canvas dimensions: Collapsed resting notch hugs pill cleanly; expanded panel tracks active content bounds
+const COLLAPSED_WIDTH = 400;
+const COLLAPSED_HEIGHT = 48;
+const EXPANDED_WIDTH = 440;
+const EXPANDED_HEIGHT = 248;
+
+function sendToRenderer(channel, ...args) {
+  if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+    try {
+      mainWindow.webContents.send(channel, ...args);
+    } catch (err) {
+      // Ignore if frame is disposing
+    }
+  }
+}
+
+let clipboardManager = null;
+let fileShelf = null;
+let dropServer = null;
+let aiMonitor = null;
+let timerManager = null;
+let systemMonitor = null;
+let notesManager = null;
+let linksManager = null;
+let weatherClient = null;
+let converterEngine = null;
+let calendarManager = null;
+let worldClockManager = null;
+let screenTimeTracker = null;
+let fileConverter = null;
+let analyticsRevenueManager = null;
+let focusGuard = null;
+let lyricsManager = null;
+let mediaController = null;
+let buddyManager = null;
+let taskbarManager = null;
+
+let petState = { type: 'vayli', happiness: 100, name: 'Robot Companion', soundEnabled: true };
+let petStateFile = '';
+let notchMessage = { text: 'Back in 10 — grabbing chai ☕', part1: 'Back in 10', part2: 'grabbing chai', icon: '☕', color1: '#34d399', color2: '#c084fc', active: false };
+let notchMessageFile = '';
+
+let lastCursorDisplayId = '';
+
+function getTargetDisplay() {
+  const displays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  const pref = appSettings.display || 'primary';
+
+  if (!pref || pref === 'primary') {
+    return primary;
+  }
+
+  if (pref === 'cursor') {
+    try {
+      const cursor = screen.getCursorScreenPoint();
+      const nearest = screen.getDisplayNearestPoint(cursor);
+      return nearest || primary;
+    } catch (err) {
+      return primary;
+    }
+  }
+
+  const match = displays.find(d => String(d.id) === String(pref) || String(displays.indexOf(d) + 1) === String(pref));
+  return match || primary;
+}
+
+function getDisplaysInfo() {
+  const allDisplays = screen.getAllDisplays();
+  const primary = screen.getPrimaryDisplay();
+  return allDisplays.map((d, index) => ({
+    id: String(d.id),
+    index: index + 1,
+    isPrimary: d.id === primary.id,
+    label: d.label || `Display ${index + 1}`,
+    width: d.bounds.width,
+    height: d.bounds.height,
+    scaleFactor: d.scaleFactor,
+    bounds: d.bounds
+  }));
+}
+
+function getBounds(expanded = isExpanded) {
+  const notifWindowW = isNotificationActive ? Math.max(400, Math.min(620, (currentNotificationW || 360) + 56)) : 0;
+  const w = expanded
+    ? Math.max(360, Math.min(720, (currentExpandedW || 420) + 64))
+    : Math.max(240, Math.min(620, (isGameModeActive ? 572 : Math.max(COLLAPSED_WIDTH, notifWindowW))));
+  const h = expanded
+    ? Math.max(148, Math.min(390, (currentExpandedH || 215) + 12))
+    : Math.max(COLLAPSED_HEIGHT, isNotificationActive ? 54 : COLLAPSED_HEIGHT);
+  try {
+    const targetDisplay = getTargetDisplay();
+    if (targetDisplay && targetDisplay.bounds && targetDisplay.bounds.width > 0) {
+      const x = Math.round(targetDisplay.bounds.x + (targetDisplay.bounds.width - w) / 2);
+      const y = targetDisplay.bounds.y; // anchored to top of target display
+      return { x, y, width: w, height: h };
+    }
+  } catch (err) {
+    console.warn('[MeNotch] getBounds display query failed, using safe fallback:', err.message);
+  }
+  return { x: 100, y: 0, width: w, height: h };
+}
+
+let cachedWindowBounds = null;
+let currentIgnoreMouse = null;
+let isHiddenRevealed = false;
+let isScreenLocked = false;
+let isOnBatteryPower = false;
+let lastNotchGlassSig = 'off';
+let lastSettledGlassGeom = null;
+
+function getMainWindowHwnd() {
+  if (!mainWindow || mainWindow.isDestroyed()) return null;
+  try {
+    const buf = mainWindow.getNativeWindowHandle();
+    if (!buf || buf.length < 4) return null;
+    return buf.length >= 8 ? String(buf.readBigUInt64LE(0)) : String(buf.readUInt32LE(0));
+  } catch (_) {
+    return null;
+  }
+}
+
+function getGlassAccentHex(finish = 'adaptive') {
+  // Windows ACCENT_POLICY GradientColor format: 0xAABBGGRR (calibrated neutral frosted tint avoiding heavy slab)
+  if (finish === 'pearl') return '8EF6F4F0';
+  if (finish === 'clear') return '44201A18';
+  if (finish === 'tinted') return '582E2014';
+  return '54201C1A';
+}
+
+function applyNotchGlassGeometry(geom) {
+  if (!mediaController || typeof mediaController.setWindowGlass !== 'function') return;
+  const hwnd = getMainWindowHwnd();
+  if (!hwnd || !mainWindow || mainWindow.isDestroyed()) return;
+  if (process.env.MENOTCH_NATIVE_ACRYLIC !== '1') {
+    if (lastNotchGlassSig !== 'off') {
+      lastNotchGlassSig = 'off';
+      mediaController.setWindowGlass(hwnd, false);
+    }
+    return;
+  }
+  if (geom && geom.settled && geom.w && geom.h) {
+    lastSettledGlassGeom = { ...geom };
+  }
+  const lgCfg = appSettings.notchLiquidGlass || {};
+  const osTransOk = mediaController.osTransparency !== false;
+  const glassEnabled = (appSettings.theme === 'liquid-glass' && lgCfg.enabled !== false && osTransOk);
+  if (!glassEnabled || !geom || !geom.settled || !geom.w || !geom.h || (isRetracting && !isExpanded)) {
+    if (lastNotchGlassSig !== 'off') {
+      lastNotchGlassSig = 'off';
+      mediaController.setWindowGlass(hwnd, false);
+    }
+    return;
+  }
+  const curB = mainWindow.getBounds();
+  const logicalX = Math.max(0, Math.round((curB.width - Number(geom.w)) / 2));
+  const dipRect = {
+    x: curB.x + logicalX,
+    y: curB.y + Math.max(0, Math.round(Number(geom.y || 0))),
+    width: Math.max(10, Math.round(Number(geom.w))),
+    height: Math.max(10, Math.round(Number(geom.h)))
+  };
+  let physRect = null;
+  try {
+    if (typeof screen.dipToScreenRect === 'function') {
+      const originPhys = screen.dipToScreenPoint({ x: curB.x, y: curB.y });
+      const targetPhys = screen.dipToScreenRect(mainWindow, dipRect);
+      physRect = {
+        x: Math.max(0, Math.round(targetPhys.x - originPhys.x)),
+        y: Math.max(0, Math.round(targetPhys.y - originPhys.y)),
+        w: Math.max(10, Math.round(targetPhys.width)),
+        h: Math.max(10, Math.round(targetPhys.height))
+      };
+    }
+  } catch (_) { }
+  const td = getTargetDisplay();
+  const sf = (td && Number(td.scaleFactor) > 0) ? Number(td.scaleFactor) : 1;
+  const rx = physRect ? physRect.x : Math.max(0, Math.round(logicalX * sf));
+  const ry = physRect ? physRect.y : Math.max(0, Math.round(Number(geom.y || 0) * sf));
+  const rw = physRect ? physRect.w : Math.max(10, Math.round(Number(geom.w) * sf));
+  const rh = physRect ? physRect.h : Math.max(10, Math.round(Number(geom.h) * sf));
+  const rad = Math.max(4, Math.round(Number(geom.cornerRadius || 14) * sf));
+  const topFlush = Boolean(geom.topFlush);
+  const finish = String(geom.finish || lgCfg.finish || 'adaptive');
+  const colHex = getGlassAccentHex(finish);
+  const sig = `${hwnd}|${curB.width}x${curB.height}|${rx},${ry},${rw},${rh},${rad},${topFlush},${colHex}`;
+  if (sig === lastNotchGlassSig) return;
+  lastNotchGlassSig = sig;
+  diagGlassOpsCount++;
+  mediaController.setWindowGlass(hwnd, true, [{ x: rx, y: ry, w: rw, h: rh }], rad, topFlush, colHex);
+}
+
+let diagGlassOpsCount = 0;
+let diagBoundsOpsCount = 0;
+let diagIgnoreMouseCount = 0;
+let transitionEpoch = 0;
+let lastExpandedBoundsSyncAt = 0;
+
+function setWindowIgnoreMouse(ignore) {
+  const nextIgnore = Boolean(ignore);
+  if (currentIgnoreMouse !== nextIgnore) {
+    currentIgnoreMouse = nextIgnore;
+    diagIgnoreMouseCount++;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        // Pure kernel-level pass-through (never { forward: true }): prevents Windows WH_MOUSE_LL cursor flicker
+        mainWindow.setIgnoreMouseEvents(nextIgnore);
+      } catch (e) { }
+    }
+  }
+}
+
+function boundsEqual(a, b) {
+  return Boolean(a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height);
+}
+
+function setMainBoundsIfChanged(nextBounds) {
+  if (!mainWindow || mainWindow.isDestroyed() || !nextBounds) return;
+  try {
+    const cur = mainWindow.getBounds();
+    if (!boundsEqual(cur, nextBounds)) {
+      diagBoundsOpsCount++;
+      mainWindow.setBounds(nextBounds, false);
+    }
+  } catch (err) {
+    console.warn('[MeNotch] setBounds suppressed:', err.message);
+  }
+}
+
+function positionWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    cachedWindowBounds = getBounds(isExpanded);
+    setMainBoundsIfChanged(cachedWindowBounds);
+  } catch (err) {
+    console.warn('[MeNotch] positionWindow error suppressed:', err.message);
+  }
+}
+
+function createWindow() {
+  const bounds = getBounds(false);
+  cachedWindowBounds = bounds;
+  const iconPath = path.join(__dirname, 'assets', 'brand', 'mark-128.png');
+
+  mainWindow = new BrowserWindow({
+    title: 'MeNotch',
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    alwaysOnTop: true,
+    resizable: false,
+    hasShadow: false,
+    skipTaskbar: true, // Only show in system tray and screen edge, hidden from taskbar
+    focusable: false, // Never steal OS keyboard focus on passive hover or click; enabled dynamically only for text inputs
+    icon: fs.existsSync(iconPath) ? iconPath : undefined,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      devTools: process.argv.includes('--debug') || process.env.NODE_ENV === 'development',
+      backgroundThrottling: false   // keep rAF & timers running at full rate even when not focused
+    }
+  });
+
+  applySecureNavigationPolicy(mainWindow);
+
+  mainWindow.setAlwaysOnTop(true, 'screen-saver');
+  mainWindow.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+
+  mainWindow.webContents.on('console-message', (event, level, message, line, sourceId) => {
+    console.log(`[Renderer:${level}] ${message} (${sourceId}:${line})`);
+  });
+
+  // TwoCode standard: Lock zoom level so Ctrl+scroll or pinch gestures never warp the transparent island
+  mainWindow.webContents.on('did-finish-load', () => {
+    mainWindow.webContents.setZoomFactor(1);
+    mainWindow.webContents.setVisualZoomLevelLimits(1, 1).catch(() => { });
+    console.log('[Main] Renderer finished loading index.html');
+    if (isExpanded) {
+      sendToRenderer('notch:expanded-state', true, transitionEpoch);
+    }
+  });
+  mainWindow.webContents.on('zoom-changed', () => mainWindow.webContents.setZoomFactor(1));
+  mainWindow.webContents.on('before-input-event', (_event, input) => {
+    if ((input.control && input.key.toLowerCase() === 'r') || input.key === 'F5') {
+      console.log('[Dev] Reloading main window on hotkey');
+      mainWindow.webContents.reload();
+      if (settingsWindow && !settingsWindow.isDestroyed()) {
+        settingsWindow.webContents.reload();
+      }
+    }
+  });
+  mainWindow.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+
+  mainWindow.once('ready-to-show', () => {
+    console.log('[Main] Window ready-to-show at bounds:', bounds);
+    mainWindow.showInactive();
+    startCursorTracker();
+    try {
+      const rPid = mainWindow.webContents.getOSProcessId();
+      if (rPid) {
+        os.setPriority(rPid, os.constants.priority.PRIORITY_NORMAL);
+        if (resourceManager) {
+          resourceManager.disableEfficiencyModeAll();
+        }
+      }
+    } catch (_) { }
+  });
+
+  mainWindow.on('focus', () => {
+    if (isExpanded) {
+      wasFocusedWhileExpanded = true;
+      lastFocusedWhileExpandedAt = Date.now();
+    }
+  });
+
+  // Default to pure kernel pass-through when collapsed; main-process cursor tracker handles hover bounds
+  mainWindow.setIgnoreMouseEvents(true);
+
+  mainWindow.on('close', (e) => {
+    if (cursorTimer) {
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
+    }
+    if (!isAppQuitting) {
+      e.preventDefault();
+      collapseWindow();
+    }
+  });
+
+  mainWindow.on('closed', () => {
+    mainWindow = null;
+    if (cursorTimer) {
+      clearTimeout(cursorTimer);
+      cursorTimer = null;
+    }
+  });
+
+  mainWindow.on('unresponsive', () => {
+    logExit('mainWindow became unresponsive');
+    console.warn('[MeNotch] Main window became unresponsive');
+  });
+
+  mainWindow.on('responsive', () => {
+    console.log('[MeNotch] Main window became responsive again');
+  });
+
+  mainWindow.on('blur', () => {
+    // Release focusability back to non-activating mode whenever Notch loses focus
+    try {
+      if (mainWindow && !mainWindow.isDestroyed() && isExpanded === false) {
+        mainWindow.setFocusable(false);
+      }
+    } catch (_) { }
+    // Only collapse on blur when window genuinely held focus while expanded, past initial settle grace, and cursor is outside
+    if (!isExpanded || !wasFocusedWhileExpanded) return;
+    if (Date.now() - Math.max(lastExpandedAt, lastFocusedWhileExpandedAt) < 600) return;
+    try {
+      const cursor = screen.getCursorScreenPoint();
+      const b = cachedWindowBounds || mainWindow.getBounds();
+      const expW = Math.max(currentExpandedW || 420, 420);
+      const expH = Math.max(currentExpandedH || 210, 180);
+      const pad = 16;
+      const expLeft = (b.width - (expW + pad)) / 2;
+      const expRight = expLeft + expW + pad;
+      const wx = cursor.x - b.x;
+      const wy = cursor.y - b.y;
+      const cursorInsideExpanded = (wx >= expLeft && wx <= expRight && wy >= -12 && wy <= (expH + pad));
+      if (cursorInsideExpanded) return;
+    } catch (_) { }
+    collapseWindow();
+  });
+
+  const ensureTopmostIfNeeded = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    try {
+      if (!mainWindow.isAlwaysOnTop()) {
+        mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      }
+    } catch (_) { }
+  };
+
+  mainWindow.on('minimize', () => {
+    setImmediate(() => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        try {
+          mainWindow.restore();
+          mainWindow.showInactive();
+          ensureTopmostIfNeeded();
+          cachedWindowBounds = getBounds(isExpanded);
+          setMainBoundsIfChanged(cachedWindowBounds);
+        } catch (_) { }
+      }
+    });
+  });
+
+  mainWindow.on('restore', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try {
+        wasOverPill = false;
+        ensureTopmostIfNeeded();
+        cachedWindowBounds = getBounds(isExpanded);
+        setMainBoundsIfChanged(cachedWindowBounds);
+      } catch (_) { }
+    }
+  });
+
+  mainWindow.on('show', () => {
+    ensureTopmostIfNeeded();
+  });
+
+  // Authentic TwoCode & Vayli desktop-wide cursor gaze tracker, OS-level pill hit-testing, and hover expand/collapse
+  let lastPosKey = '';
+  wasOverPill = false;
+  hoverExpandTimer = null;
+  hoverLeaveTimer = null;
+  hiddenHideTimer = null;
+  peekLeaveTimer = null;
+  let restingLeaveTimer = null;
+  let restingEnterTimer = null;
+  let lastCursorX = -1;
+  let lastCursorY = -1;
+  let lastCursorDeltaSq = 0;
+  let cachedNearEdge = false;
+  let lastCursorIpcTime = 0;
+  isHiddenRevealed = false;
+  currentIgnoreMouse = null;
+
+  let cursorTimer = null;
+  const scheduleNextCursorTick = (delay = 32) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    cursorTimer = setTimeout(cursorTick, delay);
+  };
+
+  const startCursorTracker = () => {
+    if (cursorTimer || !mainWindow || mainWindow.isDestroyed()) return;
+    scheduleNextCursorTick(32);
+  };
+
+  const cursorTick = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      cursorTimer = null;
+      return;
+    }
+    if (isScreenLocked) {
+      scheduleNextCursorTick(1000);
+      return;
+    }
+    let nextDelay = isOnBatteryPower ? 48 : 32;
+    try {
+      const cursor = screen.getCursorScreenPoint();
+      const hasMoved = (cursor.x !== lastCursorX || cursor.y !== lastCursorY);
+      if (hasMoved) {
+        const dx = lastCursorX >= 0 ? (cursor.x - lastCursorX) : 0;
+        const dy = lastCursorY >= 0 ? (cursor.y - lastCursorY) : 0;
+        lastCursorDeltaSq = dx * dx + dy * dy;
+        lastCursorX = cursor.x;
+        lastCursorY = cursor.y;
+      } else {
+        lastCursorDeltaSq = 0;
+      }
+      if (hasMoved && taskbarManager) {
+        taskbarManager.onCursorPoint(cursor);
+      }
+      let b = cachedWindowBounds || mainWindow.getBounds();
+      if (b.x < -10000 || b.y < -10000) {
+        try {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+          cachedWindowBounds = getBounds(isExpanded);
+          setMainBoundsIfChanged(cachedWindowBounds);
+          b = cachedWindowBounds || mainWindow.getBounds();
+        } catch (_) { }
+      }
+      const windowX = cursor.x - b.x;
+      const windowY = cursor.y - b.y;
+
+      // Skip synchronous display lookup on stationary ticks to avoid idle WM/DPI queries
+      if (hasMoved) {
+        try {
+          const td = taskbarManager ? screen.getDisplayNearestPoint(cursor) : null;
+          if (!td) {
+            cachedNearEdge = false;
+          } else {
+            const distBot = (td.bounds.y + td.bounds.height) - cursor.y;
+            const distTop = cursor.y - td.bounds.y;
+            cachedNearEdge = (distBot <= 90) || (distTop <= 90);
+          }
+        } catch (_) { cachedNearEdge = false; }
+      }
+      const nearBottomEdge = cachedNearEdge;
+
+      if (hasMoved) {
+        if (buddyManager && buddyManager.isOpen()) {
+          buddyManager.updateCursor(cursor);
+        }
+      }
+
+      if (!isExpanded && windowY > 56) {
+        wasOverPill = false;
+        if (hoverExpandTimer) {
+          clearTimeout(hoverExpandTimer);
+          hoverExpandTimer = null;
+        }
+        if (isNotchHovered && !restingLeaveTimer) {
+          restingLeaveTimer = setTimeout(() => {
+            restingLeaveTimer = null;
+            if (!isExpanded) {
+              isNotchHovered = false;
+              sendToRenderer('notch:hover-state', false);
+              setWindowIgnoreMouse(true);
+            }
+          }, 120);
+        } else if (!isNotchHovered && !isPeeking && !isHiddenRevealed) {
+          setWindowIgnoreMouse(true);
+        }
+        if (isPeeking && !peekLeaveTimer) {
+          peekLeaveTimer = setTimeout(() => {
+            peekLeaveTimer = null;
+            if (!isExpanded && isPeeking) {
+              isPeeking = false;
+              sendToRenderer('notch:peek-state', false);
+            }
+          }, 140);
+        }
+        nextDelay = nearBottomEdge
+          ? (isOnBatteryPower ? 32 : 20)
+          : (hasMoved ? (isOnBatteryPower ? 90 : 60) : (isOnBatteryPower ? 320 : 220));
+        return;
+      }
+
+      // Dynamic Follow-Cursor Display mode
+      if (appSettings.display === 'cursor' && !isExpanded) {
+        try {
+          const nearest = screen.getDisplayNearestPoint(cursor);
+          if (nearest && String(nearest.id) !== lastCursorDisplayId) {
+            lastCursorDisplayId = String(nearest.id);
+            positionWindow();
+          }
+        } catch (e) { }
+      }
+
+      // Hover detection & Hit Testing
+      if (isRetracting) {
+        nextDelay = 32;
+        return;
+      }
+
+      // Fast path: if not expanded and cursor is far below the notch window, skip all hit tests
+      if (!isExpanded && windowY > 480) {
+        nextDelay = hasMoved ? 100 : 320;
+        if (hoverExpandTimer) {
+          clearTimeout(hoverExpandTimer);
+          hoverExpandTimer = null;
+        }
+        setWindowIgnoreMouse(true);
+        return;
+      }
+      if (!isExpanded) {
+        // Check if Smart mode is currently tucked away over a maximized app, or if Fullscreen rules apply (suppressed when Game Mode is active)
+        const isSmartTucked = (appSettings.visibility === 'smart' && isForegroundMaximized && !isGameModeActive);
+        const isMinimalOrTucked = (appSettings.visibility === 'minimal' || isSmartTucked);
+
+        let fullNotchW = 224;
+        let fullNotchH = 26;
+        const customCompactW = Number(appSettings.notchLiquidGlass?.compactWidth);
+        const customCompactH = Number(appSettings.notchLiquidGlass?.compactHeight);
+        const hasCustomW = Number.isFinite(customCompactW) && customCompactW >= 160 && customCompactW !== 216;
+        const hasCustomH = Number.isFinite(customCompactH) && customCompactH >= 20 && customCompactH !== 28;
+        const sizeScale = Math.max(0.7, Math.min(1.25, Number(appSettings.size || 100) / 100));
+        if (appSettings.style === 'line') {
+          fullNotchW = appSettings.shape === 'wide' ? 272 : (appSettings.shape === 'compact' ? 216 : 238);
+          fullNotchH = 24;
+        } else if (appSettings.style === 'island') {
+          fullNotchW = hasCustomW ? customCompactW : (appSettings.shape === 'wide' ? 272 : (appSettings.shape === 'compact' ? 216 : 238));
+          fullNotchH = hasCustomH ? customCompactH : 34;
+        } else {
+          fullNotchW = hasCustomW ? customCompactW : (appSettings.shape === 'wide' ? 272 : (appSettings.shape === 'compact' ? 216 : 238));
+          fullNotchH = hasCustomH ? customCompactH : 28;
+        }
+        fullNotchW = Math.round(fullNotchW * sizeScale);
+        fullNotchH = Math.round(fullNotchH * Math.max(0.85, Math.min(1.18, 1 + (sizeScale - 1) * 0.5)));
+
+        const fullPillLeft = (b.width - fullNotchW) / 2;
+        const fullPillRight = fullPillLeft + fullNotchW;
+        const expTargetW = Math.max(currentExpandedW || 420, 420);
+        const expLeft = (b.width - expTargetW) / 2;
+        const expRight = expLeft + expTargetW;
+
+        // Reset hover suppression latch as soon as cursor moves off the resting notch/element
+        if (suppressHoverUntilLeave) {
+          if (appSettings.visibility === 'hidden') {
+            const upperLineW = 520;
+            const upperLineLeft = (b.width - upperLineW) / 2;
+            const upperLineRight = upperLineLeft + upperLineW;
+            const isUpper = (windowX >= upperLineLeft && windowX <= upperLineRight && windowY >= 0 && windowY <= 6);
+            const isOver = isHiddenRevealed && (windowX >= fullPillLeft && windowX <= fullPillRight && windowY >= 0 && windowY <= (fullNotchH + 2));
+            if (!isUpper && !isOver) {
+              suppressHoverUntilLeave = false;
+            }
+          } else if (isMinimalOrTucked) {
+            const arrowLeft = (b.width - 120) / 2;
+            const arrowRight = arrowLeft + 120;
+            const isArrow = (windowX >= arrowLeft && windowX <= arrowRight && windowY >= 0 && windowY <= 22);
+            const isPeek = isPeeking && (windowX >= (fullPillLeft - 6) && windowX <= (fullPillRight + 6) && windowY >= 0 && windowY <= (fullNotchH + 8));
+            if (!isArrow && !isPeek) {
+              suppressHoverUntilLeave = false;
+            }
+          } else {
+            const lineBeamW = (appSettings.style === 'line') ? 540 : fullNotchW;
+            const lineLeft = (b.width - lineBeamW) / 2;
+            const lineRight = lineLeft + lineBeamW;
+            const isOver = (windowX >= lineLeft && windowX <= lineRight && windowY >= 0 && windowY <= (fullNotchH + 2));
+            if (!isOver) {
+              suppressHoverUntilLeave = false;
+            }
+          }
+        }
+
+        // 1. HIDDEN VISIBILITY MODE: Reveal when cursor touches upper line (top edge) or when music/toast/notification/download active
+        if (appSettings.visibility === 'hidden') {
+          const isSpecialActive = (isNotificationActive || isDownloadActive || isToastActive || isTimerActive || isMusicActive);
+          const upperLineW = 520;
+          const upperLineLeft = (b.width - upperLineW) / 2;
+          const upperLineRight = upperLineLeft + upperLineW;
+          const isUpperLineHit = (windowX >= upperLineLeft && windowX <= upperLineRight && windowY >= 0 && windowY <= 6);
+          const isOverRevealedNotch = isHiddenRevealed && (windowX >= fullPillLeft && windowX <= fullPillRight && windowY >= 0 && windowY <= (fullNotchH + 2));
+          const isOverHiddenZone = (isUpperLineHit || isOverRevealedNotch);
+
+          if (isSpecialActive || (isOverHiddenZone && !suppressHoverUntilLeave)) {
+            resourceManager?.touchActivity();
+            if (hiddenHideTimer) {
+              clearTimeout(hiddenHideTimer);
+              hiddenHideTimer = null;
+            }
+            if (!isHiddenRevealed) {
+              isHiddenRevealed = true;
+              sendToRenderer('notch:hidden-revealed', true);
+            }
+            if (!isNotchHovered) {
+              isNotchHovered = true;
+              sendToRenderer('notch:hover-state', true);
+            }
+            setWindowIgnoreMouse(false);
+
+            // Direct 1-step hover open: Touching upper line or revealed notch with opensOn='hover' expands smoothly on 180ms dwell
+            if (!isSpecialActive && appSettings.opensOn === 'hover' && !suppressHoverUntilLeave) {
+              if (!wasOverPill) {
+                wasOverPill = true;
+                if (hoverExpandTimer) clearTimeout(hoverExpandTimer);
+                hoverExpandTimer = setTimeout(() => {
+                  expandWindow(false);
+                  hoverExpandTimer = null;
+                }, 180); // 180ms Apple Island standard dwell
+              }
+            }
+            return;
+          } else {
+            wasOverPill = false;
+            if (isNotchHovered) {
+              isNotchHovered = false;
+              sendToRenderer('notch:hover-state', false);
+            }
+            if (hoverExpandTimer) {
+              clearTimeout(hoverExpandTimer);
+              hoverExpandTimer = null;
+            }
+            if (isHiddenRevealed && !hiddenHideTimer) {
+              hiddenHideTimer = setTimeout(() => {
+                isHiddenRevealed = false;
+                sendToRenderer('notch:hidden-revealed', false);
+                setWindowIgnoreMouse(true);
+                hiddenHideTimer = null;
+              }, 300);
+            } else if (!isHiddenRevealed) {
+              setWindowIgnoreMouse(true);
+            }
+            return;
+          }
+        }
+
+        // 2. MINIMAL MODE & SMART TUCKED MODE: "Just a small arrow at the top. Hover to peek, open on hover or click."
+        if (isMinimalOrTucked && !isNotificationActive && !isDownloadActive && !isToastActive && !isMusicActive) {
+          const arrowLeft = (b.width - 120) / 2;
+          const arrowRight = arrowLeft + 120;
+          const isArrowHit = (windowX >= arrowLeft && windowX <= arrowRight && windowY >= 0 && windowY <= 22);
+          const isPeekHit = isPeeking && (windowX >= (fullPillLeft - 6) && windowX <= (fullPillRight + 6) && windowY >= 0 && windowY <= (fullNotchH + 8));
+
+          if ((isArrowHit || isPeekHit) && !suppressHoverUntilLeave) {
+            if (peekLeaveTimer) {
+              clearTimeout(peekLeaveTimer);
+              peekLeaveTimer = null;
+            }
+            setWindowIgnoreMouse(false);
+
+            if (!isPeeking) {
+              isPeeking = true;
+              sendToRenderer('notch:peek-state', true);
+            }
+            if (!isNotchHovered) {
+              isNotchHovered = true;
+              sendToRenderer('notch:hover-state', true);
+            }
+
+            // Hover to peek: Primary action is peeking at resting notch. Responsive 180ms dwell opens full dashboard.
+            if (appSettings.opensOn === 'hover' && !suppressHoverUntilLeave) {
+              if (!wasOverPill) {
+                wasOverPill = true;
+                if (hoverExpandTimer) clearTimeout(hoverExpandTimer);
+                hoverExpandTimer = setTimeout(() => {
+                  expandWindow(false);
+                  hoverExpandTimer = null;
+                }, 180); // 180ms Apple Island standard dwell
+              }
+            }
+            return;
+          } else {
+            wasOverPill = false;
+            if (isNotchHovered) {
+              isNotchHovered = false;
+              sendToRenderer('notch:hover-state', false);
+            }
+            if (hoverExpandTimer) {
+              clearTimeout(hoverExpandTimer);
+              hoverExpandTimer = null;
+            }
+            if (isPeeking && !peekLeaveTimer) {
+              peekLeaveTimer = setTimeout(() => {
+                isPeeking = false;
+                sendToRenderer('notch:peek-state', false);
+                setWindowIgnoreMouse(true);
+                peekLeaveTimer = null;
+              }, 200); // 200ms graceful leave debounce prevents flickering
+            } else if (!isPeeking) {
+              setWindowIgnoreMouse(true);
+            }
+            return;
+          }
+        }
+
+        // 3. ALWAYS MODE, OR SMART MODE ON DESKTOP, OR ACTIVE MUSIC/NOTIFICATION/DOWNLOAD/TOAST
+        let notchW = fullNotchW;
+        let notchH = fullNotchH;
+        if (isGameModeActive) {
+          notchW = 560;
+          notchH = 28;
+        } else if (isMusicActive) {
+          notchW = appSettings.shape === 'wide' ? 360 : (appSettings.shape === 'compact' ? 310 : 340);
+          notchH = 38;
+        } else if (isNotificationActive) {
+          notchW = currentNotificationW || (appSettings.shape === 'wide' ? 360 : 320);
+          notchH = currentNotificationH || 44;
+        } else if (isDownloadActive) {
+          notchW = appSettings.shape === 'wide' ? 400 : (appSettings.shape === 'compact' ? 320 : 360);
+          notchH = 46;
+        } else if (isToastActive) {
+          notchW = appSettings.shape === 'wide' ? 280 : (appSettings.shape === 'compact' ? 240 : 256);
+          notchH = 34;
+        } else if (isTimerActive) {
+          notchW = appSettings.shape === 'wide' ? 216 : (appSettings.shape === 'compact' ? 188 : 196);
+          notchH = 26;
+        }
+
+        const pillLeft = (b.width - notchW) / 2;
+        const pillRight = pillLeft + notchW;
+
+        // Exact geometric hit-testing with forgiving hysteresis margin so boundary grazing never flips cursor/WS_EX_TRANSPARENT
+        const margin = (wasOverPill || isNotchHovered) ? 8 : 2;
+        const topOffset = (appSettings.style === 'island') ? 6 : 0;
+        const isLineStyle = (appSettings.style === 'line');
+        const lineBeamW = 540;
+        const lineBeamLeft = (b.width - lineBeamW) / 2;
+        const lineBeamRight = lineBeamLeft + lineBeamW;
+        const isOverLineBeam = isLineStyle && (windowX >= lineBeamLeft && windowX <= lineBeamRight && windowY >= 0 && windowY <= 8);
+
+        const isOverRestingNotch = (isNotificationActive || isDownloadActive || isToastActive || isTimerActive || isMusicActive || isGameModeActive)
+          ? (windowX >= (pillLeft - margin) && windowX <= (pillRight + margin) && windowY >= 0 && windowY <= (topOffset + notchH + margin))
+          : (isOverLineBeam || (windowX >= (pillLeft - margin) && windowX <= (pillRight + margin) && windowY >= 0 && windowY <= (topOffset + notchH + margin)));
+
+        if (isOverRestingNotch) {
+          if (restingLeaveTimer) {
+            clearTimeout(restingLeaveTimer);
+            restingLeaveTimer = null;
+          }
+          resourceManager?.touchActivity();
+          // Hover-intent dwell when cursor sweeps rapidly over top bezel so fast edge grazing never toggles WS_EX_TRANSPARENT
+          const isFastSweepEntry = Boolean(currentIgnoreMouse) && lastCursorDeltaSq > 576;
+          if (isFastSweepEntry) {
+            if (!restingEnterTimer) {
+              restingEnterTimer = setTimeout(() => {
+                restingEnterTimer = null;
+                if (!isExpanded && wasOverPill !== false) {
+                  setWindowIgnoreMouse(false);
+                }
+              }, 32);
+            }
+          } else {
+            if (restingEnterTimer) {
+              clearTimeout(restingEnterTimer);
+              restingEnterTimer = null;
+            }
+            setWindowIgnoreMouse(false);
+          }
+          if (!isNotchHovered) {
+            isNotchHovered = true;
+            sendToRenderer('notch:hover-state', true);
+          }
+
+          if (appSettings.opensOn === 'hover' && !isNotificationActive && !isGameModeActive && !suppressHoverUntilLeave) {
+            if (!wasOverPill) {
+              wasOverPill = true;
+              if (hoverExpandTimer) clearTimeout(hoverExpandTimer);
+              hoverExpandTimer = setTimeout(() => {
+                expandWindow(false);
+                hoverExpandTimer = null;
+              }, Math.max(60, Math.min(600, Number(appSettings.hoverDelayMs ?? 120)))); // Tuned hover expand dwell
+            }
+          }
+        } else {
+          wasOverPill = false;
+          if (restingEnterTimer) {
+            clearTimeout(restingEnterTimer);
+            restingEnterTimer = null;
+          }
+          if (hoverExpandTimer) {
+            clearTimeout(hoverExpandTimer);
+            hoverExpandTimer = null;
+          }
+          if (isNotchHovered || !currentIgnoreMouse) {
+            if (!restingLeaveTimer) {
+              restingLeaveTimer = setTimeout(() => {
+                restingLeaveTimer = null;
+                if (!isExpanded && !wasOverPill) {
+                  if (isNotchHovered) {
+                    isNotchHovered = false;
+                    sendToRenderer('notch:hover-state', false);
+                  }
+                  setWindowIgnoreMouse(true);
+                }
+              }, 140);
+            }
+          }
+        }
+      } else {
+        // Expanded panel bounds: tight match to real Notch contour dimensions (no 50px vertical overshoot)
+        const expW = Math.max(currentExpandedW || 420, 420);
+        const expH = Math.max(currentExpandedH || 210, 180);
+        const safetyBuffer = 12;
+        const expLeft = (b.width - (expW + safetyBuffer)) / 2;
+        const expRight = expLeft + expW + safetyBuffer;
+        const inOpenGrace = (Date.now() - lastExpandedAt) < 420;
+        const isInsideExpanded = (windowX >= expLeft && windowX <= expRight && windowY >= -6 && windowY <= (expH + safetyBuffer));
+
+        if (isInsideExpanded) {
+          // Preserve isExplicitExpand when opened by click/tray/hotkey so moving the cursor inside never causes unexpected auto-collapse
+          if (hoverLeaveTimer) {
+            clearTimeout(hoverLeaveTimer);
+            hoverLeaveTimer = null;
+          }
+          if (expandedLeaveIgnoreTimer) {
+            clearTimeout(expandedLeaveIgnoreTimer);
+            expandedLeaveIgnoreTimer = null;
+          }
+          setWindowIgnoreMouse(false);
+        } else if (inOpenGrace) {
+          // Hold window interactive while expand transition settles
+          setWindowIgnoreMouse(false);
+        } else {
+          // If cursor moved outside expanded bounds, debounce mouse pass-through so boundary clicks do not flicker
+          if (!expandedLeaveIgnoreTimer) {
+            expandedLeaveIgnoreTimer = setTimeout(() => {
+              if (isExpanded) {
+                setWindowIgnoreMouse(true);
+              }
+              expandedLeaveIgnoreTimer = null;
+            }, 160);
+          }
+          // Cursor left expanded bounds: auto-collapse in hover mode only when not held open by an explicit expand
+          if (appSettings.opensOn === 'hover' && !isExplicitExpand) {
+            if (!hoverLeaveTimer) {
+              hoverLeaveTimer = setTimeout(() => {
+                collapseWindow(false);
+                hoverLeaveTimer = null;
+              }, Math.max(80, Math.min(600, Number(appSettings.leaveDelayMs ?? 180)))); // Graceful leave debounce
+            }
+          }
+        }
+      }
+    } catch (err) {
+      console.warn('[CursorTracker] tick error:', err);
+    } finally {
+      scheduleNextCursorTick(nextDelay);
+    }
+  };
+  setTimeout(startCursorTracker, 100);
+}
+
+function trimAllProcessesMemory() {
+  if (resourceManager) {
+    resourceManager.trimAllProcesses();
+    return;
+  }
+  if (global.gc) {
+    try { global.gc(); } catch (e) { }
+  }
+  sendToRenderer('notch:trim-memory');
+}
+
+let isExplicitExpand = false;
+let lastExpandedAt = 0;
+let wasFocusedWhileExpanded = false;
+let lastFocusedWhileExpandedAt = 0;
+let collapseBoundsTimer = null;
+
+function expandWindow(isExplicit = true) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (collapseBoundsTimer) {
+    clearTimeout(collapseBoundsTimer);
+    collapseBoundsTimer = null;
+  }
+  if (hoverLeaveTimer) {
+    clearTimeout(hoverLeaveTimer);
+    hoverLeaveTimer = null;
+  }
+  isExplicitExpand = Boolean(isExplicit);
+  lastExpandedAt = Date.now();
+  wasFocusedWhileExpanded = false;
+  lastFocusedWhileExpandedAt = 0;
+  if (isExpanded && !isRetracting) return;
+  const myEpoch = ++transitionEpoch;
+  if (expandedLeaveIgnoreTimer) {
+    clearTimeout(expandedLeaveIgnoreTimer);
+    expandedLeaveIgnoreTimer = null;
+  }
+  resourceManager?.touchActivity();
+  isExpanded = true;
+  isRetracting = false;
+  isPeeking = false;
+  suppressHoverUntilLeave = false;
+  if (isNotchHovered) {
+    isNotchHovered = false;
+    sendToRenderer('notch:hover-state', false);
+  }
+  sendToRenderer('notch:peek-state', false);
+  // Pause OS Acrylic HRGN during resize/morph so Windows DWM never stutters or flickers
+  applyNotchGlassGeometry({ settled: false });
+  cachedWindowBounds = getBounds(true);
+  setMainBoundsIfChanged(cachedWindowBounds);
+  lastExpandedBoundsSyncAt = Date.now();
+  setWindowIgnoreMouse(false);
+  sendToRenderer('notch:expanded-state', true, myEpoch);
+  systemMonitor?.setActiveState(true);
+  systemMonitor?.setIntervalRate(1500);
+}
+
+global.openSettingsWindow = openSettingsWindow;
+global.expandNotchWindow = expandWindow;
+
+function finalizeCollapsedBounds(expectedEpoch) {
+  if (expectedEpoch !== transitionEpoch || isExpanded) return;
+  if (collapseBoundsTimer) {
+    clearTimeout(collapseBoundsTimer);
+    collapseBoundsTimer = null;
+  }
+  isRetracting = false;
+  suppressHoverUntilLeave = false;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (appSettings.visibility === 'hidden') {
+      isHiddenRevealed = false;
+      sendToRenderer('notch:hidden-revealed', false);
+    }
+    cachedWindowBounds = getBounds(false);
+    setMainBoundsIfChanged(cachedWindowBounds);
+    setWindowIgnoreMouse(true);
+    if (lastSettledGlassGeom) {
+      applyNotchGlassGeometry(lastSettledGlassGeom);
+    }
+  }
+}
+
+function collapseWindow(isExplicit = false) {
+  isExplicitExpand = false;
+  wasFocusedWhileExpanded = false;
+  lastFocusedWhileExpandedAt = 0;
+  try {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (mainWindow.isFocused()) mainWindow.blur();
+      mainWindow.setFocusable(false);
+    }
+  } catch (_) { }
+  if (hoverExpandTimer) {
+    clearTimeout(hoverExpandTimer);
+    hoverExpandTimer = null;
+  }
+  if (hoverLeaveTimer) {
+    clearTimeout(hoverLeaveTimer);
+    hoverLeaveTimer = null;
+  }
+  if (expandedLeaveIgnoreTimer) {
+    clearTimeout(expandedLeaveIgnoreTimer);
+    expandedLeaveIgnoreTimer = null;
+  }
+  wasOverPill = false;
+  if (!isExpanded || !mainWindow || mainWindow.isDestroyed()) return;
+  const myEpoch = ++transitionEpoch;
+  isExpanded = false;
+  isRetracting = true;
+  isPeeking = false;
+  suppressHoverUntilLeave = isExplicit;
+  if (isNotchHovered) {
+    isNotchHovered = false;
+    sendToRenderer('notch:hover-state', false);
+  }
+  sendToRenderer('notch:peek-state', false);
+  // Pause OS Acrylic HRGN cleanly before spring collapse
+  applyNotchGlassGeometry({ settled: false });
+  sendToRenderer('notch:expanded-state', false, myEpoch);
+  systemMonitor?.setActiveState(false);
+
+  // Bounded recovery fallback if renderer settled signal is delayed (cleared early once renderer settles)
+  if (collapseBoundsTimer) clearTimeout(collapseBoundsTimer);
+  collapseBoundsTimer = setTimeout(() => {
+    finalizeCollapsedBounds(myEpoch);
+  }, 380);
+
+  // Defer process memory trim to sustained idle (1500ms after collapse) so GC never halts animation frames
+  if (collapseIdleTimer) clearTimeout(collapseIdleTimer);
+  collapseIdleTimer = setTimeout(() => {
+    if (!isExpanded) {
+      trimAllProcessesMemory();
+    }
+    collapseIdleTimer = null;
+  }, 1500);
+}
+
+function toggleWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (isExpanded) {
+    collapseWindow();
+  } else {
+    expandWindow();
+  }
+}
+
+function applyAutostart(enabled) {
+  try {
+    const isAutoStart = enabled === true;
+    const { exec } = require('child_process');
+
+    if (!app.isPackaged) {
+      // In development mode, NEVER register dev paths to Windows Startup Run registry.
+      // Always remove any stale electron.app.Electron entry to prevent reboot lockups.
+      try {
+        exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "electron.app.Electron" /f 2>nul');
+      } catch (err) { }
+      console.log(`[MeNotch] Development mode: autostart preference noted (${isAutoStart}), dev registry entry cleaned.`);
+      return;
+    }
+
+    // In packaged mode, manage canonical "MeNotch" registry key and clean legacy keys
+    if (isAutoStart) {
+      app.setLoginItemSettings({
+        openAtLogin: true,
+        path: process.execPath,
+        args: []
+      });
+      try {
+        // Remove any legacy duplicate keys so only Electron's login item launches MeNotch once
+        exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "MeNotch" /f 2>nul');
+        exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "electron.app.Electron" /f 2>nul');
+      } catch (err) { }
+    } else {
+      app.setLoginItemSettings({
+        openAtLogin: false
+      });
+      try {
+        exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "MeNotch" /f 2>nul');
+        exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "electron.app.MeNotch" /f 2>nul');
+        exec('reg delete "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run" /v "electron.app.Electron" /f 2>nul');
+      } catch (err) { }
+    }
+    console.log(`[MeNotch] Windows login autostart set to: ${isAutoStart}`);
+  } catch (err) {
+    console.warn('[MeNotch] Failed to update login item settings:', err.message);
+  }
+}
+
+let activeOpenShortcut = null;
+function normalizeAccelerator(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'not set' || trimmed.toLowerCase() === 'none') {
+    return '';
+  }
+  return trimmed.replace(/\bCtrl\b/gi, 'CommandOrControl');
+}
+
+function applyOpenShortcut(shortcut) {
+  try {
+    if (activeOpenShortcut) {
+      try { globalShortcut.unregister(activeOpenShortcut); } catch (_) {}
+      activeOpenShortcut = null;
+    }
+    const accel = normalizeAccelerator(shortcut);
+    if (!accel) {
+      console.log('[MeNotch] Global open shortcut cleared (Not set).');
+      return '';
+    }
+    if (typeof app.isReady === 'function' && !app.isReady()) {
+      return '';
+    }
+    const ok = globalShortcut.register(accel, toggleWindow);
+    if (ok) {
+      activeOpenShortcut = accel;
+      console.log(`[MeNotch] Registered global open shortcut: ${accel}`);
+      return accel;
+    }
+    console.warn(`[MeNotch] Failed to register global open shortcut: ${accel}`);
+    return '';
+  } catch (err) {
+    console.warn('[MeNotch] Failed to apply open shortcut:', err.message);
+    return '';
+  }
+}
+
+function createTray() {
+  const pngPath = path.join(__dirname, 'assets', 'tray-icon.png');
+  const icoPath = path.join(__dirname, 'assets', 'icon.ico');
+  const brandPath = path.join(__dirname, 'assets', 'brand', 'mark-128.png');
+  let icon = nativeImage.createEmpty();
+
+  // Priority 1: dedicated crisp 16x16 / 32x32 tray icon for Windows Shell
+  if (fs.existsSync(pngPath)) {
+    icon = nativeImage.createFromPath(pngPath).resize({ width: 16, height: 16 });
+  } else if (fs.existsSync(icoPath)) {
+    icon = nativeImage.createFromPath(icoPath).resize({ width: 16, height: 16 });
+  } else if (fs.existsSync(brandPath)) {
+    icon = nativeImage.createFromPath(brandPath).resize({ width: 16, height: 16 });
+  }
+
+  try {
+    if (tray && !tray.isDestroyed()) {
+      try { tray.destroy(); } catch (_) { }
+    }
+    tray = new Tray(icon);
+    tray.setToolTip('MeNotch: Unified Windows Notch');
+
+    const contextMenu = Menu.buildFromTemplate([
+      { label: 'Toggle Notch (Ctrl+Alt+Space)', click: toggleWindow },
+      {
+        label: 'Custom Taskbar',
+        submenu: [
+          {
+            label: 'Enable Custom Taskbar',
+            type: 'checkbox',
+            checked: !!appSettings.customTaskbar?.enabled,
+            click: (item) => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), enabled: item.checked };
+              taskbarManager?.updateSettings(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          { type: 'separator' },
+          {
+            label: 'Apple Liquid Glass',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'liquid-glass',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'liquid-glass', style: 'dock' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          {
+            label: 'Dark Glass Dock (Image 1)',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'floating-island',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'floating-island', style: 'dock' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          {
+            label: 'Pastel Squircle Dock (Image 2)',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'pastel-dock',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'pastel-dock', style: 'dock' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          {
+            label: 'Minimal Context Dock (Image 3)',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'menotch-dark',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'menotch-dark', style: 'dock' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          {
+            label: 'Windows 11 Bar (Full Width)',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'win11-bar',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'win11-bar', style: 'full' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          { type: 'separator' },
+          {
+            label: 'Cyber Status Bar',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'cyber-status',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'cyber-status', style: 'full' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          {
+            label: 'Cupertino macOS Dock',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'cupertino',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'cupertino', style: 'dock' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          {
+            label: 'Fluent Glass Dock',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'fluent',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'fluent', style: 'dock' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          },
+          {
+            label: 'RetroBar Classic',
+            type: 'radio',
+            checked: appSettings.customTaskbar?.theme === 'retrobar',
+            click: () => {
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'retrobar', style: 'dock' };
+              taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
+              persistSettingsAsync();
+            }
+          }
+        ]
+      },
+      { label: 'Settings... (Ctrl+,)', click: () => openSettingsWindow() },
+      {
+        label: 'Restore Native Windows Taskbar',
+        click: () => {
+          taskbarManager?.restoreDesktopWorkArea?.();
+          taskbarManager?.unregisterAllAppBars?.();
+          taskbarManager?.restoreNativeTaskbar?.();
+          if (!appSettings.customTaskbar) appSettings.customTaskbar = {};
+          appSettings.customTaskbar.nativeTaskbar = 'keep';
+          taskbarManager?.updateSettings(appSettings);
+          global.notifySettingsUpdated?.(appSettings);
+          persistSettingsAsync();
+        }
+      },
+      { type: 'separator' },
+      { label: 'Clear Clipboard History', click: () => clipboardManager?.clear() },
+      { label: 'Clear File Shelf', click: () => fileShelf?.clear() },
+      { type: 'separator' },
+      { label: 'Quit MeNotch', click: () => app.quit() }
+    ]);
+
+    tray.setContextMenu(contextMenu);
+    tray.on('click', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow();
+      } else {
+        if (!mainWindow.isVisible()) mainWindow.showInactive();
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        toggleWindow();
+      }
+    });
+    tray.on('double-click', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow();
+      } else {
+        if (!mainWindow.isVisible()) mainWindow.showInactive();
+        if (mainWindow.isMinimized()) mainWindow.restore();
+        expandWindow(false);
+      }
+    });
+    console.log('[MeNotch] System tray initialized successfully');
+  } catch (err) {
+    console.warn('[Tray] Failed to create tray:', err.message);
+  }
+}
+
+// App lifecycle
+app.whenReady().then(() => {
+  if (isRestoreMode) return;
+  const userData = app.getPath('userData');
+
+  // Seamless migration from legacy NotchX folder if MeNotch is new
+  try {
+    const legacyDirs = [
+      path.join(app.getPath('appData'), 'NotchX'),
+      path.join(app.getPath('appData'), 'notchx')
+    ];
+    for (const legacyDir of legacyDirs) {
+      if (fs.existsSync(legacyDir) && legacyDir.toLowerCase() !== userData.toLowerCase()) {
+        if (!fs.existsSync(userData)) {
+          fs.mkdirSync(userData, { recursive: true });
+        }
+        const filesToMigrate = [
+          'notch_settings.json',
+          'clipboard_history.json',
+          'screen_time.json',
+          'calendar_events.json',
+          'pet_state.json',
+          'focus-guard-config.json',
+          'shelf_manifest.json'
+        ];
+        for (const file of filesToMigrate) {
+          const src = path.join(legacyDir, file);
+          const dest = path.join(userData, file);
+          if (fs.existsSync(src) && !fs.existsSync(dest)) {
+            fs.copyFileSync(src, dest);
+          }
+        }
+        const srcShelf = path.join(legacyDir, 'shelf');
+        const destShelf = path.join(userData, 'shelf');
+        if (fs.existsSync(srcShelf) && !fs.existsSync(destShelf)) {
+          fs.cpSync(srcShelf, destShelf, { recursive: true });
+        }
+        break;
+      }
+    }
+  } catch (migErr) {
+    console.warn('[MeNotch] Migration note:', migErr.message);
+  }
+
+  // Settings File & IPC Initialization (Loaded before windows or modules start)
+  settingsFile = path.join(userData, 'notch_settings.json');
+  const loadedCfg = loadSettingsFileSafely(settingsFile);
+  appSettings = loadedCfg.settings;
+  if (isSafeMode) {
+    appSettings.liquidGlass = { ...(appSettings.liquidGlass || {}), performanceMode: true };
+    appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), nativeTaskbar: 'keep', autoHide: false };
+    appSettings.visibility = 'always';
+    console.log('[MeNotch] Launched in --safe-mode: forcing performance glass & native taskbar preservation.');
+  }
+
+  // Ensure Windows startup login item matches settings (opt-in only)
+  applyAutostart(appSettings.general?.autostart === true);
+
+  ipcMain.on('settings:open', (_e, targetTab) => openSettingsWindow(targetTab));
+  ipcMain.on('settings:minimize', () => {
+    if (settingsWindow && !settingsWindow.isDestroyed()) settingsWindow.minimize();
+  });
+  ipcMain.handle('settings:get', () => appSettings);
+  ipcMain.handle('app:get-version', () => app.getVersion());
+  ipcMain.handle('user:get-name', () => process.env.USERNAME || 'Alex');
+  ipcMain.handle('settings:reset', () => {
+    if (settingsWriteTimer) {
+      clearTimeout(settingsWriteTimer);
+      settingsWriteTimer = null;
+    }
+    appSettings = createDefaultSettings();
+    applyAutostart(appSettings.general?.autostart === true);
+    applyOpenShortcut(appSettings.general?.openShortcut);
+    writeSettingsAtomicSync();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setOpacity(Math.max(0.25, Math.min(1, Number(appSettings.opacity ?? 1))));
+    }
+    taskbarManager?.updateSettings?.(appSettings);
+    sendToRenderer('settings:updated', appSettings);
+    if (settingsWindow && !settingsWindow.isDestroyed()) {
+      settingsWindow.webContents.send('settings:updated', appSettings);
+    }
+    return appSettings;
+  });
+  global.persistSettingsAsync = persistSettingsAsync;
+  global.notifySettingsUpdated = (updatedSettings) => {
+    if (updatedSettings && typeof updatedSettings === 'object') {
+      appSettings = updatedSettings;
+    }
+    sendToRenderer('settings:updated', appSettings);
+    if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+      settingsWindow.webContents.send('settings:updated', appSettings);
+    }
+  };
+
+  ipcMain.handle('settings:save', (_e, newSettings) => {
+    const oldDisplay = appSettings.display;
+    appSettings = normalizeSettings({
+      ...appSettings,
+      ...newSettings,
+      surface: { ...appSettings.surface, ...(newSettings?.surface || {}) },
+      notchLiquidGlass: { ...(appSettings.notchLiquidGlass || {}), ...(newSettings?.notchLiquidGlass || {}) },
+      edgeLight: { ...appSettings.edgeLight, ...(newSettings?.edgeLight || {}) },
+      dockModules: { ...appSettings.dockModules, ...(newSettings?.dockModules || {}) },
+      homeWidgets: { ...appSettings.homeWidgets, ...(newSettings?.homeWidgets || {}) },
+      modules: { ...appSettings.modules, ...(newSettings?.modules || {}) },
+      petAppearance: { ...appSettings.petAppearance, ...(newSettings?.petAppearance || {}) },
+      customMessage: { ...appSettings.customMessage, ...(newSettings?.customMessage || {}) },
+      hydration: { ...appSettings.hydration, ...(newSettings?.hydration || {}) },
+      greetings: { ...appSettings.greetings, ...(newSettings?.greetings || {}) },
+      liveActivities: { ...appSettings.liveActivities, ...(newSettings?.liveActivities || {}) },
+      privacy: { ...appSettings.privacy, ...(newSettings?.privacy || {}) },
+      general: { ...appSettings.general, ...(newSettings?.general || {}) },
+      customTaskbar: {
+        ...appSettings.customTaskbar,
+        ...(newSettings?.customTaskbar || {}),
+        liquidGlass: {
+          ...(appSettings.customTaskbar?.liquidGlass || {}),
+          ...(newSettings?.customTaskbar?.liquidGlass || {})
+        },
+        widgets: {
+          ...(appSettings.customTaskbar?.widgets || {}),
+          ...(newSettings?.customTaskbar?.widgets || {})
+        }
+      }
+    }, appSettings);
+    if (newSettings?.general?.autostart !== undefined) {
+      applyAutostart(newSettings.general.autostart);
+    }
+    if (newSettings?.general?.openShortcut !== undefined) {
+      applyOpenShortcut(appSettings.general.openShortcut);
+    }
+    if (newSettings?.display !== undefined && newSettings.display !== oldDisplay) {
+      positionWindow();
+    }
+    if (newSettings?.visibility !== undefined) {
+      isHiddenRevealed = false;
+      isPeeking = false;
+      wasOverPill = false;
+      suppressHoverUntilLeave = false;
+      if (hoverExpandTimer) { clearTimeout(hoverExpandTimer); hoverExpandTimer = null; }
+      if (hoverLeaveTimer) { clearTimeout(hoverLeaveTimer); hoverLeaveTimer = null; }
+      if (hiddenHideTimer) { clearTimeout(hiddenHideTimer); hiddenHideTimer = null; }
+      if (peekLeaveTimer) { clearTimeout(peekLeaveTimer); peekLeaveTimer = null; }
+      sendToRenderer('notch:peek-state', false);
+      sendToRenderer('notch:hidden-revealed', false);
+      currentIgnoreMouse = null;
+      if (newSettings.visibility === 'hidden') {
+        setWindowIgnoreMouse(true);
+      } else {
+        setWindowIgnoreMouse(false);
+      }
+    }
+    if (newSettings?.liveActivities?.browserDownloads !== undefined) {
+      if (newSettings.liveActivities.browserDownloads) {
+        downloadWatcher?.start();
+      } else {
+        downloadWatcher?.stop();
+      }
+      isDownloadActive = false;
+    }
+    persistSettingsAsync();
+    console.log(`[MeNotch] Settings updated: vis=${appSettings.visibility}, style=${appSettings.style}, shape=${appSettings.shape}`);
+    taskbarManager?.updateSettings(appSettings);
+    sendToRenderer('settings:updated', appSettings);
+    sendToRenderer('window:maximized-state', isForegroundMaximized);
+    if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+      settingsWindow.webContents.send('settings:updated', appSettings);
+    }
+    return appSettings;
+  });
+
+  // Geolocation and device sensor permissions for accurate weather detection
+  if (session && session.defaultSession) {
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+      if (permission === 'geolocation') {
+        callback(true);
+        return;
+      }
+      callback(false);
+    });
+    session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+      return permission === 'geolocation';
+    });
+  }
+
+  // Initialize Modules
+  clipboardManager = new ClipboardManager(userData, (history, newItem) => {
+    sendToRenderer('clipboard:updated', history);
+    if (newItem) {
+      sendToRenderer('notch:copied', newItem);
+    }
+  });
+
+  fileShelf = new FileShelf(userData, (files) => {
+    sendToRenderer('shelf:updated', files);
+  });
+
+  dropServer = new PhoneDropServer(fileShelf, (received) => {
+    sendToRenderer('drop:received', received);
+    expandWindow();
+  });
+
+  aiMonitor = new AIMonitorHub(userData, (status) => {
+    sendToRenderer('ai:event', status);
+    // Expand if an urgent permission request arrived
+    if (status.active?.state === 'question') {
+      expandWindow();
+    }
+  });
+
+  timerManager = new TimerManager((tickData) => {
+    isTimerActive = !!(tickData?.focus?.running);
+    sendToRenderer('timer:tick', tickData);
+  });
+
+  systemMonitor = new SystemMonitor((metrics) => {
+    sendToRenderer('system:metrics', metrics);
+  });
+  systemMonitor.start(6000);
+
+  notesManager = new NotesManager(userData);
+  linksManager = new LinksManager(userData);
+  weatherClient = new WeatherClient();
+  converterEngine = new ConverterEngine();
+  calendarManager = new CalendarManager(userData);
+  worldClockManager = new WorldClockManager();
+  const appIconCache = new Map();
+  const getAppIcon = async (exePath) => {
+    if (!exePath || typeof exePath !== 'string') return null;
+    const key = exePath.trim().toLowerCase();
+    if (!key) return null;
+    if (appIconCache.has(key)) {
+      const cached = appIconCache.get(key);
+      return cached || null;
+    }
+    try {
+      const icon = await app.getFileIcon(exePath, { size: 'normal' });
+      const dataUrl = icon ? icon.toDataURL() : '';
+      if (appIconCache.size >= 256) {
+        const oldestKey = appIconCache.keys().next().value;
+        appIconCache.delete(oldestKey);
+      }
+      appIconCache.set(key, dataUrl || '');
+      return dataUrl || null;
+    } catch (err) {
+      if (appIconCache.size >= 256) {
+        const oldestKey = appIconCache.keys().next().value;
+        appIconCache.delete(oldestKey);
+      }
+      appIconCache.set(key, '');
+      return null;
+    }
+  };
+  screenTimeTracker = new ScreenTimeTracker(userData, powerMonitor, getAppIcon);
+  fileConverter = new FileConverter(userData);
+  analyticsRevenueManager = new AnalyticsRevenueManager(userData);
+
+  focusGuard = new FocusGuardManager(userData, (event) => {
+    sendToRenderer('guard:event', event);
+  });
+
+  lyricsManager = new LyricsManager(userData);
+
+  isForegroundMaximized = false;
+
+  mediaController = new MediaSessionController();
+  focusGuard?.setMediaController(mediaController);
+
+  resourceManager = new NotchPixelResourceManager({
+    app,
+    mediaController,
+    systemMonitor,
+    getMainWindow: () => mainWindow
+  });
+  resourceManager.init();
+  mediaController.on('front-window', (front) => {
+    focusGuard?.onFrontWindow(front);
+    screenTimeTracker?.recordActiveWindow(front);
+
+    const proc = String(front?.proc || '').toLowerCase();
+    // Ignore MeNotch itself
+    if (proc.includes('notch') || proc.includes('menotch') || proc === 'electron') {
+      return;
+    }
+
+    const wasMax = isForegroundMaximized;
+
+    const allDisplays = screen.getAllDisplays();
+    let onTargetDisplay = true;
+    if (allDisplays.length > 1 && front?.screen) {
+      const parts = String(front.screen).split(',');
+      if (parts.length >= 4) {
+        const monX = parseInt(parts[0], 10);
+        const monY = parseInt(parts[1], 10);
+        const monW = parseInt(parts[2], 10) || 1920;
+        const monH = parseInt(parts[3], 10) || 1080;
+        try {
+          const target = getTargetDisplay();
+          if (target && target.bounds) {
+            let midPoint;
+            if (typeof screen.screenToDipPoint === 'function') {
+              midPoint = screen.screenToDipPoint({
+                x: monX + Math.round(monW / 2),
+                y: monY + Math.round(monH / 2)
+              });
+            } else {
+              midPoint = {
+                x: monX + Math.round(monW / 2),
+                y: monY + Math.round(monH / 2)
+              };
+            }
+            const nearestDisp = screen.getDisplayNearestPoint(midPoint);
+            onTargetDisplay = Boolean(nearestDisp && String(nearestDisp.id) === String(target.id));
+          }
+        } catch (e) {
+          onTargetDisplay = true;
+        }
+      }
+    }
+
+    isForegroundMaximized = Boolean(front?.isMaximized) && onTargetDisplay;
+
+    sendToRenderer('window:front-changed', front);
+    if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+      try { settingsWindow.webContents.send('window:front-changed', front); } catch (err) { }
+    }
+
+    if (wasMax !== isForegroundMaximized) {
+      sendToRenderer('window:maximized-state', isForegroundMaximized);
+    }
+  });
+  mediaController.on('media-changed', async (media) => {
+    isMusicActive = Boolean(media && media.title && media.playing);
+    sendToRenderer('media:changed', media);
+    if (media.title && media.playing) {
+      const lyrics = await lyricsManager.getLyrics(media);
+      sendToRenderer('lyrics:updated', lyrics);
+    }
+  });
+  mediaController.on('volume-changed', (vol) => {
+    sendToRenderer('volume:changed', vol);
+  });
+  mediaController.on('game-mode-changed', (isGame) => {
+    const nextGame = Boolean(isGame);
+    if (nextGame === isGameModeActive) return;
+    isGameModeActive = nextGame;
+    systemMonitor?.setGameActive(isGameModeActive);
+    resourceManager?.setGameInFront(isGameModeActive);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (isGameModeActive) {
+        mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        mainWindow.moveTop();
+      } else {
+        mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      }
+    }
+    sendToRenderer('game-mode:changed', nextGame);
+  });
+  mediaController.on('audio-devices-changed', (devices) => {
+    sendToRenderer('audio:devices-changed', devices);
+  });
+  mediaController.on('net-changed', (net) => {
+    sendToRenderer('system:net-changed', net);
+  });
+  mediaController.on('brightness-changed', (b) => {
+    sendToRenderer('system:brightness-changed', b);
+  });
+  mediaController.on('os-transparency-changed', (enabled) => {
+    sendToRenderer('system:os-transparency-changed', Boolean(enabled));
+    taskbarManager?.broadcast?.('taskbar:os-transparency-changed', Boolean(enabled));
+    if (lastSettledGlassGeom) applyNotchGlassGeometry(lastSettledGlassGeom);
+  });
+  // Stagger media session PowerShell process to eliminate startup CPU/disk contention spike
+  setTimeout(() => {
+    try { mediaController?.start(); } catch (e) { console.warn('[MediaController] start error:', e.message); }
+  }, 600);
+
+  notificationWatcher = new NotificationWatcher(mediaController);
+  notificationWatcher.on('notification', (notif) => {
+    if (!isExpanded) {
+      isNotificationActive = true;
+      if (appSettings.visibility === 'hidden') {
+        sendToRenderer('notch:hidden-revealed', true);
+      }
+      if (notificationClearTimer) clearTimeout(notificationClearTimer);
+      // 30s safety timeout to prevent permanent stuck state if renderer is killed
+      notificationClearTimer = setTimeout(() => {
+        isNotificationActive = false;
+        notificationClearTimer = null;
+        if (appSettings.visibility === 'hidden') {
+          sendToRenderer('notch:hidden-revealed', false);
+        }
+      }, 30000);
+    }
+    sendToRenderer('system:incoming-notification', notif);
+  });
+  notificationWatcher.on('notifications-list', (list) => {
+    sendToRenderer('notifications:list', list);
+  });
+  notificationWatcher.on('notifications-cleared', () => {
+    sendToRenderer('notifications:cleared');
+  });
+  notificationWatcher.on('notification-removed', (id) => {
+    sendToRenderer('notifications:removed', id);
+  });
+  notificationWatcher.start();
+
+  downloadWatcher = new DownloadWatcher();
+  downloadWatcher.on('download-progress', (data) => {
+    isDownloadActive = true;
+    if (appSettings.visibility === 'hidden') {
+      sendToRenderer('notch:hidden-revealed', true);
+    }
+    if (downloadClearTimer) {
+      clearTimeout(downloadClearTimer);
+      downloadClearTimer = null;
+    }
+    // 60s safety timeout to prevent permanent stuck state
+    downloadClearTimer = setTimeout(() => {
+      isDownloadActive = false;
+      downloadClearTimer = null;
+      if (appSettings.visibility === 'hidden') {
+        sendToRenderer('notch:hidden-revealed', false);
+      }
+    }, 60000);
+    sendToRenderer('download:progress', data);
+  });
+
+  downloadWatcher.on('download-complete', (data) => {
+    if (downloadClearTimer) {
+      clearTimeout(downloadClearTimer);
+      downloadClearTimer = null;
+    }
+    setTimeout(() => {
+      isDownloadActive = false;
+      if (appSettings.visibility === 'hidden') {
+        sendToRenderer('notch:hidden-revealed', false);
+      }
+    }, 3800);
+    sendToRenderer('download:complete', data);
+  });
+
+  downloadWatcher.on('download-cancelled', (data) => {
+    isDownloadActive = false;
+    if (downloadClearTimer) {
+      clearTimeout(downloadClearTimer);
+      downloadClearTimer = null;
+    }
+    sendToRenderer('download:cancelled', data);
+    if (appSettings.visibility === 'hidden') {
+      sendToRenderer('notch:hidden-revealed', false);
+    }
+  });
+
+  buddyManager = new BuddyManager(userData, (ev) => {
+    sendToRenderer('buddy:state', ev);
+    if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+      settingsWindow.webContents.send('buddy:state', ev);
+    }
+  }, () => appSettings.petAppearance, applySecureNavigationPolicy);
+
+  taskbarManager = new TaskbarManager({
+    settings: appSettings,
+    mediaController,
+    timerManager,
+    systemMonitor,
+    weatherClient
+  });
+  taskbarManager.init();
+  if (resourceManager) {
+    resourceManager.taskbarManager = taskbarManager;
+  }
+
+  createWindow();
+  createTray();
+
+  // Periodic tray guard: ensures system tray icon is restored if Windows Explorer restarts
+  setInterval(() => {
+    if (!tray || tray.isDestroyed()) {
+      createTray();
+    }
+  }, 60000);
+
+  // Stagger non-essential background modules after window displays to eliminate startup freezing & CPU spikes
+  setTimeout(() => {
+    try { clipboardManager?.start(); } catch (e) { console.warn('[Clipboard] start error:', e.message); }
+  }, 800);
+
+  setTimeout(() => {
+    try { dropServer?.start(); } catch (e) { console.warn('[DropServer] start error:', e.message); }
+  }, 1400);
+
+  setTimeout(() => {
+    try { aiMonitor?.start(); } catch (e) { console.warn('[AIMonitor] start error:', e.message); }
+  }, 1800);
+
+  setTimeout(() => {
+    if (appSettings.liveActivities?.browserDownloads !== false) {
+      try { downloadWatcher?.start(); } catch (e) { console.warn('[DownloadWatcher] start error:', e.message); }
+    }
+  }, 2200);
+
+  // Dynamic display and DPI change listener (debounced to prevent thrashing)
+  let displayChangeTimer = null;
+  function onDisplaysChanged() {
+    if (displayChangeTimer) clearTimeout(displayChangeTimer);
+    displayChangeTimer = setTimeout(() => {
+      displayChangeTimer = null;
+      cachedWindowBounds = null;
+      positionWindow();
+      const info = getDisplaysInfo();
+      sendToRenderer('screen:displays-changed', info);
+      if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+        settingsWindow.webContents.send('screen:displays-changed', info);
+      }
+    }, 200);
+  }
+
+  screen.on('display-metrics-changed', onDisplaysChanged);
+  screen.on('display-added', onDisplaysChanged);
+  screen.on('display-removed', onDisplaysChanged);
+
+  // Register non-conflicting Global Hotkeys (never intercept universal Ctrl+, or Shift+Space used by IDEs/browsers)
+  applyOpenShortcut(appSettings?.general?.openShortcut);
+  globalShortcut.register('CommandOrControl+Alt+K', () => {
+    expandWindow(true);
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setFocusable(true);
+        mainWindow.focus();
+      }
+    } catch (_) { }
+    sendToRenderer('notch:open-spotlight');
+  });
+
+  ipcMain.handle('notch:set-focusable', (_event, focusable) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    const wantFocus = Boolean(focusable);
+    try {
+      mainWindow.setFocusable(wantFocus);
+      if (wantFocus) {
+        mainWindow.focus();
+      } else if (mainWindow.isFocused()) {
+        mainWindow.blur();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
+
+  ipcMain.handle('window:is-foreground-maximized', () => isForegroundMaximized);
+  ipcMain.handle('screen:get-displays', () => getDisplaysInfo());
+
+  // Window management IPC
+  ipcMain.on('notch:expand', (_e, opts) => {
+    const explicit = (opts && typeof opts === 'object' && opts.explicit === false) ? false : true;
+    expandWindow(explicit);
+  });
+  ipcMain.on('notch:collapse', () => collapseWindow(true));
+  ipcMain.on('notch:toggle', toggleWindow);
+  ipcMain.on('notch:peek', (_e, peeking) => {
+    isPeeking = Boolean(peeking);
+    sendToRenderer('notch:peek-state', isPeeking);
+  });
+  ipcMain.on('notch:open-tab', (_e, target) => {
+    expandWindow();
+    sendToRenderer('notch:open-tab', target);
+  });
+  ipcMain.on('notch:open-spotlight', () => {
+    expandWindow();
+    sendToRenderer('notch:open-spotlight');
+  });
+  ipcMain.on('tab:switched', (_e, tabId) => {
+    systemMonitor?.setCurrentTab(tabId);
+  });
+  ipcMain.on('notch:set-ignore-mouse-events', (_e, ignore) => {
+    if (!isExpanded) {
+      setWindowIgnoreMouse(ignore);
+    }
+  });
+  ipcMain.on('notch:music-active', (_e, active) => {
+    isMusicActive = Boolean(active);
+  });
+  ipcMain.on('notch:expanded-dimensions', (_e, dims) => {
+    if (dims && typeof dims.w === 'number' && typeof dims.h === 'number') {
+      const nextW = Math.max(200, Math.min(640, Math.round(dims.w)));
+      const nextH = Math.max(40, Math.min(390, Math.round(dims.h)));
+      const changed = (nextW !== currentExpandedW || nextH !== currentExpandedH);
+      currentExpandedW = nextW;
+      currentExpandedH = nextH;
+      if (changed && isExpanded && mainWindow && !mainWindow.isDestroyed()) {
+        cachedWindowBounds = getBounds(true);
+        setMainBoundsIfChanged(cachedWindowBounds);
+      }
+    }
+  });
+
+  ipcMain.on('notch:glass-geometry', (_e, geom) => {
+    if (geom && geom.settled && !isExpanded && isRetracting) {
+      finalizeCollapsedBounds(transitionEpoch);
+    }
+    if (geom && geom.settled && geom.w && geom.h && isExpanded && mainWindow && !mainWindow.isDestroyed()) {
+      const tightW = Math.max(360, Math.min(720, Math.round(Number(geom.w)) + 64));
+      const tightH = Math.max(140, Math.min(390, Math.round(Number(geom.h)) + 12));
+      currentExpandedW = Math.round(Number(geom.w));
+      currentExpandedH = Math.round(Number(geom.h));
+      const td = getTargetDisplay();
+      if (td && td.bounds) {
+        const tightBounds = {
+          x: Math.round(td.bounds.x + (td.bounds.width - tightW) / 2),
+          y: td.bounds.y,
+          width: tightW,
+          height: tightH
+        };
+        cachedWindowBounds = tightBounds;
+        setMainBoundsIfChanged(tightBounds);
+      }
+    }
+    applyNotchGlassGeometry(geom);
+  });
+
+  ipcMain.handle('notch:get-expanded-state', () => ({
+    isExpanded,
+    epoch: transitionEpoch
+  }));
+
+  ipcMain.handle('notch:get-glass-diagnostics', () => {
+    const curB = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow.getBounds() : null;
+    const td = getTargetDisplay();
+    return {
+      isExpanded,
+      isRetracting,
+      isIgnoreMouse: currentIgnoreMouse,
+      focusable: (mainWindow && !mainWindow.isDestroyed()) ? mainWindow.isFocusable() : null,
+      focused: (mainWindow && !mainWindow.isDestroyed()) ? mainWindow.isFocused() : null,
+      theme: appSettings.theme,
+      winBounds: curB,
+      expandedTarget: { w: currentExpandedW, h: currentExpandedH },
+      lastNotchGlassSig,
+      lastSettledGlassGeom,
+      diagGlassOpsCount,
+      diagBoundsOpsCount,
+      diagIgnoreMouseCount,
+      transitionEpoch,
+      scaleFactor: td?.scaleFactor || 1
+    };
+  });
+
+  // Gaming HUD Strip IPC (media_1794068015364_28b3010e.jpg)
+  ipcMain.handle('notch:toggle-game-mode', () => {
+    isGameModeActive = !isGameModeActive;
+    systemMonitor?.setGameActive(isGameModeActive);
+    resourceManager?.setGameInFront(isGameModeActive);
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      if (isGameModeActive) {
+        mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
+        mainWindow.moveTop();
+      } else {
+        mainWindow.setAlwaysOnTop(true, 'floating', 1);
+      }
+    }
+    sendToRenderer('game-mode:changed', isGameModeActive);
+    return isGameModeActive;
+  });
+  ipcMain.handle('notch:get-game-mode', () => isGameModeActive);
+
+  // Pet IPC
+  petStateFile = path.join(userData, 'pet_state.json');
+  try {
+    if (fs.existsSync(petStateFile)) {
+      const savedPet = JSON.parse(fs.readFileSync(petStateFile, 'utf8'));
+      if (savedPet.type === 'cat') {
+        savedPet.type = 'vayli';
+        savedPet.name = 'Robot Companion';
+      }
+      petState = { ...petState, ...savedPet };
+    }
+  } catch (err) { }
+
+  let petStateWriteTimer = null;
+  function persistPetStateAsync() {
+    if (petStateWriteTimer) clearTimeout(petStateWriteTimer);
+    petStateWriteTimer = setTimeout(() => {
+      if (petStateFile) {
+        fs.promises.writeFile(petStateFile, JSON.stringify(petState, null, 2), 'utf8')
+          .catch(err => console.warn('[MeNotch] Async pet state write failed:', err.message));
+      }
+      petStateWriteTimer = null;
+    }, 120);
+  }
+
+  ipcMain.handle('pet:get', () => petState);
+  ipcMain.handle('pet:save', (_e, newState) => {
+    petState = { ...petState, ...newState };
+    persistPetStateAsync();
+    sendToRenderer('pet:updated', petState);
+    if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+      settingsWindow.webContents.send('pet:updated', petState);
+    }
+    return petState;
+  });
+  ipcMain.on('pet:trigger-pose', (_e, poseData) => {
+    sendToRenderer('pet:pose-triggered', poseData);
+    if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+      try { settingsWindow.webContents.send('pet:pose-triggered', poseData); } catch (err) { }
+    }
+    if (buddyManager && buddyManager.isOpen && buddyManager.isOpen() && buddyManager.layer && !buddyManager.layer.isDestroyed()) {
+      try { buddyManager.layer.webContents.send('buddy:pose', poseData); } catch (err) { }
+    }
+  });
+
+  // Wellness & Dynamic Greetings Preview Relays
+  ipcMain.on('wellness:test-greeting', () => {
+    sendToRenderer('wellness:trigger-greeting');
+  });
+  ipcMain.on('wellness:test-hydration', () => {
+    sendToRenderer('wellness:trigger-hydration');
+  });
+
+  // Notch HUD Message IPC (Vayli Message feature)
+  notchMessageFile = path.join(userData, 'notch_message.json');
+  try {
+    if (fs.existsSync(notchMessageFile)) {
+      notchMessage = { ...notchMessage, ...JSON.parse(fs.readFileSync(notchMessageFile, 'utf8')) };
+    }
+  } catch (err) { }
+
+  let notchMessageWriteTimer = null;
+  function persistNotchMessageAsync() {
+    if (notchMessageWriteTimer) clearTimeout(notchMessageWriteTimer);
+    notchMessageWriteTimer = setTimeout(() => {
+      if (notchMessageFile) {
+        fs.promises.writeFile(notchMessageFile, JSON.stringify(notchMessage, null, 2), 'utf8')
+          .catch(err => console.warn('[MeNotch] Async notch message write failed:', err.message));
+      }
+      notchMessageWriteTimer = null;
+    }, 120);
+  }
+
+  ipcMain.handle('notch-message:get', () => notchMessage);
+  ipcMain.handle('notch-message:set', (_e, newMsg) => {
+    notchMessage = { ...notchMessage, ...newMsg };
+    persistNotchMessageAsync();
+    sendToRenderer('notch-message:updated', notchMessage);
+    if (settingsWindow && !settingsWindow.isDestroyed() && settingsWindow.webContents && !settingsWindow.webContents.isDestroyed()) {
+      settingsWindow.webContents.send('notch-message:updated', notchMessage);
+    }
+    return notchMessage;
+  });
+  ipcMain.on('notch:set-mode', (_e, mode, opts) => {
+    const isToast = ['message', 'copied', 'screenshot', 'device', 'volume', 'chai'].includes(mode);
+    isToastActive = isToast;
+    if (mode === 'timer') isTimerActive = true;
+    else if (mode === 'resting' || mode === 'music') isTimerActive = false;
+    if (isToast) {
+      if (toastClearTimer) clearTimeout(toastClearTimer);
+      const dur = (opts && opts.duration) ? opts.duration : 4500;
+      toastClearTimer = setTimeout(() => {
+        isToastActive = false;
+        toastClearTimer = null;
+      }, dur + 600);
+    }
+    sendToRenderer('notch:set-mode', mode, opts);
+  });
+
+  ipcMain.on('toast:state', (_e, active) => {
+    isToastActive = Boolean(active);
+    if (!isToastActive && toastClearTimer) {
+      clearTimeout(toastClearTimer);
+      toastClearTimer = null;
+    }
+  });
+
+  // System Monitor IPC
+  ipcMain.handle('system:get', () => systemMonitor.getMetrics());
+
+  // Notes & Checklist IPC
+  ipcMain.handle('notes:get', () => notesManager.getNotes());
+  ipcMain.handle('notes:save', (_e, content) => notesManager.updateNoteContent(content));
+  ipcMain.handle('checklist:add', (_e, text) => notesManager.addChecklistItem(text));
+  ipcMain.handle('checklist:toggle', (_e, id) => notesManager.toggleChecklistItem(id));
+  ipcMain.handle('checklist:delete', (_e, id) => notesManager.deleteChecklistItem(id));
+
+  // Quick Links IPC
+  ipcMain.handle('links:get', () => linksManager.getLinks());
+  ipcMain.handle('links:add', (_e, { title, url, icon }) => linksManager.addLink(title, url, icon));
+  ipcMain.handle('links:delete', (_e, id) => linksManager.deleteLink(id));
+  ipcMain.handle('links:open', (_e, url) => linksManager.openUrl(url));
+  ipcMain.handle('links:search', (_e, { engine, query }) => linksManager.searchWeb(engine, query));
+
+  // Spotlight System App Launcher IPC (Hardened against command injection & scheme exploits)
+  ipcMain.handle('system:launch-app', (_e, target) => {
+    if (!target || typeof target !== 'string') return false;
+    const cleanTarget = target.trim();
+    // Disallow dangerous shell metacharacters
+    if (/[&|;`^$><"']/.test(cleanTarget)) return false;
+    try {
+      if (/^https?:\/\//i.test(cleanTarget) || /^mailto:/i.test(cleanTarget)) {
+        shell.openExternal(cleanTarget).catch(() => { });
+        return true;
+      }
+      if (cleanTarget.includes('\\') || cleanTarget.includes('/')) {
+        shell.openPath(cleanTarget).catch(() => { });
+        return true;
+      }
+      const { spawn } = require('child_process');
+      const child = spawn('cmd.exe', ['/c', 'start', '""', cleanTarget], {
+        windowsHide: true,
+        detached: true,
+        stdio: 'ignore'
+      });
+      child.unref();
+      return true;
+    } catch (err) {
+      return false;
+    }
+  });
+
+  // Windows Hardware Controls & Quick Settings IPC (100% Genuine OS Integration)
+  ipcMain.handle('system:set-brightness', (_e, pct) => {
+    const val = Math.max(0, Math.min(100, Math.round(Number(pct) || 70)));
+    if (mediaController) {
+      mediaController.setBrightness(val);
+      return true;
+    }
+    const { exec } = require('child_process');
+    const psCmd = `Invoke-CimMethod -InputObject (Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods) -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]1; Brightness = [byte]${val} }`;
+    exec(`powershell -NoProfile -NonInteractive -Command "${psCmd}"`, { timeout: 2000 }, () => { });
+    return true;
+  });
+
+  ipcMain.handle('system:get-brightness', async () => {
+    if (mediaController) {
+      try {
+        return await mediaController.getBrightness();
+      } catch (err) { }
+    }
+    return 67;
+  });
+
+  ipcMain.handle('system:get-net-state', async () => {
+    if (mediaController) {
+      try {
+        return await mediaController.getNetState();
+      } catch (err) { }
+    }
+    return { wifi: { on: true, ssid: '' }, bt: { on: true, devices: [] } };
+  });
+
+  ipcMain.handle('system:set-radio', async (_e, payload) => {
+    const kind = typeof payload === 'string' ? payload : payload?.kind;
+    const on = typeof payload === 'object' ? payload?.on : true;
+    if (mediaController && kind) {
+      mediaController.setRadio(kind, Boolean(on));
+      return true;
+    }
+    return false;
+  });
+
+  ipcMain.handle('system:get-power-plan', async () => {
+    if (mediaController && typeof mediaController.getPowerPlan === 'function') {
+      try {
+        const res = await mediaController.getPowerPlan();
+        if (res && res.mode) return res.mode;
+      } catch (_) { }
+    }
+    return 'balanced';
+  });
+
+  ipcMain.handle('system:set-power-plan', async (_e, mode) => {
+    const targetMode = String(mode || 'balanced').toLowerCase();
+    if (mediaController && typeof mediaController.setPowerPlan === 'function') {
+      try {
+        const res = await mediaController.setPowerPlan(targetMode);
+        if (res) return res;
+      } catch (_) { }
+    }
+    return { success: false, mode: targetMode };
+  });
+
+  let isNightLightActive = false;
+  let isFocusDndActive = false;
+
+  ipcMain.handle('system:get-nightlight-state', async () => {
+    if (mediaController && typeof mediaController.getNightLightStatus === 'function') {
+      try {
+        const res = await mediaController.getNightLightStatus();
+        if (res && typeof res.active === 'boolean') {
+          isNightLightActive = res.active;
+        }
+      } catch (_) { }
+    }
+    return isNightLightActive;
+  });
+
+  ipcMain.handle('system:toggle-nightlight', async (_e, requestedState) => {
+    let stateArg = 'toggle';
+    if (typeof requestedState === 'boolean') {
+      stateArg = requestedState ? 'on' : 'off';
+    }
+    if (mediaController && typeof mediaController.setNightLightStatus === 'function') {
+      try {
+        const res = await mediaController.setNightLightStatus(stateArg);
+        if (res && typeof res.active === 'boolean') {
+          isNightLightActive = res.active;
+          return { active: isNightLightActive };
+        }
+      } catch (_) { }
+    }
+    isNightLightActive = typeof requestedState === 'boolean' ? requestedState : !isNightLightActive;
+    return { active: isNightLightActive };
+  });
+
+  ipcMain.handle('system:get-focus-state', () => {
+    const timerState = timerManager ? timerManager.getState() : null;
+    return {
+      active: isFocusDndActive || Boolean(timerState?.focus?.running),
+      remaining: timerState?.focus?.remaining || 0,
+      dnd: isFocusDndActive
+    };
+  });
+
+  ipcMain.handle('system:toggle-focus', async (_e, requestedState) => {
+    isFocusDndActive = typeof requestedState === 'boolean' ? requestedState : !isFocusDndActive;
+    const toastVal = isFocusDndActive ? 0 : 1; // 0 disables toast popups = DND ON
+    exec('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings" /v NOC_GLOBAL_SETTING_TOASTS_ENABLED /t REG_DWORD /d ' + toastVal + ' /f', { timeout: 1500 }, () => { });
+
+    if (timerManager) {
+      if (isFocusDndActive) {
+        timerManager.startFocus(25);
+      } else {
+        timerManager.pauseFocus();
+      }
+    }
+    return {
+      active: isFocusDndActive,
+      remaining: timerManager ? timerManager.getState().focus.remaining : 0
+    };
+  });
+
+  ipcMain.handle('system:open-quick-setting', (_e, target) => {
+    const uriMap = {
+      wifi: 'ms-settings:network-wifi',
+      bluetooth: 'ms-settings:bluetooth',
+      nightlight: 'ms-settings:nightlight',
+      focus: 'ms-settings:quiethours',
+      battery: 'ms-settings:powersleep',
+      camera: 'microsoft.windows.camera:'
+    };
+    const uri = uriMap[target] || target;
+    if (uri && (uri.startsWith('ms-settings:') || uri.startsWith('microsoft.windows.camera:'))) {
+      shell.openExternal(uri).catch(() => { });
+      return true;
+    }
+    return false;
+  });
+
+  // Weather IPC
+  ipcMain.handle('weather:get', (_e, query) => weatherClient.getWeather(query));
+  ipcMain.handle('weather:cities', () => weatherClient.getCities());
+  ipcMain.handle('weather:search-city', (_e, name, count) => weatherClient.searchCity(name, count));
+  ipcMain.handle('weather:detect-location', (_e, forceRefresh) => weatherClient.detectUserLocation(forceRefresh));
+  ipcMain.handle('weather:set-device-coords', (_e, coords) => {
+    if (weatherClient && coords && coords.lat && coords.lon) {
+      weatherClient.setDeviceCoordinates(coords.lat, coords.lon);
+      return true;
+    }
+    return false;
+  });
+
+  // Converter IPC
+  ipcMain.handle('convert:currency', (_e, { amount, from, to }) => converterEngine.convertCurrency(amount, from, to));
+  ipcMain.handle('convert:length', (_e, { val, from, to }) => converterEngine.convertLength(val, from, to));
+  ipcMain.handle('convert:weight', (_e, { val, from, to }) => converterEngine.convertWeight(val, from, to));
+  ipcMain.handle('convert:temp', (_e, { val, from, to }) => converterEngine.convertTemp(val, from, to));
+  ipcMain.handle('convert:recent', () => converterEngine.getRecent());
+
+  // Clipboard IPC
+  ipcMain.handle('clipboard:get', () => clipboardManager.getHistory());
+  ipcMain.handle('clipboard:copy', (_e, id) => clipboardManager.copy(id));
+  ipcMain.handle('clipboard:copy-raw', (_e, text, dataUrl) => {
+    clipboardManager.copyRaw(text, dataUrl);
+    return true;
+  });
+  ipcMain.handle('clipboard:pin', (_e, id) => clipboardManager.togglePin(id));
+  ipcMain.handle('clipboard:delete', (_e, id) => clipboardManager.deleteItem(id));
+  ipcMain.handle('clipboard:clear', () => clipboardManager.clear());
+
+  // Shelf IPC
+  ipcMain.handle('shelf:get', () => fileShelf.getFiles());
+  ipcMain.handle('shelf:get-shelves', () => fileShelf.getShelves());
+  ipcMain.handle('shelf:create-shelf', (_e, name) => fileShelf.createShelf(name));
+  ipcMain.handle('shelf:remove-shelf', (_e, id) => fileShelf.removeShelf(id));
+  ipcMain.handle('shelf:add', (_e, paths, shelfId) => fileShelf.addFiles(paths, shelfId));
+  ipcMain.handle('shelf:remove', (_e, id) => fileShelf.removeFile(id));
+  ipcMain.handle('shelf:remove-many', (_e, ids) => fileShelf.removeFiles(ids));
+  ipcMain.on('shelf:start-drag', (event, filePaths) => {
+    try {
+      const validPaths = (Array.isArray(filePaths) ? filePaths : [filePaths])
+        .filter(p => typeof p === 'string' && p.length > 0 && fs.existsSync(p));
+      if (validPaths.length === 0) return;
+
+      let dragIcon = null;
+      const firstPath = validPaths[0];
+      try {
+        const ext = path.extname(firstPath).toLowerCase();
+        if (['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif', '.ico'].includes(ext)) {
+          const thumb = nativeImage.createFromPath(firstPath);
+          if (!thumb.isEmpty()) dragIcon = thumb.resize({ width: 48, height: 48, quality: 'good' });
+        }
+      } catch { }
+
+      if (!dragIcon || dragIcon.isEmpty()) {
+        const brandIconPath = path.join(__dirname, 'assets', 'brand', 'mark-128.png');
+        if (fs.existsSync(brandIconPath)) {
+          dragIcon = nativeImage.createFromPath(brandIconPath).resize({ width: 32, height: 32 });
+        } else {
+          dragIcon = nativeImage.createEmpty();
+        }
+      }
+
+      if (validPaths.length > 1) {
+        event.sender.startDrag({ files: validPaths, icon: dragIcon });
+      } else {
+        event.sender.startDrag({ file: validPaths[0], icon: dragIcon });
+      }
+    } catch (e) {
+      console.warn('[shelf:start-drag] error:', e.message);
+    }
+  });
+  ipcMain.handle('shelf:open', (_e, id) => fileShelf.openFile(id));
+  ipcMain.handle('shelf:show', (_e, id) => fileShelf.showInFolder(id));
+  ipcMain.handle('shelf:clear', (_e, shelfId) => fileShelf.clear(shelfId));
+  ipcMain.handle('shelf:pick-files', async (_e, shelfId) => {
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Choose Files to Stage on File Shelf',
+        buttonLabel: 'Stage to Shelf',
+        properties: ['openFile', 'multiSelections']
+      });
+      if (!result.canceled && result.filePaths && result.filePaths.length > 0) {
+        return fileShelf.addFiles(result.filePaths, shelfId);
+      }
+    } catch (e) {
+      console.warn('[shelf:pick-files] error:', e.message);
+    }
+    return fileShelf.getFiles();
+  });
+  ipcMain.handle('taskbar:pick-custom-app', async () => {
+    try {
+      const parentWin = (settingsWindow && !settingsWindow.isDestroyed()) ? settingsWindow : mainWindow;
+      const result = await dialog.showOpenDialog(parentWin, {
+        title: 'Choose Application or Shortcut to Pin',
+        buttonLabel: 'Pin App',
+        filters: [
+          { name: 'Applications & Shortcuts', extensions: ['exe', 'lnk', 'bat', 'cmd'] },
+          { name: 'All Files', extensions: ['*'] }
+        ],
+        properties: ['openFile']
+      });
+      if (result.canceled || !result.filePaths || !result.filePaths.length) {
+        return { canceled: true };
+      }
+      const chosenPath = result.filePaths[0];
+      const baseTitle = path.basename(chosenPath, path.extname(chosenPath)).replace(/[-_]+/g, ' ').trim();
+      let iconData = '';
+      try {
+        const iconImg = await app.getFileIcon(chosenPath, { size: 'large' });
+        if (iconImg && !iconImg.isEmpty()) {
+          iconData = iconImg.toDataURL();
+        }
+      } catch (_) { }
+      return { canceled: false, path: chosenPath, title: baseTitle || 'Custom App', iconData };
+    } catch (e) {
+      return { canceled: true, error: e.message };
+    }
+  });
+  ipcMain.handle('taskbar:pick-custom-icon', async () => {
+    try {
+      const parentWin = (settingsWindow && !settingsWindow.isDestroyed()) ? settingsWindow : mainWindow;
+      const result = await dialog.showOpenDialog(parentWin, {
+        title: 'Choose Custom App Icon Image',
+        buttonLabel: 'Use Icon',
+        filters: [
+          { name: 'Images & Icons', extensions: ['png', 'svg', 'jpg', 'jpeg', 'webp', 'ico'] }
+        ],
+        properties: ['openFile']
+      });
+      if (result.canceled || !result.filePaths || !result.filePaths.length) {
+        return { canceled: true };
+      }
+      const chosenPath = result.filePaths[0];
+      let iconData = '';
+      if (chosenPath.toLowerCase().endsWith('.svg')) {
+        const svgRaw = fs.readFileSync(chosenPath, 'utf8');
+        iconData = `data:image/svg+xml;base64,${Buffer.from(svgRaw, 'utf8').toString('base64')}`;
+      } else {
+        const img = nativeImage.createFromPath(chosenPath);
+        if (img && !img.isEmpty()) {
+          iconData = img.resize({ width: 64, height: 64 }).toDataURL();
+        }
+      }
+      if (!iconData) return { canceled: true };
+      return { canceled: false, iconData };
+    } catch (e) {
+      return { canceled: true, error: e.message };
+    }
+  });
+  ipcMain.handle('shelf:paste-clipboard', async (_e, shelfId) => {
+    try {
+      const img = clipboard.readImage();
+      if (img && !img.isEmpty()) {
+        const pngBuf = img.toPNG();
+        const stamp = Date.now();
+        const dest = path.join(fileShelf.shelfDir, `Pasted_Image_${stamp}.png`);
+        fs.writeFileSync(dest, pngBuf);
+        return fileShelf.addFiles([dest], shelfId);
+      }
+      const rawText = clipboard.readText();
+      if (rawText && rawText.trim()) {
+        const trimmed = rawText.trim();
+        if (fs.existsSync(trimmed)) {
+          return fileShelf.addFiles([trimmed], shelfId);
+        }
+        const stamp = Date.now();
+        const dest = path.join(fileShelf.shelfDir, `Pasted_Snippet_${stamp}.txt`);
+        fs.writeFileSync(dest, trimmed, 'utf8');
+        return fileShelf.addFiles([dest], shelfId);
+      }
+    } catch (e) {
+      console.warn('[shelf:paste-clipboard] error:', e.message);
+    }
+    return fileShelf.getFiles();
+  });
+  ipcMain.handle('shelf:load-sample-vayli', () => {
+    const assetsDir = path.join(__dirname, 'assets');
+    return fileShelf.addSampleVayliFiles(assetsDir);
+  });
+
+  // Drop IPC with in-memory caching to prevent synchronous QR re-generation on every tab click
+  let cachedDropPayload = null;
+  ipcMain.handle('drop:info', async () => {
+    const url = dropServer.getUploadUrl();
+    if (cachedDropPayload && cachedDropPayload.url === url && cachedDropPayload.qrCode) {
+      return cachedDropPayload;
+    }
+    let qrDataUrl = '';
+    try {
+      qrDataUrl = await QRCode.toDataURL(url, {
+        margin: 1,
+        color: { dark: '#000000', light: '#ffffff' },
+        width: 140
+      });
+    } catch (e) {
+      console.warn('[QRCode] Failed to generate QR:', e.message);
+    }
+    cachedDropPayload = {
+      ip: dropServer.ip,
+      port: dropServer.port,
+      url: url,
+      qrCode: qrDataUrl
+    };
+    return cachedDropPayload;
+  });
+
+  // AI Monitor IPC
+  ipcMain.handle('ai:status', () => aiMonitor.getStatus());
+  ipcMain.handle('ai:permission-respond', (_e, { id, decision }) => aiMonitor.respondToPermission(id, decision));
+  ipcMain.handle('ai:reply', (_e, { sessionId, replyText }) => aiMonitor.answerReply(sessionId, replyText));
+  ipcMain.handle('ai:launch-cli', async (_e, { cli, prompt, openApp }) => {
+    try {
+      const { spawn } = require('child_process');
+      const target = String(cli || 'antigravity').toLowerCase();
+
+      if (target.includes('chatgpt') || target.includes('gpt')) {
+        if (prompt && prompt.trim()) {
+          const chatUrl = `https://chatgpt.com/?q=${encodeURIComponent(prompt.trim())}`;
+          shell.openExternal(chatUrl).catch(() => { });
+        } else {
+          shell.openExternal('chatgpt://').catch(() => {
+            shell.openExternal('https://chatgpt.com').catch(() => { });
+          });
+        }
+        return { ok: true, target: 'chatgpt' };
+      }
+
+      const cmd = target.includes('claude') ? 'claude' : 'agy';
+      const promptText = String(prompt || '').trim();
+
+      // Secure execution via Base64 UTF-16LE encoded PowerShell script:
+      // Completely immune to command injection, shell metacharacter breakout (&, |, ^, %), and argument tampering.
+      const escapedPrompt = promptText.replace(/'/g, "''");
+      const psScript = [
+        `$host.UI.RawUI.WindowTitle = 'MeNotch - ${cmd.toUpperCase()}';`,
+        `$p = '${escapedPrompt}';`,
+        `if ($p -ne '') { & ${cmd} $p } else { & ${cmd} }`
+      ].join('\n');
+
+      const encodedCommand = Buffer.from(psScript, 'utf16le').toString('base64');
+      const child = spawn('cmd.exe', ['/c', 'start', `MeNotch - ${cmd.toUpperCase()}`, 'powershell.exe', '-NoExit', '-EncodedCommand', encodedCommand], {
+        windowsHide: false,
+        detached: true,
+        stdio: 'ignore'
+      });
+      child.unref();
+
+      return { ok: true, target: cmd };
+    } catch (e) {
+      console.warn('[AIMonitor] Launch error:', e.message);
+      return { ok: false, error: e.message };
+    }
+  });
+
+  // Timer IPC
+  ipcMain.handle('timer:state', () => timerManager.getState());
+  ipcMain.handle('timer:focus-start', (_e, mins) => {
+    isTimerActive = true;
+    return timerManager.startFocus(mins);
+  });
+  ipcMain.handle('timer:focus-pause', () => {
+    isTimerActive = false;
+    return timerManager.pauseFocus();
+  });
+  ipcMain.handle('timer:focus-reset', (_e, mins) => {
+    isTimerActive = false;
+    return timerManager.resetFocus(mins);
+  });
+  ipcMain.handle('timer:stopwatch-start', () => timerManager.startStopwatch());
+  ipcMain.handle('timer:stopwatch-pause', () => timerManager.pauseStopwatch());
+  ipcMain.handle('timer:stopwatch-reset', () => timerManager.resetStopwatch());
+
+  // Calendar IPC (Vayli Calendar Tool)
+  ipcMain.handle('calendar:get', () => calendarManager.getEvents());
+  ipcMain.handle('calendar:add', (_e, { title, date, time, tag }) => calendarManager.addEvent(title, date, time, tag));
+  ipcMain.handle('calendar:delete', (_e, id) => calendarManager.deleteEvent(id));
+
+  // Native Desktop Notification IPC (Reminders: Notch + Windows)
+  ipcMain.handle('system:notify', (_e, options) => {
+    try {
+      if (Notification.isSupported()) {
+        const notif = new Notification({
+          title: options?.title || 'MeNotch',
+          body: options?.body || '',
+          silent: false
+        });
+        notif.show();
+      }
+    } catch (err) {
+      console.warn('[Main] Notification error:', err.message);
+    }
+    isNotificationActive = true;
+    if (notificationClearTimer) clearTimeout(notificationClearTimer);
+    notificationClearTimer = setTimeout(() => {
+      isNotificationActive = false;
+      notificationClearTimer = null;
+    }, 6000);
+    sendToRenderer('system:incoming-notification', {
+      app: options?.app || 'MeNotch',
+      title: options?.title || 'Notification',
+      body: options?.body || '',
+      time: new Date().toISOString()
+    });
+    return true;
+  });
+
+  ipcMain.on('notification:state', (_e, active, width, height) => {
+    const nextActive = Boolean(active);
+    const nextW = width ? Number(width) : null;
+    const nextH = height ? Number(height) : null;
+    const changed = (nextActive !== isNotificationActive) || (nextW !== currentNotificationW);
+    isNotificationActive = nextActive;
+    currentNotificationW = nextW;
+    currentNotificationH = nextH;
+    if (!isNotificationActive && notificationClearTimer) {
+      clearTimeout(notificationClearTimer);
+      notificationClearTimer = null;
+    }
+    if (changed && !isExpanded && mainWindow && !mainWindow.isDestroyed()) {
+      cachedWindowBounds = getBounds(false);
+      setMainBoundsIfChanged(cachedWindowBounds);
+    }
+  });
+
+  ipcMain.on('notification:dismiss', () => {
+    isNotificationActive = false;
+    currentNotificationW = null;
+    currentNotificationH = null;
+    if (notificationClearTimer) {
+      clearTimeout(notificationClearTimer);
+      notificationClearTimer = null;
+    }
+    if (!isExpanded && !isRetracting && mainWindow && !mainWindow.isDestroyed()) {
+      cachedWindowBounds = getBounds(false);
+      setMainBoundsIfChanged(cachedWindowBounds);
+    }
+    if (appSettings.visibility === 'hidden') {
+      sendToRenderer('notch:hidden-revealed', false);
+    }
+  });
+
+  ipcMain.handle('notifications:get', async () => {
+    return (await notificationWatcher?.getActiveNotifications()) || [];
+  });
+
+  ipcMain.handle('notifications:send-test', async () => {
+    const testNotif = {
+      id: Date.now(),
+      app: 'Windows System',
+      title: 'System Notification Active',
+      body: 'MeNotch is listening to all Windows Action Center alerts in real time.',
+      time: new Date().toISOString()
+    };
+    sendToRenderer('system:incoming-notification', testNotif);
+    return testNotif;
+  });
+
+  ipcMain.handle('notifications:clear-all', () => {
+    notificationWatcher?.clearAllNotifications();
+    return true;
+  });
+
+  ipcMain.handle('notifications:remove', (_e, id) => {
+    notificationWatcher?.removeNotification(id);
+    return true;
+  });
+
+  // Universal Browser Download Tracking IPC
+  ipcMain.on('download:state', (_e, active) => {
+    isDownloadActive = Boolean(active);
+    if (!isDownloadActive && downloadClearTimer) {
+      clearTimeout(downloadClearTimer);
+      downloadClearTimer = null;
+    }
+    if (!isDownloadActive && appSettings.visibility === 'hidden') {
+      sendToRenderer('notch:hidden-revealed', false);
+    }
+  });
+
+  ipcMain.handle('download:open-folder', () => {
+    if (downloadWatcher && downloadWatcher.downloadsDir) {
+      shell.openPath(downloadWatcher.downloadsDir);
+      return true;
+    }
+    return false;
+  });
+
+  // World Clock IPC (Vayli Clock Tool)
+  ipcMain.handle('clocks:get', () => worldClockManager.getClocks());
+
+  // Screen Time IPC (Vayli Screen Time Tool)
+  ipcMain.handle('screentime:get', () => screenTimeTracker.getStats());
+
+  // File Converter IPC (Vayli File Converter Tool)
+  ipcMain.handle('file-convert:image', async (_e, { sourcePath, options }) => {
+    return fileConverter.convertImage(sourcePath, options);
+  });
+
+  // Specialist Metrics IPC (Vayli Analytics & Revenue Tools)
+  ipcMain.handle('specialist:get', () => analyticsRevenueManager.getData());
+
+  // Lyrics IPC (TwoCode LRCLIB + NetEase Synced Lyrics Engine)
+  ipcMain.handle('lyrics:get', (_e, query) => lyricsManager.getLyrics(query));
+  ipcMain.handle('lyrics:current', (_e, { lines, positionMs }) => lyricsManager.getCurrentLine(lines, positionMs));
+
+  // Media Controls IPC (GSMTC & Spotify Windows Integration)
+  ipcMain.handle('media:play', () => { mediaController?.play(); return true; });
+  ipcMain.handle('media:pause', () => { mediaController?.pause(); return true; });
+  ipcMain.handle('media:toggle', () => { mediaController?.toggle(); return true; });
+  ipcMain.handle('media:next', () => { mediaController?.next(); return true; });
+  ipcMain.handle('media:previous', () => { mediaController?.previous(); return true; });
+  ipcMain.handle('media:seek', (_e, posMs) => { mediaController?.seek(posMs); return true; });
+  ipcMain.handle('media:volume', (_e, vol) => { mediaController?.setVolume(vol); return true; });
+  ipcMain.handle('media:mute', () => { mediaController?.toggleMute(); return true; });
+  ipcMain.handle('media:get-volume', () => mediaController?.currentVolume || { level: 50, muted: false });
+  ipcMain.handle('audio:get-devices', () => {
+    mediaController?.getAudioDevices();
+    return mediaController?.audioDevices || { defaultId: '', devices: [] };
+  });
+  ipcMain.handle('audio:set-device', (_e, id) => {
+    mediaController?.setAudioDevice(id);
+    return true;
+  });
+  ipcMain.handle('audio:set-device-volume', (_e, flow, id, vol) => {
+    mediaController?.setDeviceVolume(flow, id, vol);
+    return true;
+  });
+  ipcMain.handle('audio:set-device-mute', (_e, flow, id, mute) => {
+    mediaController?.setDeviceMute(flow, id, mute);
+    return true;
+  });
+
+  // Lifetime Founder License IPC (100% Unlocked - No Subscription Model)
+  ipcMain.handle('license:get', () => ({
+    pro: { on: false, allowed: true, founder: true, bought: true },
+    locked: [],
+    apps: ['focus', 'tray', 'clips', 'note', 'spotify', 'outfits', 'guard', 'styles', 'ai', 'lyrics', 'buddy']
+  }));
+
+  // Privacy & Storage Real Disk Telemetry + Clear IPC
+  function getPathSizeBytes(targetPath) {
+    try {
+      if (!targetPath || !fs.existsSync(targetPath)) return 0;
+      const st = fs.statSync(targetPath);
+      if (!st.isDirectory()) return st.size || 0;
+      let total = 0;
+      for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+        total += getPathSizeBytes(path.join(targetPath, entry.name));
+      }
+      return total;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  ipcMain.handle('privacy:get-storage-stats', () => {
+    const ud = app.getPath('userData');
+    return {
+      clipboard: getPathSizeBytes(path.join(ud, 'clipboard_history.json')),
+      shelf: getPathSizeBytes(path.join(ud, 'shelf_manifest.json')) + getPathSizeBytes(path.join(ud, 'shelf')),
+      notes: getPathSizeBytes(path.join(ud, 'notes.json')),
+      screentime: getPathSizeBytes(path.join(ud, 'screen_time.json')),
+      calendar: getPathSizeBytes(path.join(ud, 'calendar_events.json')),
+      weather: getPathSizeBytes(path.join(ud, 'weather_coords_cache.json')),
+      lyrics: getPathSizeBytes(path.join(ud, 'lyrics')),
+      timers: getPathSizeBytes(path.join(ud, 'focus-guard-config.json')),
+      settings: getPathSizeBytes(path.join(ud, 'notch_settings.json')) + getPathSizeBytes(path.join(ud, 'pet_state.json'))
+    };
+  });
+
+  ipcMain.handle('privacy:clear-store', (_e, store) => {
+    const ud = app.getPath('userData');
+    try {
+      switch (store) {
+        case 'clipboard':
+          clipboardManager?.clear();
+          break;
+        case 'shelf':
+          fileShelf?.clear();
+          break;
+        case 'screentime':
+          if (screenTimeTracker) {
+            screenTimeTracker.apps = [];
+            screenTimeTracker.historyDays = { Mon: 0, Tue: 0, Wed: 0, Thu: 0, Fri: 0, Sat: 0, Sun: 0 };
+            if (typeof screenTimeTracker.save === 'function') screenTimeTracker.save();
+          }
+          try { if (fs.existsSync(path.join(ud, 'screen_time.json'))) fs.unlinkSync(path.join(ud, 'screen_time.json')); } catch (_) {}
+          break;
+        case 'calendar':
+          if (calendarManager) {
+            calendarManager.events = [];
+            if (typeof calendarManager.save === 'function') calendarManager.save();
+          }
+          break;
+        case 'notes':
+          if (notesManager && typeof notesManager.updateNoteContent === 'function') {
+            notesManager.updateNoteContent('');
+          }
+          break;
+        case 'lyrics':
+          if (lyricsManager) {
+            lyricsManager.memory?.clear?.();
+            try { fs.rmSync(path.join(ud, 'lyrics'), { recursive: true, force: true }); } catch (_) {}
+            try { fs.mkdirSync(path.join(ud, 'lyrics'), { recursive: true }); } catch (_) {}
+          }
+          break;
+        case 'weather':
+          try { if (fs.existsSync(path.join(ud, 'weather_coords_cache.json'))) fs.unlinkSync(path.join(ud, 'weather_coords_cache.json')); } catch (_) {}
+          break;
+        case 'timers':
+          try { if (fs.existsSync(path.join(ud, 'focus-guard-config.json'))) fs.unlinkSync(path.join(ud, 'focus-guard-config.json')); } catch (_) {}
+          break;
+        default:
+          return { ok: false };
+      }
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err?.message || 'clear failed' };
+    }
+  });
+});
+
+app.on('will-quit', () => {
+  try { flushSettingsSync?.(); } catch (_) {}
+  globalShortcut.unregisterAll();
+  resourceManager?.destroy?.();
+  screenTimeTracker?.destroy?.();
+  taskbarManager?.destroy();
+  clipboardManager?.stop();
+  dropServer?.stop();
+  aiMonitor?.stop();
+  systemMonitor?.stop();
+  mediaController?.stop();
+  notificationWatcher?.stop();
+  downloadWatcher?.stop();
+  buddyManager?.destroy();
+  focusGuard?.destroy();
+});
+
+app.on('render-process-gone', (_event, contents, details) => {
+  logExit(`render-process-gone: reason=${details.reason}, code=${details.exitCode}`);
+  console.warn('[MeNotch] Renderer process gone:', details.reason, details.exitCode);
+  if (isAppQuitting) return;
+  setTimeout(() => {
+    if (!isAppQuitting) {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        console.log('[MeNotch] Re-creating main window after render process crash...');
+        createWindow();
+      } else {
+        console.log('[MeNotch] Auto-reloading renderer layer...');
+        try {
+          mainWindow.webContents.reload();
+        } catch (e) {
+          console.warn('[MeNotch] Reload failed, re-creating window:', e.message);
+          createWindow();
+        }
+      }
+    }
+  }, 1000);
+});
+
+app.on('before-quit', () => {
+  isAppQuitting = true;
+  try { flushSettingsSync?.(); } catch (_) {}
+  taskbarManager?.restoreNativeTaskbar();
+});
+
+app.on('child-process-gone', (_event, details) => {
+  console.warn('[MeNotch] Child process gone:', details.type, details.reason, details.exitCode);
+});
+
+app.on('window-all-closed', () => {
+  if (isAppQuitting) {
+    app.quit();
+  } else {
+    // Keep app alive in tray and resurrect notch window if closed unexpectedly
+    console.log('[MeNotch] All windows closed, resurrecting notch window...');
+    createWindow();
+  }
+});
+
+// Power Monitor lifecycle handlers for Windows sleep, modern standby (S0), lock/unlock & battery saving
+powerMonitor.on('suspend', () => {
+  logExit('System entered sleep/suspend');
+  isScreenLocked = true;
+  if (taskbarManager) taskbarManager.isScreenLocked = true;
+  try {
+    systemMonitor?.pause?.();
+    clipboardManager?.stop?.();
+    screenTimeTracker?.save?.();
+    sendToRenderer('notch:idle-state', true);
+    resourceManager?.trimAllProcesses(true);
+  } catch (_) { }
+});
+
+powerMonitor.on('resume', () => {
+  logExit('System resumed from sleep');
+  isScreenLocked = false;
+  if (taskbarManager) taskbarManager.isScreenLocked = false;
+  setTimeout(() => {
+    try { clipboardManager?.start?.(); } catch (_) { }
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createWindow();
+    } else {
+      positionWindow();
+      if (!mainWindow.isVisible()) mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      resourceManager?.warmingUp();
+      sendToRenderer('system:power-resumed', { source: 'resume' });
+      taskbarManager?.broadcast?.('system:power-resumed', { source: 'resume' });
+    }
+  }, 1200);
+});
+
+powerMonitor.on('lock-screen', () => {
+  isScreenLocked = true;
+  if (taskbarManager) taskbarManager.isScreenLocked = true;
+  try {
+    if (isExpanded) collapseWindow(false);
+    systemMonitor?.pause?.();
+    clipboardManager?.stop?.();
+    screenTimeTracker?.save?.();
+    sendToRenderer('notch:idle-state', true);
+    resourceManager?.trimAllProcesses(false);
+  } catch (_) { }
+});
+
+powerMonitor.on('unlock-screen', () => {
+  isScreenLocked = false;
+  if (taskbarManager) taskbarManager.isScreenLocked = false;
+  setTimeout(() => {
+    try { clipboardManager?.start?.(); } catch (_) { }
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createWindow();
+    } else {
+      positionWindow();
+      if (!mainWindow.isVisible()) mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      resourceManager?.warmingUp();
+    }
+  }, 400);
+});
+
+powerMonitor.on('on-battery', () => {
+  isOnBatteryPower = true;
+  try {
+    resourceManager?.setBatteryMode?.(true);
+    clipboardManager?.setPollInterval?.(3000);
+  } catch (_) { }
+});
+
+powerMonitor.on('on-ac', () => {
+  isOnBatteryPower = false;
+  try {
+    resourceManager?.setBatteryMode?.(false);
+    clipboardManager?.setPollInterval?.(1500);
+  } catch (_) { }
+});

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <!-- Hat Cone Gradient with 3D cylindrical lighting -->
+    <linearGradient id="partyConeGrad" x1="16" y1="20" x2="48" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="35%" stop-color="#0284c7" />
+      <stop offset="65%" stop-color="#f43f5e" />
+      <stop offset="100%" stop-color="#e11d48" />
+    </linearGradient>
+    <linearGradient id="partyStripeYellow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="100%" stop-color="#f59e0b" />
+    </linearGradient>
+    <linearGradient id="partyPomPomGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="50%" stop-color="#f59e0b" />
+      <stop offset="100%" stop-color="#d97706" />
+    </linearGradient>
+    <filter id="partyDropShadow" x="-10%" y="-10%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="2.5" stdDeviation="2" flood-color="#000000" flood-opacity="0.5" />
+    </filter>
+  </defs>
+
+  <g filter="url(#partyDropShadow)">
+    <!-- Main Cone Body (Tilted 8 degrees) -->
+    <path d="M 32 8 L 49 50 C 49 50 34 54 15 50 Z" fill="url(#partyConeGrad)" />
+
+    <!-- Festive Pattern Stripes -->
+    <!-- Yellow Zigzag / Stripe 1 -->
+    <path d="M 29 18 L 35 18 L 38 26 L 26 26 Z" fill="url(#partyStripeYellow)" />
+    <!-- Cyan Stripe 2 -->
+    <path d="M 24 31 L 41 31 L 43 38 L 21 38 Z" fill="#38bdf8" />
+    <!-- Gold Polka Dots -->
+    <circle cx="28" cy="44" r="2.2" fill="#fef08a" />
+    <circle cx="36" cy="44" r="2.2" fill="#fef08a" />
+    <circle cx="43" cy="45" r="1.8" fill="#fef08a" />
+
+    <!-- Specular Rim Lighting on Left Edge -->
+    <path d="M 32 8 L 15 50" stroke="rgba(255, 255, 255, 0.55)" stroke-width="1.8" stroke-linecap="round" />
+
+    <!-- Fluffy Ruffled Base Trim -->
+    <path d="M 14 50 C 18 48 22 53 26 51 C 30 49 34 53 38 51 C 42 49 46 52 50 50 C 48 53 43 55 38 55 C 33 55 28 55 23 54 C 18 53 14 52 14 50 Z" fill="#f8fafc" stroke="#e2e8f0" stroke-width="0.8" />
+
+    <!-- Sparkling Golden Pom-Pom at Peak -->
+    <circle cx="32" cy="8" r="5" fill="url(#partyPomPomGrad)" />
+    <circle cx="32" cy="8" r="2" fill="#ffffff" opacity="0.8" />
+    <!-- Sparkle rays -->
+    <path d="M 32 1 L 32 4 M 32 12 L 32 15 M 25 8 L 28 8 M 36 8 L 39 8" stroke="#fef08a" stroke-width="1.6" stroke-linecap="round" />
+  </g>
+</svg>
+

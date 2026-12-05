@@ -1,0 +1,260 @@
+/* Shared static layout styles for lightweight LiquidGlass overlay hosts */
+.mn-lg-host {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  overflow: hidden;
+  transition: none !important;
+}
+
+.mn-lg-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.mn-lg-surface-instance,
+.mn-lg-surface-instance .glass,
+.mn-lg-surface-instance .glass > div,
+.mn-lg-surface-instance .glass > div:last-child {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 100%;
+  min-height: 100%;
+  border-radius: inherit !important;
+  display: block !important;
+  box-sizing: border-box;
+  pointer-events: none !important;
+  box-shadow: none !important;
+  transition: none !important;
+}
+
+/* Suppress nested library specular spans whose cached initial dimensions lag behind morph resizes */
+.mn-lg-stage > span,
+.mn-lg-surface-instance .glass > span {
+  display: none !important;
+}
+
+/* Single-pass static compositor blur/brightness via custom property; SVG distortion disabled */
+.mn-lg-host .glass__warp,
+.mn-lg-preview-stage .glass__warp {
+  filter: none !important;
+  backdrop-filter: var(--mn-lg-backdrop, blur(12px) saturate(140%)) !important;
+  -webkit-backdrop-filter: var(--mn-lg-backdrop, blur(12px) saturate(140%)) !important;
+  transition: none !important;
+}
+
+.mn-lg-host,
+.mn-lg-host *,
+.mn-lg-preview-instance,
+.mn-lg-preview-instance * {
+  transition: none !important;
+  animation: none !important;
+}
+
+.mn-lg-host .bg-black,
+.mn-lg-preview-stage .bg-black,
+.mn-lg-host svg,
+.mn-lg-preview-stage svg {
+  display: none !important;
+}
+
+.mn-lg-preview-instance .glass {
+  background: var(--mn-lg-bg, transparent) !important;
+  border: var(--mn-lg-border, 1px solid rgba(255, 255, 255, 0.25)) !important;
+  box-shadow: var(--mn-lg-shadow, none) !important;
+}
+
+.mn-lg-webgl-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+  border-radius: inherit;
+  z-index: 1;
+}
+
+.mn-lg-optical-backing,
+.mn-lg-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit !important;
+  pointer-events: none;
+  box-sizing: border-box;
+  z-index: 0;
+  backdrop-filter: var(--mn-lg-backdrop, blur(16px) saturate(145%));
+  -webkit-backdrop-filter: var(--mn-lg-backdrop, blur(16px) saturate(145%));
+}
+
+.mn-lg-host.is-top-flush,
+.mn-lg-host.is-top-flush .mn-lg-stage,
+.mn-lg-host.is-top-flush .mn-lg-optical-backing,
+.mn-lg-host.is-top-flush .mn-lg-fallback,
+.mn-lg-host.is-top-flush .mn-lg-webgl-canvas {
+  border-radius: 0 !important;
+}
+
+.mn-lg-optical-backing.is-webgl-active::before {
+  display: none !important;
+}
+
+.tb-quick-settings-flyout .mn-lg-optical-backing,
+.tb-hover-preview .mn-lg-optical-backing,
+.tb-window-flyout .mn-lg-optical-backing,
+.tb-system-tray-flyout .mn-lg-optical-backing,
+.tb-notif-calendar-flyout .mn-lg-optical-backing {
+  backdrop-filter: var(--mn-lg-backdrop, blur(18px) saturate(145%));
+  -webkit-backdrop-filter: var(--mn-lg-backdrop, blur(18px) saturate(145%));
+}
+
+body[data-os-transparency="off"] .mn-lg-host[data-lg-finish="pearl"] .mn-lg-optical-backing {
+  background: rgba(244, 246, 250, 0.94) !important;
+}
+
+body[data-os-transparency="off"] .mn-lg-host:not([data-lg-finish="pearl"]) .mn-lg-optical-backing {
+  background: rgba(18, 21, 28, 0.92) !important;
+}
+
+.mn-lg-optical-backing::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.03) 26%,
+    rgba(255, 255, 255, 0) 48%
+  );
+  pointer-events: none;
+}
+
+/* Static Live Customization Preview Stage inside Settings */
+.mn-lg-preview-stage {
+  position: relative;
+  width: 100%;
+  height: 112px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  margin-bottom: 12px;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mn-lg-preview-stage.is-dark-bg {
+  background: linear-gradient(135deg, #090d1a 0%, #172554 46%, #0f172a 100%);
+}
+
+.mn-lg-preview-stage.is-bright-bg {
+  background: linear-gradient(135deg, #e0f2fe 0%, #bae6fd 48%, #f8fafc 100%);
+}
+
+.mn-lg-preview-backdrop {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.mn-lg-orb {
+  position: absolute;
+  border-radius: 999px;
+}
+
+.mn-lg-orb-a {
+  width: 96px;
+  height: 96px;
+  left: 16%;
+  top: -12px;
+  background: linear-gradient(135deg, #38bdf8, #818cf8);
+  opacity: 0.72;
+}
+
+.mn-lg-orb-b {
+  width: 108px;
+  height: 108px;
+  right: 14%;
+  bottom: -24px;
+  background: linear-gradient(135deg, #f472b6, #fb923c);
+  opacity: 0.66;
+}
+
+.mn-lg-grid-lines {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.10) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.10) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.mn-lg-preview-pill-wrap {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 18px;
+}
+
+.mn-lg-prev-tb-content,
+.mn-lg-prev-notch-content {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.mn-lg-prev-dot {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: linear-gradient(135deg, #60cdff, #2563eb);
+}
+
+.mn-lg-prev-pill {
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.mn-lg-prev-pill.is-accent {
+  background: rgba(96, 205, 255, 0.72);
+}
+
+.mn-lg-prev-clock {
+  font-size: 11px;
+  opacity: 0.9;
+  margin-left: 4px;
+}
+
+.mn-lg-prev-eye {
+  width: 6px;
+  height: 9px;
+  border-radius: 99px;
+  background: #ffffff;
+}
+
+.mn-lg-preview-disabled {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  color: #cbd5e1;
+}
