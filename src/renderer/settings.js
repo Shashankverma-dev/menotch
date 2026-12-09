@@ -2377,6 +2377,15 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  const chkTbFullscreenEdgeReveal = document.getElementById('chkTbFullscreenEdgeReveal');
+  if (chkTbFullscreenEdgeReveal) {
+    chkTbFullscreenEdgeReveal.addEventListener('change', (e) => {
+      if (!currentSettings.customTaskbar) currentSettings.customTaskbar = {};
+      currentSettings.customTaskbar.fullscreenEdgeReveal = e.target.checked;
+      saveSettings();
+    });
+  }
+
   const chkTbAllDisplays = document.getElementById('chkTbAllDisplays');
   if (chkTbAllDisplays) {
     chkTbAllDisplays.addEventListener('change', (e) => {
@@ -4338,6 +4347,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     renderPinnedManagerList();
     if (chkTbAutoHide) chkTbAutoHide.checked = tb.autoHide !== false;
+    if (chkTbFullscreenEdgeReveal) chkTbFullscreenEdgeReveal.checked = tb.fullscreenEdgeReveal !== false;
     if (chkTbAllDisplays) chkTbAllDisplays.checked = tb.allDisplays !== false;
     if (selTbWorkAreaMode && tb.workAreaMode) selTbWorkAreaMode.value = tb.workAreaMode;
     if (segTbSensitivity) {

@@ -1878,20 +1878,80 @@ namespace TwoCodeMon {
       } finally { if (old != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(old); } catch {} } }
     }
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool GetClientRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h, ref POINT pt);
     [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
+    [DllImport("user32.dll")] static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    [StructLayout(LayoutKind.Sequential)] struct POINT { public int X; public int Y; }
+
+    public static string SampleBackdrop(int offsetPx, bool isTop) {
+      IntPtr old = IntPtr.Zero;
+      try { old = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
+      IntPtr hdc = IntPtr.Zero;
+      try {
+        IntPtr hDef = TwoCode.Front.OpenDesktop("Default", 0, false, 0x01FF);
+        if (hDef != IntPtr.Zero) { try { TwoCode.Front.SetThreadDesktop(hDef); } catch {} }
+        IntPtr hMon = MonitorFromWindow(GetForegroundWindow(), 2);
+        INFO mi = new INFO(); mi.Size = Marshal.SizeOf(typeof(INFO));
+        if (!GetMonitorInfo(hMon, ref mi)) return "";
+        int mw = Math.Max(100, mi.Monitor.R - mi.Monitor.L);
+        int y = isTop ? (mi.Monitor.T + Math.Max(4, offsetPx)) : (mi.Monitor.B - Math.Max(4, offsetPx));
+        y = Math.Max(mi.Monitor.T + 2, Math.Min(mi.Monitor.B - 2, y));
+        hdc = GetDC(IntPtr.Zero);
+        if (hdc == IntPtr.Zero) return "";
+        double sum = 0.0;
+        double sumSq = 0.0;
+        int count = 0;
+        for (int i = 1; i <= 8; i++) {
+          int x = mi.Monitor.L + (mw * i) / 9;
+          uint px = GetPixel(hdc, x, y);
+          if (px == 0xFFFFFFFFu) continue;
+          double r = (px & 0xFF) / 255.0;
+          double g = ((px >> 8) & 0xFF) / 255.0;
+          double b = ((px >> 16) & 0xFF) / 255.0;
+          double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          sum += luma;
+          sumSq += luma * luma;
+          count++;
+        }
+        if (count == 0) return "";
+        double mean = sum / count;
+        double lumaVar = Math.Max(0.0, (sumSq / count) - (mean * mean));
+        double sd = Math.Sqrt(lumaVar);
+        string tone = mean >= 0.56 ? "light" : (sd >= 0.14 ? "busy" : "dark");
+        return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:F3}|{1:F3}|{2}", mean, sd, tone);
+      } catch {
+        return "";
+      } finally {
+        if (hdc != IntPtr.Zero) { try { ReleaseDC(IntPtr.Zero, hdc); } catch {} }
+        if (old != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(old); } catch {} }
+      }
+    }
     public static bool Covers() {
       IntPtr old = IntPtr.Zero;
       try { old = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
       try {
         IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return false;
-        if (IsZoomed(h)) return false; // Never classify normal maximized windows as fullscreen
         var sb = new System.Text.StringBuilder(64); GetClassName(h, sb, 64); string c = sb.ToString();
         if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return false;
         INFO i = new INFO(); i.Size = Marshal.SizeOf(typeof(INFO));
         if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref i)) return false;
         RECT r; if (!GetWindowRect(h, out r)) return false;
-        return r.L <= i.Monitor.L + 2 && r.T <= i.Monitor.T + 2 && r.R >= i.Monitor.R - 2 && r.B >= i.Monitor.B - 2;
+        bool rectCovers = r.L <= i.Monitor.L + 2 && r.T <= i.Monitor.T + 2 && r.R >= i.Monitor.R - 2 && r.B >= i.Monitor.B - 2;
+        if (!rectCovers) return false;
+        if (IsZoomed(h)) {
+          // Distinguish normal maximized window (has caption/border inset) from Chrome/YouTube fullscreen inside a zoomed window
+          RECT cr;
+          if (!GetClientRect(h, out cr)) return false;
+          POINT tl = new POINT { X = cr.L, Y = cr.T };
+          POINT br = new POINT { X = cr.R, Y = cr.B };
+          if (!ClientToScreen(h, ref tl) || !ClientToScreen(h, ref br)) return false;
+          return tl.Y <= i.Monitor.T + 2 && br.Y >= i.Monitor.B - 2;
+        }
+        return true;
       } finally { if (old != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(old); } catch {} } }
     }
   }
@@ -2248,12 +2308,32 @@ function CheckVolume {
   try { $v = [TwoCodeVolume.Audio]::Read() } catch { return }
   if ($v -ne $script:lastVol) { $script:lastVol = $v; $p = $v.Split(' '); Say @{ volume = [int]$p[0]; muted = ($p[1] -eq '1') } }
 }
+$script:lastBackdropLuma = -1.0
+$script:lastBackdropTone = ""
+$backdropAt = [DateTime]::UtcNow.AddMilliseconds(900)
+function CheckBackdrop {
+  try {
+    $raw = [TwoCodeMon.Front]::SampleBackdrop(72, $false)
+    if ([string]::IsNullOrEmpty($raw)) { return }
+    $parts = $raw.Split('|')
+    if ($parts.Length -lt 3) { return }
+    $luma = [double]$parts[0]
+    $sd = [double]$parts[1]
+    $tone = $parts[2]
+    if ($tone -ne $script:lastBackdropTone -or [Math]::Abs($luma - $script:lastBackdropLuma) -ge 0.07) {
+      $script:lastBackdropLuma = $luma
+      $script:lastBackdropTone = $tone
+      Say @{ backdrop_tone = @{ luma = $luma; variance = $sd; tone = $tone } }
+    }
+  } catch {}
+}
+
 function CheckFull {
   # 7 ("a Store app is running") also comes for ordinary windowed Store apps (the ChatGPT app): a user's island stayed
   # hidden as long as it ran, even on the desktop. It only counts when the window in front really fills the screen.
   try {
     $q = 0; [void][TwoCode.Quns]::SHQueryUserNotificationState([ref]$q);
-    $f = (@(2, 3, 4) -contains $q) -or (($q -eq 5 -or $q -eq 7) -and [TwoCodeMon.Front]::Covers())
+    $f = ($q -eq 3 -or $q -eq 4) -or (($q -eq 2 -or $q -eq 5 -or $q -eq 7) -and [TwoCodeMon.Front]::Covers())
     $isD3D = ($q -eq 3)
   }
   catch { return }
@@ -4003,6 +4083,7 @@ while ($true) {
     catch { Say @{ active = $false; error = $_.Exception.Message } }
   }
   if ([DateTime]::UtcNow -ge $fullAt) { $fullAt = [DateTime]::UtcNow.AddMilliseconds(3000); CheckFull }
+  if ([DateTime]::UtcNow -ge $backdropAt) { $backdropAt = [DateTime]::UtcNow.AddMilliseconds(2500); CheckBackdrop }
   if ([DateTime]::UtcNow -ge $frontAt) {
     $frontStep = if ($lastPlaying) { 500 } else { 1500 }
     $frontAt = [DateTime]::UtcNow.AddMilliseconds($frontStep)
@@ -4022,6 +4103,7 @@ while ($true) {
     if (($nowWe - $script:lastWinEventPush).TotalMilliseconds -ge 140) {
       $script:lastWinEventPush = $nowWe
       CheckFull
+      CheckBackdrop
       CheckFront
       GetRunningWindows
       $frontAt = $nowWe.AddMilliseconds(1400)

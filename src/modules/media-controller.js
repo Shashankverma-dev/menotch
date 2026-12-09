@@ -603,6 +603,11 @@ class MediaSessionController extends EventEmitter {
         return;
       }
 
+      if (data.backdrop_tone) {
+        this.emit('backdrop-tone-changed', data.backdrop_tone);
+        return;
+      }
+
       if (data.wifi_forget) {
         this.emit('wifi-forget', data.wifi_forget);
         return;

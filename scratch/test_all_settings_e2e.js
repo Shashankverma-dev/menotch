@@ -193,10 +193,10 @@ async function launchAndWaitTargets(timeoutMs = 25000) {
       return deadIds.filter(id => !!document.getElementById(id)).length;
     `);
     const taskbarIntactCount = await settings.eval(`
-      const tbIds = ['rngTbLgRefraction','rngTbLgFresnel','rngTbLgGlare','rngTbLgDispersion','rngTbLgSmoothing','tbVisualStyleGrid'];
+      const tbIds = ['tbLgPresetRow','rngTbLgOpacity','rngTbLgRadius','rngTbLgHeight','rngTbLgIconGap','tbVisualStyleGrid'];
       return tbIds.filter(id => !!document.getElementById(id)).length;
     `);
-    assert('Dead/clutter Notch controls removed while Taskbar customization preserved', deadCount === 0 && taskbarIntactCount === 6, `deadCount=${deadCount}, taskbarIntact=${taskbarIntactCount}/6`);
+    assert('Dead/clutter shader controls removed while Taskbar presets & geometry preserved', deadCount === 0 && taskbarIntactCount === 6, `deadCount=${deadCount}, taskbarIntact=${taskbarIntactCount}/6`);
 
     // 2. Verify live disk stats replaced hardcoded strings on Privacy tab
     await settings.eval(`document.querySelector('[data-tab="privacy"]')?.click()`);

@@ -48,6 +48,8 @@ class TaskbarManager {
     this.openPopupDisplays = new Set();
     this.hoverPreviewDisplays = new Set();
     this.hoverPreviewBounds = new Map();
+    this.displayStates = new Map(); // HIDDEN | REVEALING | VISIBLE | HIDING | FULLSCREEN
+    this.lastFullscreenIsD3DByDisplay = new Map();
     this.windowLastScreenMap = new Map();
     this.lastValidThumbCache = new Map();
     this.ignoreMouseState = new Map();
@@ -658,8 +660,16 @@ class TaskbarManager {
       this.broadcast('taskbar:settings-updated', tbCfg);
       if (tbCfg.autoHide === false) {
         for (const [displayId] of this.windows.entries()) {
+          const timer = this.hideTimers.get(displayId);
+          if (timer) { clearTimeout(timer); this.hideTimers.delete(displayId); }
           if (!this.lastFullscreenByDisplay.get(displayId)) {
             this.revealTaskbar(displayId);
+          }
+        }
+      } else {
+        for (const [displayId] of this.windows.entries()) {
+          if (!this.hoveredDisplays.has(displayId) && !this.openPopupDisplays.has(displayId) && !this.hoverPreviewDisplays.has(displayId)) {
+            this.concealTaskbar(displayId, 0);
           }
         }
       }
@@ -897,6 +907,7 @@ class TaskbarManager {
           if (this.cachedMedia) win.webContents.send('taskbar:media-updated', this.cachedMedia);
           if (this.cachedTimer) win.webContents.send('taskbar:timer-updated', this.cachedTimer);
           if (this.cachedVolume) win.webContents.send('taskbar:volume-updated', this.cachedVolume);
+          if (this.cachedBackdropTone) win.webContents.send('taskbar:backdrop-tone-updated', this.cachedBackdropTone);
           if (autoHide) {
             win.webContents.send('taskbar:set-revealed', false);
           } else {
@@ -1065,8 +1076,10 @@ class TaskbarManager {
   collapseCanvas(win) {
     if (!win || win.isDestroyed()) return;
     let targetDisplay = null;
+    let targetDisplayId = null;
     for (const [displayId, w] of this.windows.entries()) {
       if (w === win) {
+        targetDisplayId = displayId;
         this.openPopupDisplays.delete(displayId);
         targetDisplay = screen.getAllDisplays().find(d => d.id === displayId);
         break;
@@ -1079,6 +1092,10 @@ class TaskbarManager {
     const { x, y, width, height } = targetDisplay.bounds;
     const winY = isTop ? y : (y + height - barHeight);
     try {
+      const cur = win.getBounds();
+      if (cur.x === x && cur.y === winY && cur.width === width && cur.height === barHeight) {
+        return;
+      }
       this.setWinBoundsIfChanged(win, { x, y: winY, width, height: barHeight });
       if (win.webContents && !win.webContents.isDestroyed()) {
         win.webContents.send('taskbar:request-geometry');
@@ -1142,20 +1159,25 @@ class TaskbarManager {
       ? (cursor.y - display.bounds.y)
       : ((display.bounds.y + display.bounds.height) - cursor.y);
 
-    if (this.lastFullscreenByDisplay.get(display.id) && tbCfg.fullscreenEdgeReveal === true) {
-      const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 300;
-      const fsWin = this.windows.get(display.id);
-      if (distFromEdge <= 3) {
-        if (fsWin && !fsWin.isDestroyed()) {
-          try { fsWin.showInactive(); fsWin.setAlwaysOnTop(true, 'status'); } catch (_) { }
-        }
-        this.revealTaskbar(display.id);
-      } else if (distFromEdge > (barHeight + 20) && !this.openPopupDisplays.has(display.id) && !this.hoverPreviewDisplays.has(display.id)) {
-        if (this.revealedDisplays.has(display.id)) {
-          this.concealTaskbar(display.id, hideDelay);
+    const isFs = Boolean(this.lastFullscreenByDisplay.get(display.id));
+    const isD3DFs = Boolean(this.lastFullscreenIsD3DByDisplay.get(display.id));
+    if (isFs) {
+      if (!isD3DFs && tbCfg.fullscreenEdgeReveal !== false) {
+        const triggerSensitivity = Math.max(4, Number(tbCfg.revealSensitivity || 4));
+        const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 350;
+        const fsWin = this.windows.get(display.id);
+        if (distFromEdge <= triggerSensitivity) {
+          if (fsWin && !fsWin.isDestroyed()) {
+            try { fsWin.showInactive(); fsWin.setAlwaysOnTop(true, 'status'); } catch (_) { }
+          }
+          this.revealTaskbar(display.id);
+        } else if (distFromEdge > (barHeight + 20) && !this.openPopupDisplays.has(display.id) && !this.hoverPreviewDisplays.has(display.id)) {
+          if (this.revealedDisplays.has(display.id)) {
+            this.concealTaskbar(display.id, hideDelay);
+          }
         }
       }
-    } else if (tbCfg.autoHide !== false && !this.lastFullscreenByDisplay.get(display.id)) {
+    } else if (tbCfg.autoHide !== false) {
       const triggerSensitivity = Math.max(8, tbCfg.revealSensitivity ? Number(tbCfg.revealSensitivity) : 8);
       const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
 
@@ -1239,17 +1261,24 @@ class TaskbarManager {
   }
 
   revealTaskbar(displayId) {
-    if (this.lastFullscreenByDisplay.get(displayId) && !this.settings?.customTaskbar?.fullscreenEdgeReveal) return;
+    const isFs = Boolean(this.lastFullscreenByDisplay.get(displayId));
+    const isD3D = Boolean(this.lastFullscreenIsD3DByDisplay.get(displayId));
+    if (isFs && (isD3D || this.settings?.customTaskbar?.fullscreenEdgeReveal === false)) return;
     const timer = this.hideTimers.get(displayId);
     if (timer) {
       clearTimeout(timer);
       this.hideTimers.delete(displayId);
     }
+    this.displayStates.set(displayId, 'VISIBLE');
     if (this.revealedDisplays.has(displayId)) return;
     this.revealedDisplays.add(displayId);
 
     const win = this.windows.get(displayId);
     if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+      try {
+        if (!win.isVisible()) win.showInactive();
+        win.setAlwaysOnTop(true, 'status');
+      } catch (_) { }
       win.webContents.send('taskbar:set-revealed', true);
       this.setWinIgnoreMouse(win, displayId, false);
       setTimeout(() => this.applyDisplayGlass(displayId), 180);
@@ -1257,10 +1286,11 @@ class TaskbarManager {
   }
 
   concealTaskbar(displayId, delay = 400) {
-    if (this.hoveredDisplays.has(displayId)) return;
+    if (this.hoveredDisplays.has(displayId) || this.openPopupDisplays.has(displayId) || this.hoverPreviewDisplays.has(displayId)) return;
 
     if (delay > 0) {
       if (this.hideTimers.has(displayId)) return;
+      this.displayStates.set(displayId, 'HIDING');
       const t = setTimeout(() => {
         this.hideTimers.delete(displayId);
         this.doConceal(displayId);
@@ -1272,8 +1302,12 @@ class TaskbarManager {
   }
 
   doConceal(displayId) {
-    if (this.hoveredDisplays.has(displayId) || this.openPopupDisplays.has(displayId) || this.hoverPreviewDisplays.has(displayId)) return;
+    if (this.hoveredDisplays.has(displayId) || this.openPopupDisplays.has(displayId) || this.hoverPreviewDisplays.has(displayId)) {
+      this.displayStates.set(displayId, 'VISIBLE');
+      return;
+    }
     this.revealedDisplays.delete(displayId);
+    this.displayStates.set(displayId, this.lastFullscreenByDisplay.get(displayId) ? 'FULLSCREEN' : 'HIDDEN');
     try { this.mediaController?.clearDwmPreviews?.(); } catch (_) { }
 
     const win = this.windows.get(displayId);
@@ -1282,6 +1316,9 @@ class TaskbarManager {
       this.setWinIgnoreMouse(win, displayId, true);
       setTimeout(() => {
         if (!this.revealedDisplays.has(displayId)) {
+          if (this.lastFullscreenByDisplay.get(displayId) && win && !win.isDestroyed()) {
+            try { win.setAlwaysOnTop(false); win.hide(); } catch (_) { }
+          }
           this.applyDisplayGlass(displayId);
         }
       }, 220);
@@ -1626,6 +1663,11 @@ class TaskbarManager {
         }
       });
 
+      bindMc('backdrop-tone-changed', (bt) => {
+        this.cachedBackdropTone = bt;
+        this.broadcast('taskbar:backdrop-tone-updated', bt);
+      });
+
       bindMc('fullscreen-changed', (info) => {
         this.handleFullscreenChanged(info);
       });
@@ -1721,7 +1763,7 @@ class TaskbarManager {
     }
   }
 
-  handleFullscreenChanged({ fullscreen, screen: fullScreenCoords }) {
+  handleFullscreenChanged({ fullscreen, isD3DGame, screen: fullScreenCoords }) {
     for (const [displayId, win] of this.windows.entries()) {
       if (!win || win.isDestroyed()) continue;
       const display = screen.getAllDisplays().find(d => d.id === displayId);
@@ -1745,6 +1787,7 @@ class TaskbarManager {
       }
 
       const hideForFullscreen = Boolean(fullscreen && isAffectedDisplay);
+      this.lastFullscreenIsD3DByDisplay.set(displayId, Boolean(hideForFullscreen && isD3DGame));
       if (this.lastFullscreenByDisplay.get(displayId) === hideForFullscreen) continue;
       this.lastFullscreenByDisplay.set(displayId, hideForFullscreen);
 
@@ -2527,6 +2570,11 @@ class TaskbarManager {
         this.hoverPreviewBounds.delete(dId);
         try { this.mediaController?.clearDwmPreviews?.(); } catch (_) { }
         setTimeout(() => this.applyDisplayGlass(dId), 120);
+        const tbCfg = this.settings.customTaskbar || {};
+        if ((tbCfg.autoHide !== false || this.lastFullscreenByDisplay.get(dId)) && !this.hoveredDisplays.has(dId) && !this.openPopupDisplays.has(dId)) {
+          const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
+          this.concealTaskbar(dId, hideDelay);
+        }
       }
     });
     ipcMain.handle('taskbar:get-audio-devices', async () => {

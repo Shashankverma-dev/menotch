@@ -94,7 +94,7 @@ function killMeNotchTree() {
   try {
     child = spawn(EXE_PATH, [`--remote-debugging-port=${CDP_PORT}`], { env: cleanEnv, stdio: 'ignore' });
     const t = await waitForTargets(CDP_PORT);
-    await sleep(800);
+    await sleep(1600);
     notch = new CDPClient(t.notch.webSocketDebuggerUrl);
     taskbar = new CDPClient(t.taskbar.webSocketDebuggerUrl);
     await Promise.all([notch.connect(), taskbar.connect()]);
@@ -118,7 +118,7 @@ function killMeNotchTree() {
     assert('1. Quick Preview header removes Min/Max, keeps Close, uses opaque backing & 250ms default',
       !domCheck.hasMin && !domCheck.hasMax && domCheck.hasClose &&
       domCheck.cardBg === 'rgb(14, 18, 22)' &&
-      domCheck.delay === 250 && domCheck.fsEdge === false,
+      domCheck.delay === 250 && domCheck.fsEdge === true,
       JSON.stringify(domCheck));
 
     // 2. Inject/Test Single, Multi-Window & Minimized Quick Preview + Notification Flyout Dismissal + 100 Hover Cycles
@@ -156,12 +156,12 @@ function killMeNotchTree() {
       await new Promise(r => setTimeout(r, 260));
       const noStuckAfterRapidLeave = preview.classList.contains('hidden');
 
-      // Test Multi-window mini cards do NOT contain min/max buttons
-      // Trigger hover on an anchor and verify flyout conflict guard via Notif button
+      // Close any open flyouts cleanly after preview stress
       if (notifBtn) {
         notifBtn.click();
-        await new Promise(r => setTimeout(r, 80));
-        notifBtn.click();
+        await new Promise(r => setTimeout(r, 120));
+        document.body.click();
+        await new Promise(r => setTimeout(r, 150));
       }
 
       return {
@@ -174,9 +174,54 @@ function killMeNotchTree() {
       previewStress.ok && previewStress.noStuckAfterRapidLeave && previewStress.domNodes < 1500,
       JSON.stringify(previewStress));
 
-    // 3. 30 Taskbar Style Switches (Islands -> Dock -> Full x 10)
+    // 3. Auto-Hide Enabled/Disabled + 50 Hide/Reveal Cycles + Hover Geometry Stability
+    for (let i = 0; i < 15; i++) {
+      const h = await taskbar.eval(`return window.innerHeight;`);
+      if (h === 64) break;
+      await sleep(100);
+    }
+    const hoverGeom = await taskbar.eval(`
+      const btn = document.getElementById('tbBtnStart');
+      const hBefore = window.innerHeight;
+      const beforeRect = btn.getBoundingClientRect();
+      btn.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
+      btn.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }));
+      await new Promise(r => setTimeout(r, 420));
+      const hAfter = window.innerHeight;
+      const afterRect = btn.getBoundingClientRect();
+      btn.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+      btn.dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }));
+      return {
+        hBefore, hAfter,
+        sameHeight: hBefore === hAfter,
+        sameRect: Math.abs(beforeRect.width - afterRect.width) < 0.5 && Math.abs(beforeRect.left - afterRect.left) < 0.5
+      };
+    `);
+    assert('3a. Icon hover keeps window height and button hitbox 100% static (no resize thrash)',
+      hoverGeom.sameHeight && hoverGeom.sameRect,
+      JSON.stringify(hoverGeom));
+
+    await notch.eval(`await window.notch.saveSettings({ customTaskbar: { autoHide: true } })`);
+    let ahHidden = false;
+    for (let i = 0; i < 12; i++) {
+      await sleep(100);
+      ahHidden = await taskbar.eval(`return Boolean(document.querySelector('.taskbar-wrapper')?.classList.contains('is-hidden'));`);
+      if (ahHidden) break;
+    }
+    // 100 rapid hide/reveal cycles ending on autoHide=false
+    for (let i = 0; i < 100; i++) {
+      const reveal = (i % 2 === 1);
+      await notch.eval(`await window.notch.saveSettings({ customTaskbar: { autoHide: ${!reveal} } })`);
+      await sleep(15);
+    }
+    await sleep(300);
+    const ahRestored = await taskbar.eval(`return document.querySelector('.taskbar-wrapper')?.classList.contains('is-revealed');`);
+    assert('3b. Auto-Hide conceals cleanly & 100 hide/reveal cycles settle on is-revealed when disabled',
+      ahHidden === true && ahRestored === true,
+      JSON.stringify({ ahHidden, ahRestored }));
+
+    // 4. 30 Taskbar Style Switches (Islands -> Dock -> Full x 10)
     const styles = ['islands', 'dock', 'full'];
-    const styleClasses = [];
     for (let i = 0; i < 30; i++) {
       const st = styles[i % 3];
       await notch.eval(`await window.notch.saveSettings({ customTaskbar: { style: '${st}' } })`);
@@ -192,7 +237,69 @@ function killMeNotchTree() {
       afterStyles.style === 'full' && afterStyles.hasFull && afterStyles.hasRdev,
       JSON.stringify(afterStyles));
 
-    // 4. Zero uncaught renderer exceptions
+    // 5. Quick Settings & Wi-Fi Panel Redesign Verification
+    const qsResult = await taskbar.eval(`
+      const volBtn = document.getElementById('tbBtnVolume');
+      volBtn?.click();
+      await new Promise(r => setTimeout(r, 220));
+      const flyout = document.getElementById('tbQuickSettingsFlyout');
+      const qsOpen = Boolean(flyout && !flyout.classList.contains('hidden'));
+      const wifiCard = document.getElementById('tbQsWifiCard');
+      const activeIconBg = wifiCard?.classList.contains('is-active')
+        ? getComputedStyle(document.getElementById('tbQsWifiIcon')).backgroundColor
+        : 'inactive';
+      const activeCardBg = wifiCard?.classList.contains('is-active')
+        ? getComputedStyle(wifiCard).backgroundColor
+        : 'inactive';
+      const utilIcons = document.querySelectorAll('#tbQsUtilities .tb-qs-util-btn svg').length;
+      const volSlider = document.getElementById('tbQsVolumeRange');
+      const volValBefore = volSlider?.value;
+      document.getElementById('tbQsWifiSettings')?.click();
+      await new Promise(r => setTimeout(r, 250));
+      const wifiViewOpen = !document.getElementById('qsWifiView')?.classList.contains('hidden');
+      const hasBack = Boolean(document.getElementById('tbQsWifiBack'));
+      const hasRefresh = Boolean(document.getElementById('tbQsWifiRefresh'));
+      const hasSubToggle = Boolean(document.getElementById('tbQsWifiSubToggle'));
+      document.getElementById('tbQsWifiBack')?.click();
+      await new Promise(r => setTimeout(r, 120));
+      const backToMain = !document.getElementById('qsMainView')?.classList.contains('hidden');
+      document.body.click();
+      return { qsOpen, activeIconBg, activeCardBg, utilIcons, volValBefore, wifiViewOpen, hasBack, hasRefresh, hasSubToggle, backToMain };
+    `);
+    assert('5. Quick Settings & Wi-Fi Panel open, navigate, and render redesigned Apple-glass tokens',
+      qsResult.qsOpen && qsResult.utilIcons === 4 && qsResult.wifiViewOpen &&
+      qsResult.hasBack && qsResult.hasRefresh && qsResult.hasSubToggle && qsResult.backToMain &&
+      (qsResult.activeIconBg === 'inactive' || qsResult.activeIconBg === 'rgb(10, 132, 255)'),
+      JSON.stringify(qsResult));
+
+    // 6. Adaptive Material System Verification (dark / light / busy)
+    const adaptiveCheck = await taskbar.eval(`
+      const api = window.MeNotchGlass;
+      const hostEl = document.getElementById('tbGlassHost');
+      const cfgDark = api.resolveConfig({ preset: 'apple-liquid-glass', backdropTone: 'dark' }, 'taskbar');
+      const cfgLight = api.resolveConfig({ preset: 'apple-liquid-glass', backdropTone: 'light' }, 'taskbar');
+      const cfgBusy = api.resolveConfig({ preset: 'apple-liquid-glass', backdropTone: 'busy' }, 'taskbar');
+      const h = api.mountSurface(hostEl, { preset: 'apple-liquid-glass', enabled: true, performanceMode: true, backdropTone: 'dark' }, { role: 'taskbar' });
+      await new Promise(r => setTimeout(r, 80));
+      const bgDark = hostEl.querySelector('.mn-lg-optical-backing')?.style.background || '';
+      const blurDark = hostEl.querySelector('.mn-lg-optical-backing')?.style.backdropFilter || '';
+      h.update({ preset: 'apple-liquid-glass', enabled: true, performanceMode: true, backdropTone: 'light' });
+      await new Promise(r => setTimeout(r, 80));
+      const bgLight = hostEl.querySelector('.mn-lg-optical-backing')?.style.background || '';
+      h.update({ preset: 'apple-liquid-glass', enabled: true, performanceMode: true, backdropTone: 'busy' });
+      await new Promise(r => setTimeout(r, 80));
+      const blurBusy = hostEl.querySelector('.mn-lg-optical-backing')?.style.backdropFilter || '';
+      return {
+        darkTone: cfgDark.backdropTone, lightTone: cfgLight.backdropTone, busyTone: cfgBusy.backdropTone,
+        bgChanged: bgDark !== bgLight, blurChanged: blurDark !== blurBusy, bgDark, bgLight, blurDark, blurBusy
+      };
+    `);
+    assert('6. Adaptive Liquid Glass adjusts scrim & diffusion dynamically across dark, light & busy backdrops',
+      adaptiveCheck.darkTone === 'dark' && adaptiveCheck.lightTone === 'light' &&
+      adaptiveCheck.busyTone === 'busy' && adaptiveCheck.bgChanged && adaptiveCheck.blurChanged,
+      JSON.stringify(adaptiveCheck));
+
+    // 7. Zero uncaught renderer exceptions
     assert('4. Zero uncaught renderer exceptions across Notch & Taskbar',
       notch.errors.length === 0 && taskbar.errors.length === 0,
       JSON.stringify({ notchErrors: notch.errors, taskbarErrors: taskbar.errors }));
@@ -209,5 +316,5 @@ function killMeNotchTree() {
 
   const passed = results.filter(r => r.pass).length;
   console.log(`\n=== QUICK PREVIEW & STABILITY E2E RESULT: ${passed}/${results.length} PASS ===`);
-  if (passed !== results.length) process.exitCode = 1;
+  process.exit(passed === results.length ? 0 : 1);
 })();

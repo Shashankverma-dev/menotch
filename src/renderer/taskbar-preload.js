@@ -196,6 +196,11 @@ contextBridge.exposeInMainWorld('taskbar', {
     ipcRenderer.on('taskbar:os-transparency-changed', handler);
     return () => ipcRenderer.removeListener('taskbar:os-transparency-changed', handler);
   },
+  onBackdropToneUpdated: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:backdrop-tone-updated', handler);
+    return () => ipcRenderer.removeListener('taskbar:backdrop-tone-updated', handler);
+  },
   onPowerResumed: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('system:power-resumed', handler);

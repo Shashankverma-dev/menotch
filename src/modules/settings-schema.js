@@ -141,7 +141,7 @@ function createDefaultSettings() {
       hideDelay: 400,
       hoverPreviewDelayMs: 250,
       showHoverPreviews: true,
-      fullscreenEdgeReveal: false,
+      fullscreenEdgeReveal: true,
       promotedTrayLimit: 0,
       clockFormat: '12h',
       showDate: true,

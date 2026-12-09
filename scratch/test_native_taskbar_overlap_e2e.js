@@ -33,6 +33,10 @@ class CDPClient {
         else resolve(msg.result);
       }
     });
+    this.ws.addEventListener('close', () => {
+      for (const [, { reject }] of this.pending) reject(new Error('CDP socket closed'));
+      this.pending.clear();
+    });
   }
   send(method, params = {}) {
     const id = this.id++;
@@ -260,6 +264,7 @@ async function waitForTargets(port = CDP_PORT) {
     // 1. Startup with factory defaults -> Exclusive Single Taskbar (native hidden on ALL monitors, work-area reserved)
     child = spawn(EXE_PATH, [`--remote-debugging-port=${CDP_PORT}`], { env: cleanEnv, stdio: 'ignore' });
     const t = await waitForTargets();
+    await sleep(600);
     notch = new CDPClient(t.notch.webSocketDebuggerUrl);
     taskbar = new CDPClient(t.taskbar.webSocketDebuggerUrl);
     await Promise.all([notch.connect(), taskbar.connect()]);
@@ -310,6 +315,16 @@ async function waitForTargets(port = CDP_PORT) {
     const fsPs = `
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class FsDesk {
+  [DllImport("user32.dll")] public static extern IntPtr OpenDesktop(string d, uint f, bool i, uint a);
+  [DllImport("user32.dll")] public static extern bool SetThreadDesktop(IntPtr h);
+}
+'@
+$hDef = [FsDesk]::OpenDesktop("Default", 0, $false, 0x01FF)
+if ($hDef -ne [IntPtr]::Zero) { [FsDesk]::SetThreadDesktop($hDef) | Out-Null }
 $f = New-Object System.Windows.Forms.Form
 $f.Text = 'MeNotchFullscreenTest'
 $f.FormBorderStyle = 'None'
@@ -317,7 +332,7 @@ $f.StartPosition = 'Manual'
 $f.Bounds = [System.Drawing.Rectangle]::new(0, 0, 1920, 1080)
 $f.TopMost = $true
 $t = New-Object System.Windows.Forms.Timer
-$t.Interval = 4500
+$t.Interval = 5000
 $t.Add_Tick({ $t.Stop(); $f.Close() })
 $f.Add_Shown({ $f.Activate(); $t.Start() })
 [System.Windows.Forms.Application]::Run($f)
@@ -325,7 +340,7 @@ $f.Add_Shown({ $f.Activate(); $t.Start() })
     const fsB64 = Buffer.from(fsPs, 'utf16le').toString('base64');
     const fsChild = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', fsB64], { stdio: 'ignore' });
     let hiddenDuringFs = false;
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < 32; i++) {
       await sleep(250);
       if (tbPrim) {
         const rev = await tbPrim.eval(`return Boolean(document.querySelector('.taskbar-wrapper')?.classList.contains('is-revealed'));`, 1500).catch(() => null);

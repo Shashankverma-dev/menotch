@@ -1271,7 +1271,9 @@
     return activeSettings?.size === 'compact' ? 54 : (activeSettings?.size === 'roomy' ? 72 : 64);
   }
 
+  let isCanvasExpanded = false;
   function openFlyoutCanvas(requestedHeight = 520) {
+    isCanvasExpanded = true;
     window.taskbar?.expandCanvas?.(requestedHeight);
     window.taskbar?.setPopupOpen?.(true);
     window.taskbar?.setIgnoreMouse?.(false);
@@ -1326,6 +1328,15 @@
     bodyThemeMo.observe(document.body, { attributes: true, attributeFilter: ['data-liquid-finish', 'class', 'data-taskbar-theme'] });
   }
 
+  let lastReportedRectsSig = '';
+  let dockGeomRaf = null;
+  function scheduleReportDockGeometry() {
+    if (dockGeomRaf) return;
+    dockGeomRaf = requestAnimationFrame(() => {
+      dockGeomRaf = null;
+      reportDockGeometry();
+    });
+  }
   function reportDockGeometry() {
     updateTaskbarContour();
     if (!window.taskbar?.reportDockRect || !container) return;
@@ -1344,27 +1355,30 @@
         // Compute coordinates relative to un-slid wrapper bounds so .is-hidden translateY never skews hit-test rects
         const top = wRect ? (r.top - wRect.top) : r.top;
         const bottom = wRect ? (r.bottom - wRect.top) : r.bottom;
-        rects.push({ left: r.left, top, right: r.right, bottom, width: r.width, height: r.height });
+        rects.push({ left: Math.round(r.left), top: Math.round(top), right: Math.round(r.right), bottom: Math.round(bottom), width: Math.round(r.width), height: Math.round(r.height) });
       }
     }
     if (rects.length > 0) {
+      const sig = JSON.stringify(rects);
+      if (sig === lastReportedRectsSig) return;
+      lastReportedRectsSig = sig;
       window.taskbar.reportDockRect(rects);
     }
   }
 
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(() => reportDockGeometry());
+    const ro = new ResizeObserver(() => scheduleReportDockGeometry());
     if (container) ro.observe(container);
     if (tbDockMainClusterEl) ro.observe(tbDockMainClusterEl);
     if (islandStart) ro.observe(islandStart);
     if (islandTray) ro.observe(islandTray);
   }
   if (wrapper) {
-    wrapper.addEventListener('transitionend', () => reportDockGeometry());
+    wrapper.addEventListener('transitionend', () => scheduleReportDockGeometry());
   }
   window.addEventListener('resize', () => {
     applyAdaptiveOverflow();
-    setTimeout(reportDockGeometry, 30);
+    setTimeout(scheduleReportDockGeometry, 30);
   });
 
   // 5. Live Hover Preview Controller (Multi-Window Real Live Thumbnails + Cache)
@@ -4415,6 +4429,22 @@
     }
   }
 
+  let liveBackdropTone = { tone: 'dark', luma: 0.25, variance: 0 };
+  if (window.taskbar?.onBackdropToneUpdated) {
+    window.taskbar.onBackdropToneUpdated((bt) => {
+      if (!bt || typeof bt.tone !== 'string') return;
+      const next = {
+        tone: bt.tone === 'light' || bt.tone === 'busy' ? bt.tone : 'dark',
+        luma: Number.isFinite(Number(bt.luma)) ? Number(bt.luma) : 0.25,
+        variance: Number.isFinite(Number(bt.variance)) ? Number(bt.variance) : 0,
+      };
+      if (next.tone === liveBackdropTone.tone && Math.abs(next.luma - liveBackdropTone.luma) < 0.05) return;
+      liveBackdropTone = next;
+      if (document.body) document.body.dataset.backdropTone = next.tone;
+      if (activeSettings) syncTaskbarGlassEngine(activeSettings);
+    });
+  }
+
   function ensurePopupGlass(key) {
     const api = window.MeNotchGlass;
     const cfg = lastTbGlassRaw || activeSettings?.customTaskbar?.liquidGlass || {};
@@ -4430,7 +4460,14 @@
     };
     const spec = hostMap[key];
     if (!spec?.el) return;
-    const nextCfg = { ...cfg, enabled: true, cornerRadius: spec.r };
+    const nextCfg = {
+      ...cfg,
+      enabled: true,
+      cornerRadius: spec.r,
+      backdropTone: liveBackdropTone.tone,
+      backdropLuma: liveBackdropTone.luma,
+      backdropVariance: liveBackdropTone.variance,
+    };
     if (!tbGlassHandles[key]) {
       tbGlassHandles[key] = api.mountSurface(spec.el, nextCfg, { role: 'popup' });
     } else {
@@ -4451,6 +4488,9 @@
       aberrationIntensity: 0,
       elasticity: 0,
       mode: 'standard',
+      backdropTone: liveBackdropTone.tone,
+      backdropLuma: liveBackdropTone.luma,
+      backdropVariance: liveBackdropTone.variance,
     };
 
     const styleLower = String(cfg?.style || 'dock').toLowerCase();
@@ -4606,21 +4646,22 @@
           tooltipKbd.classList.add('hidden');
         }
       }
+      // Do NOT call expandCanvas on tooltips — resizing BrowserWindow on icon hover causes DirectComposition flicker
       const rect = anchorEl.getBoundingClientRect();
       const tbH = getEffectiveBarHeight();
+      if (window.innerHeight < tbH + 34) return;
       const isTop = activeSettings?.position === 'top';
       tooltipEl.classList.remove('hidden');
       const tipW = tooltipEl.offsetWidth || 96;
       const posX = Math.max(8, Math.min(window.innerWidth - tipW - 8, rect.left + (rect.width / 2) - (tipW / 2)));
       tooltipEl.style.left = `${Math.round(posX)}px`;
       if (isTop) {
-        tooltipEl.style.top = `${tbH + 6}px`;
+        tooltipEl.style.top = `${tbH + 4}px`;
         tooltipEl.style.bottom = 'auto';
       } else {
-        tooltipEl.style.bottom = `${tbH + 6}px`;
+        tooltipEl.style.bottom = `${tbH + 4}px`;
         tooltipEl.style.top = 'auto';
       }
-      window.taskbar?.expandCanvas?.(tbH + 56, { asTooltip: true });
     }, 360);
   }
 
@@ -4631,9 +4672,6 @@
     }
     if (tooltipEl && !tooltipEl.classList.contains('hidden')) {
       tooltipEl.classList.add('hidden');
-      if (!isAnyPopupOpen()) {
-        window.taskbar?.collapseCanvas?.();
-      }
     }
   }
 
@@ -4730,7 +4768,10 @@
     if (!isAnyPopupOpen()) {
       isMouseOverAnyPopup = false;
       window.taskbar?.setPopupOpen?.(false);
-      window.taskbar?.collapseCanvas?.();
+      if (isCanvasExpanded) {
+        isCanvasExpanded = false;
+        window.taskbar?.collapseCanvas?.();
+      }
     } else {
       window.taskbar?.setPopupOpen?.(true);
     }

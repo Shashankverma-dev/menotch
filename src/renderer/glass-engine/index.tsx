@@ -46,6 +46,7 @@ function configSignature(cfg: Partial<LiquidGlassSurfaceConfig>, role: string): 
     r.earY || 0,
     r.autoDimming ? 1 : 0,
     r.surfaceDensity || 'resting',
+    r.backdropTone || 'dark',
   ].join('|');
 }
 

@@ -15906,7 +15906,10 @@ void main() {
       earX: typeof raw?.earX === "number" && Number.isFinite(raw.earX) ? clamp(raw.earX, 0, 48) : 0,
       earY: typeof raw?.earY === "number" && Number.isFinite(raw.earY) ? clamp(raw.earY, 0, 48) : 0,
       autoDimming: raw?.autoDimming !== false,
-      surfaceDensity: raw?.surfaceDensity === "expanded" || raw?.surfaceDensity === "banner" ? raw.surfaceDensity : "resting"
+      surfaceDensity: raw?.surfaceDensity === "expanded" || raw?.surfaceDensity === "banner" ? raw.surfaceDensity : "resting",
+      backdropTone: raw?.backdropTone === "light" || raw?.backdropTone === "busy" ? raw.backdropTone : "dark",
+      backdropLuma: typeof raw?.backdropLuma === "number" && Number.isFinite(raw.backdropLuma) ? clamp(raw.backdropLuma, 0, 1) : 0.25,
+      backdropVariance: typeof raw?.backdropVariance === "number" && Number.isFinite(raw.backdropVariance) ? clamp(raw.backdropVariance, 0, 1) : 0
     };
   }
 
@@ -15932,17 +15935,38 @@ void main() {
   function resolveNotchScrimBoost(resolved, role) {
     const isLight = resolved.overLight || resolved.finish === "pearl";
     const autoDim = resolved.autoDimming !== false;
+    const bt = resolved.backdropTone || "dark";
     if (role === "taskbar") {
-      if (isLight) return 0.72;
-      if (resolved.finish === "clear") return autoDim ? 0.3 : 0.18;
-      if (resolved.finish === "tinted") return 0.48;
-      return autoDim ? 0.44 : 0.3;
+      if (isLight) return bt === "light" ? 0.8 : bt === "busy" ? 0.78 : 0.7;
+      if (bt === "light") {
+        if (resolved.finish === "clear") return autoDim ? 0.48 : 0.3;
+        if (resolved.finish === "tinted") return 0.64;
+        return autoDim ? 0.62 : 0.42;
+      }
+      if (bt === "busy") {
+        if (resolved.finish === "clear") return autoDim ? 0.42 : 0.26;
+        if (resolved.finish === "tinted") return 0.58;
+        return autoDim ? 0.56 : 0.38;
+      }
+      if (resolved.finish === "clear") return autoDim ? 0.24 : 0.16;
+      if (resolved.finish === "tinted") return 0.42;
+      return autoDim ? 0.36 : 0.26;
     }
     if (role === "popup") {
-      if (isLight) return 0.82;
+      if (isLight) return bt === "light" ? 0.88 : 0.82;
+      if (bt === "light") {
+        if (resolved.finish === "clear") return 0.64;
+        if (resolved.finish === "tinted") return 0.78;
+        return 0.78;
+      }
+      if (bt === "busy") {
+        if (resolved.finish === "clear") return 0.6;
+        if (resolved.finish === "tinted") return 0.74;
+        return 0.74;
+      }
       if (resolved.finish === "clear") return 0.48;
-      if (resolved.finish === "tinted") return 0.66;
-      return 0.68;
+      if (resolved.finish === "tinted") return 0.62;
+      return 0.64;
     }
     const density = resolved.surfaceDensity || "resting";
     if (isLight) {
@@ -15993,7 +16017,9 @@ void main() {
     const innerRim = isLight ? `rgba(255, 255, 255, ${Math.min(0.95, Math.max(0.72, borderAlpha)).toFixed(2)})` : `rgba(255, 255, 255, ${Math.min(0.34, Math.max(0.18, borderAlpha * 0.44)).toFixed(2)})`;
     const shadowAlpha = (resolved.shadowIntensity * (isLight ? 0.12 : 0.22)).toFixed(2);
     const shadowBlur = Math.round(8 + resolved.shadowIntensity * 12);
-    const blurPx = Math.round(6 + resolved.blurAmount * 28);
+    const bt = role === "taskbar" || role === "popup" ? resolved.backdropTone || "dark" : "dark";
+    const blurBoost = bt === "busy" ? 0.14 : bt === "light" ? 0.08 : 0;
+    const blurPx = Math.round(6 + Math.min(0.7, resolved.blurAmount + blurBoost) * 28);
     return {
       tint,
       isLight,
@@ -16312,7 +16338,8 @@ void main() {
       r.earX || 0,
       r.earY || 0,
       r.autoDimming ? 1 : 0,
-      r.surfaceDensity || "resting"
+      r.surfaceDensity || "resting",
+      r.backdropTone || "dark"
     ].join("|");
   }
   function mountSurface(mountEl, initialConfig, options = {}) {

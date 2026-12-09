@@ -44,6 +44,10 @@ export interface LiquidGlassSurfaceConfig {
   // Apple HIG Regular vs Clear legibility scrim (role === 'notch')
   autoDimming?: boolean;
   surfaceDensity?: 'resting' | 'banner' | 'expanded';
+  // Real-time backdrop luminance & busyness adaptation (role === 'taskbar' | 'popup')
+  backdropTone?: 'dark' | 'light' | 'busy';
+  backdropLuma?: number;
+  backdropVariance?: number;
 }
 
 export interface LiquidGlassPresetDef {
@@ -343,5 +347,8 @@ export function resolveLiquidGlassConfig(
     earY: typeof raw?.earY === 'number' && Number.isFinite(raw.earY) ? clamp(raw.earY, 0, 48) : 0,
     autoDimming: raw?.autoDimming !== false,
     surfaceDensity: raw?.surfaceDensity === 'expanded' || raw?.surfaceDensity === 'banner' ? raw.surfaceDensity : 'resting',
+    backdropTone: raw?.backdropTone === 'light' || raw?.backdropTone === 'busy' ? raw.backdropTone : 'dark',
+    backdropLuma: typeof raw?.backdropLuma === 'number' && Number.isFinite(raw.backdropLuma) ? clamp(raw.backdropLuma, 0, 1) : 0.25,
+    backdropVariance: typeof raw?.backdropVariance === 'number' && Number.isFinite(raw.backdropVariance) ? clamp(raw.backdropVariance, 0, 1) : 0,
   };
 }

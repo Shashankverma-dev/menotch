@@ -37,17 +37,38 @@ function parseHexToTuple(hex: string): [number, number, number] | null {
 function resolveNotchScrimBoost(resolved: LiquidGlassSurfaceConfig, role: 'taskbar' | 'notch' | 'popup'): number {
   const isLight = resolved.overLight || resolved.finish === 'pearl';
   const autoDim = resolved.autoDimming !== false;
+  const bt = resolved.backdropTone || 'dark';
   if (role === 'taskbar') {
-    if (isLight) return 0.72;
-    if (resolved.finish === 'clear') return autoDim ? 0.30 : 0.18;
-    if (resolved.finish === 'tinted') return 0.48;
-    return autoDim ? 0.44 : 0.30;
+    if (isLight) return bt === 'light' ? 0.80 : (bt === 'busy' ? 0.78 : 0.70);
+    if (bt === 'light') {
+      if (resolved.finish === 'clear') return autoDim ? 0.48 : 0.30;
+      if (resolved.finish === 'tinted') return 0.64;
+      return autoDim ? 0.62 : 0.42;
+    }
+    if (bt === 'busy') {
+      if (resolved.finish === 'clear') return autoDim ? 0.42 : 0.26;
+      if (resolved.finish === 'tinted') return 0.58;
+      return autoDim ? 0.56 : 0.38;
+    }
+    if (resolved.finish === 'clear') return autoDim ? 0.24 : 0.16;
+    if (resolved.finish === 'tinted') return 0.42;
+    return autoDim ? 0.36 : 0.26;
   }
   if (role === 'popup') {
-    if (isLight) return 0.82;
+    if (isLight) return bt === 'light' ? 0.88 : 0.82;
+    if (bt === 'light') {
+      if (resolved.finish === 'clear') return 0.64;
+      if (resolved.finish === 'tinted') return 0.78;
+      return 0.78;
+    }
+    if (bt === 'busy') {
+      if (resolved.finish === 'clear') return 0.60;
+      if (resolved.finish === 'tinted') return 0.74;
+      return 0.74;
+    }
     if (resolved.finish === 'clear') return 0.48;
-    if (resolved.finish === 'tinted') return 0.66;
-    return 0.68;
+    if (resolved.finish === 'tinted') return 0.62;
+    return 0.64;
   }
   const density = resolved.surfaceDensity || 'resting';
   if (isLight) {
@@ -115,7 +136,9 @@ function buildStaticBackingStyle(
     : `rgba(255, 255, 255, ${Math.min(0.34, Math.max(0.18, borderAlpha * 0.44)).toFixed(2)})`;
   const shadowAlpha = (resolved.shadowIntensity * (isLight ? 0.12 : 0.22)).toFixed(2);
   const shadowBlur = Math.round(8 + resolved.shadowIntensity * 12);
-  const blurPx = Math.round(6 + resolved.blurAmount * 28);
+  const bt = (role === 'taskbar' || role === 'popup') ? (resolved.backdropTone || 'dark') : 'dark';
+  const blurBoost = bt === 'busy' ? 0.14 : (bt === 'light' ? 0.08 : 0);
+  const blurPx = Math.round(6 + Math.min(0.70, resolved.blurAmount + blurBoost) * 28);
 
   return {
     tint,
