@@ -901,6 +901,7 @@ class TaskbarManager {
             win.webContents.send('taskbar:set-revealed', false);
           } else {
             win.webContents.send('taskbar:set-revealed', true);
+            this.revealedDisplays.add(dId);
             this.setWinIgnoreMouse(win, dId, false);
           }
         }
@@ -1141,7 +1142,20 @@ class TaskbarManager {
       ? (cursor.y - display.bounds.y)
       : ((display.bounds.y + display.bounds.height) - cursor.y);
 
-    if (tbCfg.autoHide !== false && !this.lastFullscreenByDisplay.get(display.id)) {
+    if (this.lastFullscreenByDisplay.get(display.id) && tbCfg.fullscreenEdgeReveal === true) {
+      const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 300;
+      const fsWin = this.windows.get(display.id);
+      if (distFromEdge <= 3) {
+        if (fsWin && !fsWin.isDestroyed()) {
+          try { fsWin.showInactive(); fsWin.setAlwaysOnTop(true, 'status'); } catch (_) { }
+        }
+        this.revealTaskbar(display.id);
+      } else if (distFromEdge > (barHeight + 20) && !this.openPopupDisplays.has(display.id) && !this.hoverPreviewDisplays.has(display.id)) {
+        if (this.revealedDisplays.has(display.id)) {
+          this.concealTaskbar(display.id, hideDelay);
+        }
+      }
+    } else if (tbCfg.autoHide !== false && !this.lastFullscreenByDisplay.get(display.id)) {
       const triggerSensitivity = Math.max(8, tbCfg.revealSensitivity ? Number(tbCfg.revealSensitivity) : 8);
       const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
 
@@ -1225,7 +1239,7 @@ class TaskbarManager {
   }
 
   revealTaskbar(displayId) {
-    if (this.lastFullscreenByDisplay.get(displayId)) return;
+    if (this.lastFullscreenByDisplay.get(displayId) && !this.settings?.customTaskbar?.fullscreenEdgeReveal) return;
     const timer = this.hideTimers.get(displayId);
     if (timer) {
       clearTimeout(timer);
@@ -1716,9 +1730,17 @@ class TaskbarManager {
       let isAffectedDisplay = true;
       if (fullScreenCoords && typeof fullScreenCoords === 'string' && fullScreenCoords.includes(',')) {
         const [fl, ft, fw, fh] = fullScreenCoords.split(',').map(Number);
+        let physBounds = display.bounds;
+        try {
+          if (typeof screen.dipToScreenRect === 'function') {
+            physBounds = screen.dipToScreenRect(win, display.bounds);
+          }
+        } catch (_) { }
+        const cx = fl + (fw / 2);
+        const cy = ft + (fh / 2);
         isAffectedDisplay = (
-          (display.bounds.x === fl && display.bounds.y === ft) ||
-          (Math.abs(display.bounds.x - fl) < 50 && Math.abs(display.bounds.y - ft) < 50)
+          (Math.abs(physBounds.x - fl) < 60 && Math.abs(physBounds.y - ft) < 60) ||
+          (cx >= physBounds.x && cx <= (physBounds.x + physBounds.width) && cy >= physBounds.y && cy <= (physBounds.y + physBounds.height))
         );
       }
 

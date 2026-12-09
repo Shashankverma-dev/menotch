@@ -90,7 +90,7 @@ body {
   gap: 8px;
   pointer-events: auto;
   /* Taskbar itself is interactive */
-  transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1), transform 0.28s cubic-bezier(0.16, 1, 0.3, 1), background 0.3s ease;
+  transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1);
   transform: translateZ(0);
 }
 
@@ -271,6 +271,16 @@ body {
   border: none !important;
   box-shadow: none !important;
   padding: 0;
+}
+
+.taskbar-wrapper.align-left .taskbar-container.look-full {
+  display: flex !important;
+  justify-content: flex-start !important;
+  gap: 10px !important;
+}
+
+.taskbar-wrapper.align-left .taskbar-container.look-full .taskbar-island-tray {
+  margin-left: auto !important;
 }
 
 /* LOOK 3: Full (Full-width edge-to-edge continuous Liquid Glass bar - Ref Image 1) */
@@ -834,7 +844,7 @@ body {
   border: none;
   cursor: pointer;
   border-radius: 8px;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background-color 0.14s ease, color 0.14s ease;
   color: #f1f5f9;
 }
 
@@ -1093,7 +1103,7 @@ body {
   border: none;
   color: #cbd5e1;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.14s ease, color 0.14s ease;
 }
 
 .tb-tray-btn:hover {
@@ -1593,25 +1603,52 @@ body.position-top .tb-window-flyout {
   position: fixed;
   z-index: 999999;
   border-radius: 14px;
-  background: rgba(22, 24, 30, 0.78);
-  backdrop-filter: blur(34px) saturate(200%);
-  -webkit-backdrop-filter: blur(34px) saturate(200%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 28px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(0, 0, 0, 0.25);
-  padding: 9px 10px;
-  min-width: 244px;
+  background: rgba(18, 22, 30, 0.84);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 10px 28px rgba(0, 0, 0, 0.38);
+  padding: 10px;
+  min-width: 220px;
   max-width: min(92vw, 880px);
   display: flex;
   flex-direction: column;
   gap: 7px;
   pointer-events: auto;
-  animation: hoverPreviewIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 165ms cubic-bezier(0.22, 1, 0.36, 1), transform 165ms cubic-bezier(0.22, 1, 0.36, 1);
   transform-origin: bottom center;
 }
 
+.tb-hover-preview.is-open {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.tb-hover-preview.is-closing {
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 135ms ease-out, transform 135ms ease-out;
+  pointer-events: none;
+}
+
+body.position-top .tb-hover-preview {
+  transform: translateY(-6px);
+  transform-origin: top center;
+}
+
+body.position-top .tb-hover-preview.is-open {
+  transform: translateY(0);
+}
+
+body.position-top .tb-hover-preview.is-closing {
+  transform: translateY(-4px);
+}
+
 .tb-hover-preview.is-single-preview {
-  width: 264px;
-  max-width: 264px;
+  width: 288px;
+  max-width: 324px;
 }
 
 .tb-hover-preview.is-single-preview .tb-hover-header {
@@ -1630,7 +1667,7 @@ body.position-top .tb-window-flyout {
   align-items: center;
   justify-content: center;
   position: relative;
-  background: rgba(255, 255, 255, 0.05);
+  background: #0e1216;
 }
 
 .tb-hover-thumb-img {
@@ -1675,7 +1712,7 @@ body.position-top .tb-window-flyout {
   width: 100%;
   aspect-ratio: 16 / 10;
   border-radius: 7px;
-  background: rgba(255, 255, 255, 0.05);
+  background: #0e1216;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   overflow: hidden;
   display: flex;
@@ -2017,14 +2054,14 @@ body.position-top .tb-window-flyout {
 }
 
 .tb-hover-card {
-  width: 244px;
-  aspect-ratio: 16 / 10;
+  width: 268px;
+  height: 162px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.05);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  background: #0e1216;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10);
   overflow: hidden;
   cursor: pointer;
-  transition: all 0.16s ease;
+  transition: box-shadow 140ms ease;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -4255,40 +4292,51 @@ body[data-liquid-finish="pearl"] .taskbar-container.theme-liquid-glass .tb-divid
 .theme-liquid-glass .tb-app-btn,
 .theme-liquid-glass .tb-item,
 .theme-liquid-glass .tb-tray-btn {
-  border-radius: 11px;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.18s ease, box-shadow 0.2s ease;
+  border-radius: 10px;
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.14s ease;
 }
 
-.theme-liquid-glass .tb-app-btn:hover,
+.theme-liquid-glass .tb-app-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  transform: translateY(-1px) scale(1.03);
+}
+
 .theme-liquid-glass .tb-item:hover,
 .theme-liquid-glass .tb-tray-btn:hover {
-  background: rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 4px 12px rgba(0, 0, 0, 0.18);
-  transform: translateY(-3px) scale(1.05);
+  background: rgba(255, 255, 255, 0.14);
 }
 
 .theme-liquid-glass .tb-app-btn.is-active {
   background: rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 
 .theme-liquid-glass .tb-app-btn.is-running .tb-app-indicator {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   border-radius: 99px;
   background: rgba(255, 255, 255, 0.72);
 }
 
 .theme-liquid-glass .tb-app-btn.is-active .tb-app-indicator {
-  width: 16px;
-  height: 3.5px;
+  width: 14px;
+  height: 3px;
   border-radius: 99px;
   background: #ffffff;
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.72);
+  box-shadow: none;
+}
+
+body[data-liquid-finish="pearl"] .theme-liquid-glass .tb-app-btn:hover,
+body[data-liquid-finish="pearl"] .theme-liquid-glass .tb-item:hover,
+body[data-liquid-finish="pearl"] .theme-liquid-glass .tb-tray-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+  box-shadow: none;
 }
 
 body[data-liquid-finish="pearl"] .theme-liquid-glass .tb-app-btn.is-active {
-  background: rgba(255, 255, 255, 0.65);
+  background: rgba(15, 23, 42, 0.10);
+  box-shadow: none;
 }
 
 body[data-liquid-finish="pearl"] .theme-liquid-glass .tb-app-btn.is-running .tb-app-indicator {
@@ -4499,7 +4547,7 @@ body.has-rdev-glass .tb-hover-preview *::after {
 
 body.has-rdev-glass .tb-hover-card,
 body.has-rdev-glass .tb-hover-thumbnail {
-  background: rgba(15, 23, 42, 0.24) !important;
+  background: #0e1216 !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14) !important;
 }
 
@@ -4519,7 +4567,12 @@ body.has-rdev-glass .tb-hover-thumb-text {
 }
 
 body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-card,
-body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-thumbnail,
+body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-thumbnail {
+  background: #f1f5f9 !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.12) !important;
+}
+
 body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-mini-card {
   background: rgba(255, 255, 255, 0.56) !important;
   border-color: rgba(15, 23, 42, 0.12) !important;

@@ -35,10 +35,21 @@ function parseHexToTuple(hex: string): [number, number, number] | null {
 }
 
 function resolveNotchScrimBoost(resolved: LiquidGlassSurfaceConfig, role: 'taskbar' | 'notch' | 'popup'): number {
-  if (role !== 'notch') return 0;
   const isLight = resolved.overLight || resolved.finish === 'pearl';
-  const density = resolved.surfaceDensity || 'resting';
   const autoDim = resolved.autoDimming !== false;
+  if (role === 'taskbar') {
+    if (isLight) return 0.72;
+    if (resolved.finish === 'clear') return autoDim ? 0.30 : 0.18;
+    if (resolved.finish === 'tinted') return 0.48;
+    return autoDim ? 0.44 : 0.30;
+  }
+  if (role === 'popup') {
+    if (isLight) return 0.82;
+    if (resolved.finish === 'clear') return 0.48;
+    if (resolved.finish === 'tinted') return 0.66;
+    return 0.68;
+  }
+  const density = resolved.surfaceDensity || 'resting';
   if (isLight) {
     return density === 'expanded' ? 0.84 : (density === 'banner' ? 0.80 : 0.72);
   }

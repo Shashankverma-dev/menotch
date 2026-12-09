@@ -15930,10 +15930,21 @@ void main() {
     return [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255];
   }
   function resolveNotchScrimBoost(resolved, role) {
-    if (role !== "notch") return 0;
     const isLight = resolved.overLight || resolved.finish === "pearl";
-    const density = resolved.surfaceDensity || "resting";
     const autoDim = resolved.autoDimming !== false;
+    if (role === "taskbar") {
+      if (isLight) return 0.72;
+      if (resolved.finish === "clear") return autoDim ? 0.3 : 0.18;
+      if (resolved.finish === "tinted") return 0.48;
+      return autoDim ? 0.44 : 0.3;
+    }
+    if (role === "popup") {
+      if (isLight) return 0.82;
+      if (resolved.finish === "clear") return 0.48;
+      if (resolved.finish === "tinted") return 0.66;
+      return 0.68;
+    }
+    const density = resolved.surfaceDensity || "resting";
     if (isLight) {
       return density === "expanded" ? 0.84 : density === "banner" ? 0.8 : 0.72;
     }

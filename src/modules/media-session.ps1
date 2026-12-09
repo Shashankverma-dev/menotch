@@ -185,6 +185,7 @@ namespace TwoCode {
       [MarshalAs(UnmanagedType.Bool)] public bool fSourceClientAreaOnly;
     }
     [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr hThumbnailId, ref DWM_THUMBNAIL_PROPERTIES ptnProperties);
+    [DllImport("gdi32.dll")] static extern IntPtr CreateSolidBrush(uint crColor);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint crKey, out byte bAlpha, out uint dwFlags);
@@ -326,6 +327,8 @@ namespace TwoCode {
     }
 
     private static volatile bool _winEventDirty = false;
+    private static volatile bool _abFullscreenActive = false;
+    private static volatile bool _abRegistered = false;
     private static volatile bool _shellTaskbarRecreated = false;
     private static volatile bool _suppressNativePrimary = false;
     private static volatile bool _suppressNativeSecondary = false;
@@ -374,6 +377,18 @@ namespace TwoCode {
       }
       if (msg == 0x8002) { // WM_APP_CLEAR_DWM
         ClearDwmOnPumpThread();
+        return IntPtr.Zero;
+      }
+      if (msg == 0x8003) { // WM_APP_AB_NOTIFY (ABN_FULLSCREENAPP)
+        if ((int)wParam == 2) {
+          _abFullscreenActive = (lParam != IntPtr.Zero);
+          _winEventDirty = true;
+          lock (_wakeLock) {
+            if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
+              _wakeTcs.TrySetResult(true);
+            }
+          }
+        }
         return IntPtr.Zero;
       }
       return DefWindowProcW(hWnd, msg, wParam, lParam);
@@ -546,6 +561,7 @@ namespace TwoCode {
           wc.cbSize = (uint)Marshal.SizeOf(typeof(WNDCLASSEXW));
           wc.lpfnWndProc = _wndProcRef;
           wc.hInstance = hInst;
+          wc.hbrBackground = CreateSolidBrush(0x0016120E); // Opaque dark backing so DWM thumbnails never bleed background
           wc.lpszClassName = "MeNotchDwmSlotCls";
           RegisterClassExW(ref wc);
 
@@ -554,6 +570,15 @@ namespace TwoCode {
           uint st = 0x80000000u; // WS_POPUP
           _wmTaskbarCreated = RegisterWindowMessageW("TaskbarCreated");
           _pumpHwnd = CreateWindowExW(ex, "MeNotchDwmSlotCls", "MeNotchPump", st, -32000, -32000, 1, 1, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+          if (_pumpHwnd != IntPtr.Zero) {
+            try {
+              APPBARDATA abd = new APPBARDATA();
+              abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+              abd.hWnd = _pumpHwnd;
+              abd.uCallbackMessage = 0x8003;
+              if (SHAppBarMessage(0, ref abd) != UIntPtr.Zero) _abRegistered = true; // ABM_NEW for instant ABN_FULLSCREENAPP
+            } catch {}
+          }
           for (int i = 0; i < 4; i++) {
             _slotHwnds[i] = CreateWindowExW(ex, "MeNotchDwmSlotCls", "MeNotchDwmSlot", st, -32000, -32000, 10, 10, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
           }
@@ -1780,6 +1805,15 @@ namespace TwoCode {
           }
         } catch {}
 
+        try {
+          if (_abRegistered && _pumpHwnd != IntPtr.Zero) {
+            _abRegistered = false;
+            APPBARDATA abdRm = new APPBARDATA();
+            abdRm.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abdRm.hWnd = _pumpHwnd;
+            SHAppBarMessage(1, ref abdRm); // ABM_REMOVE
+          }
+        } catch {}
         if (wasHiddenInMem || modWorkInMem || fileSaysHidden) {
           try { RestoreOriginalWorkArea(); } catch {}
           try { SetNativeTaskbarSuppression(false, false); } catch {}
@@ -1844,12 +1878,14 @@ namespace TwoCodeMon {
       } finally { if (old != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(old); } catch {} } }
     }
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr h);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
     public static bool Covers() {
       IntPtr old = IntPtr.Zero;
       try { old = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
       try {
         IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return false;
+        if (IsZoomed(h)) return false; // Never classify normal maximized windows as fullscreen
         var sb = new System.Text.StringBuilder(64); GetClassName(h, sb, 64); string c = sb.ToString();
         if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return false;
         INFO i = new INFO(); i.Size = Marshal.SizeOf(typeof(INFO));

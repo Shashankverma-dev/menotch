@@ -985,7 +985,7 @@
           }
           const alreadyShowing = (hoverState === 'VISIBLE' || hoverState === 'INTERACTING' || hoverState === 'CLOSING');
           hoverState = 'HOVER_PENDING';
-          const baseDelay = Math.max(40, Math.min(500, Number(activeSettings?.hoverPreviewDelayMs ?? 150)));
+          const baseDelay = Math.max(40, Math.min(500, Number(activeSettings?.hoverPreviewDelayMs ?? 250)));
           const delayMs = alreadyShowing ? Math.min(55, baseDelay) : baseDelay;
           hoverDebounceTimer = setTimeout(() => {
             hoverDebounceTimer = null;
@@ -1410,8 +1410,10 @@
   }
 
   let dwmSyncRaf = null;
-  function syncVisibleDwmThumbnails() {
-    if (!hoverPreview || hoverPreview.classList.contains('hidden') || !window.taskbar?.syncDwmPreviews) return;
+  let hoverCloseAnimTimer = null;
+  let lastPreviewAspectKey = '';
+  function syncVisibleDwmThumbnails(allowAspectReflow = true) {
+    if (!hoverPreview || hoverPreview.classList.contains('hidden') || hoverPreview.classList.contains('is-closing') || !window.taskbar?.syncDwmPreviews) return;
     if (hoverPreview.classList.contains('is-compact-list')) {
       window.taskbar?.clearDwmPreviews?.();
       return;
@@ -1446,7 +1448,7 @@
       return;
     }
     window.taskbar.syncDwmPreviews(targets.map(t => ({ hwnd: t.hwnd, x: t.x, y: t.y, w: t.w, h: t.h, radius: t.radius }))).then(resList => {
-      if (!Array.isArray(resList) || hoverPreview.classList.contains('hidden')) return;
+      if (!Array.isArray(resList) || hoverPreview.classList.contains('hidden') || hoverPreview.classList.contains('is-closing')) return;
       for (const res of resList) {
         const slot = targets.find(t => String(t.hwnd) === String(res.hwnd));
         if (!slot) continue;
@@ -1455,6 +1457,26 @@
           slot.el.classList.add('has-dwm-live');
           if (slot.img) slot.img.classList.add('hidden');
           if (slot.ph) slot.ph.classList.add('hidden');
+          if (allowAspectReflow && hoverPreview.classList.contains('is-single-preview') && res.SrcW > 0 && res.SrcH > 0 && hoverCard) {
+            const aspect = res.SrcW / res.SrcH;
+            let tw = Math.round(Math.min(304, Math.max(200, 176 * aspect)));
+            let th = Math.round(tw / aspect);
+            if (th > 196) { th = 196; tw = Math.round(Math.max(200, th * aspect)); }
+            if (th < 118) { th = 118; }
+            const aspectKey = `${res.hwnd}:${tw}x${th}`;
+            if (aspectKey !== lastPreviewAspectKey && (Math.abs(tw - slot.w) >= 4 || Math.abs(th - slot.h) >= 4)) {
+              lastPreviewAspectKey = aspectKey;
+              hoverCard.style.width = `${tw}px`;
+              hoverCard.style.height = `${th}px`;
+              hoverPreview.style.width = `${tw + 20}px`;
+              const pr = hoverPreview.getBoundingClientRect();
+              window.taskbar?.setHoverPreviewState?.(true, {
+                left: pr.left, top: pr.top, right: pr.right, bottom: pr.bottom, width: pr.width, height: pr.height
+              });
+              requestAnimationFrame(() => syncVisibleDwmThumbnails(false));
+              return;
+            }
+          }
         } else {
           slot.el.classList.remove('has-dwm-live');
         }
@@ -1485,6 +1507,17 @@
     }
     hoverPreview.dataset.anchorKey = anchorKey || '';
     hoverState = 'OPENING';
+    if (hoverCloseAnimTimer) {
+      clearTimeout(hoverCloseAnimTimer);
+      hoverCloseAnimTimer = null;
+    }
+    hoverPreview.classList.remove('is-closing');
+    if (hoverCard) {
+      hoverCard.style.width = '';
+      hoverCard.style.height = '';
+    }
+    hoverPreview.style.width = '';
+    lastPreviewAspectKey = '';
     ensurePopupGlass('hover');
     if (hoverDismissTimer) {
       clearTimeout(hoverDismissTimer);
@@ -1558,8 +1591,6 @@
               <div class="tb-hover-icon">${renderIconHtml(grp.proc, null, grp.icon)}</div>
               <span class="tb-hover-title">${wTitleEsc}${w.isHung ? ' <span class="tb-hover-hung-badge">(Not Responding)</span>' : ''}${w.isMin ? ' (Minimized)' : ''}</span>
               <div class="tb-hover-actions">
-                <button class="tb-hover-btn tb-mini-min" title="${w.isMin ? 'Restore' : 'Minimize'}">${w.isMin ? SVG_RESTORE : SVG_MIN}</button>
-                <button class="tb-hover-btn tb-mini-max" title="${w.isMax ? 'Restore' : 'Maximize'}">${w.isMax ? SVG_RESTORE : SVG_MAX}</button>
                 <button class="tb-hover-btn tb-hover-close-btn tb-mini-close" title="Close">${SVG_CLOSE}</button>
               </div>
             </div>
@@ -1581,20 +1612,6 @@
             e.stopPropagation();
             lastControlActionAt = Date.now();
             window.taskbar?.focusWindow?.(w.hwnd);
-            hideHoverPreview();
-          });
-          card.querySelector('.tb-mini-min')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            lastControlActionAt = Date.now();
-            if (w.isMin) window.taskbar?.restoreWindow?.(w.hwnd);
-            else window.taskbar?.minimizeWindow?.(w.hwnd);
-            hideHoverPreview();
-          });
-          card.querySelector('.tb-mini-max')?.addEventListener('click', (e) => {
-            e.stopPropagation();
-            lastControlActionAt = Date.now();
-            if (w.isMax) window.taskbar?.restoreWindow?.(w.hwnd);
-            else window.taskbar?.maximizeWindow?.(w.hwnd);
             hideHoverPreview();
           });
           card.querySelector('.tb-mini-close')?.addEventListener('click', (e) => {
@@ -1625,7 +1642,7 @@
       hideHoverPreview();
       return;
     }
-    const previewWidth = isCompactList ? 310 : (wins.length > 1 ? Math.min(860, wins.length * 216 + 20) : 264);
+    const previewWidth = isCompactList ? 310 : (wins.length > 1 ? Math.min(860, wins.length * 216 + 20) : 288);
     const computePosX = (anchorRect) => {
       const rawCenter = anchorRect.left + anchorRect.width / 2 - previewWidth / 2;
       return Math.round(Math.max(10, Math.min(window.innerWidth - previewWidth - 10, rawCenter)));
@@ -1643,8 +1660,14 @@
       hoverPreview.style.top = 'auto';
     }
     hoverPreview.classList.remove('hidden');
+    hoverPreview.classList.remove('is-open');
     hoverState = 'VISIBLE';
     openFlyoutCanvas(520);
+    requestAnimationFrame(() => {
+      if (!hoverPreview.classList.contains('hidden') && !hoverPreview.classList.contains('is-closing')) {
+        hoverPreview.classList.add('is-open');
+      }
+    });
 
     const finalizePreviewBoundsAndDwm = () => {
       if (hoverPreview.classList.contains('hidden')) return;
@@ -1715,18 +1738,34 @@
       clearTimeout(hoverDismissTimer);
       hoverDismissTimer = null;
     }
+    if (hoverCloseAnimTimer) {
+      clearTimeout(hoverCloseAnimTimer);
+      hoverCloseAnimTimer = null;
+    }
     if (dwmSyncRaf) {
       cancelAnimationFrame(dwmSyncRaf);
       dwmSyncRaf = null;
     }
     isMouseOverPreview = false;
     dwmLiveHwnds.clear();
-    if (hoverPreview) hoverPreview.classList.add('hidden');
     activeHoverGroup = null;
     hoverState = 'HIDDEN';
     window.taskbar?.clearDwmPreviews?.();
     window.taskbar?.setHoverPreviewState?.(false, null);
-    setTimeout(updateMouseIgnoreState, 60);
+    if (hoverPreview && !hoverPreview.classList.contains('hidden')) {
+      hoverPreview.classList.remove('is-open');
+      hoverPreview.classList.add('is-closing');
+      hoverCloseAnimTimer = setTimeout(() => {
+        hoverCloseAnimTimer = null;
+        if (hoverState === 'HIDDEN' && hoverPreview) {
+          hoverPreview.classList.add('hidden');
+          hoverPreview.classList.remove('is-closing');
+        }
+        updateMouseIgnoreState();
+      }, 135);
+    } else {
+      setTimeout(updateMouseIgnoreState, 60);
+    }
   }
 
   function scheduleHideHoverPreview() {
@@ -1739,7 +1778,7 @@
       } else {
         hoverState = 'INTERACTING';
       }
-    }, 240);
+    }, 200);
   }
 
   if (hoverPreview) {
