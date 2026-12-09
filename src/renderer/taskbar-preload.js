@@ -132,6 +132,7 @@ contextBridge.exposeInMainWorld('taskbar', {
   mediaToggle: () => ipcRenderer.invoke('media:toggle'),
   mediaNext: () => ipcRenderer.invoke('media:next'),
   mediaPrev: () => ipcRenderer.invoke('media:prev'),
+  mediaSeek: (posMs) => ipcRenderer.invoke('media:seek', posMs),
   mediaToggleMute: () => ipcRenderer.invoke('media:mute'),
 
   // Stopwatch / Timer Controls

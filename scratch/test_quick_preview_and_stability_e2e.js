@@ -244,6 +244,15 @@ function killMeNotchTree() {
       await new Promise(r => setTimeout(r, 220));
       const flyout = document.getElementById('tbQuickSettingsFlyout');
       const qsOpen = Boolean(flyout && !flyout.classList.contains('hidden'));
+      const qsRect = flyout ? flyout.getBoundingClientRect() : null;
+      const qsRadius = flyout ? getComputedStyle(flyout).borderRadius : '';
+      const qsClock = document.getElementById('tbQsClockTime')?.textContent || '';
+      const qsClockSize = getComputedStyle(document.getElementById('tbQsClockTime')).fontSize;
+      const qsDate = document.getElementById('tbQsClockDate')?.textContent || '';
+      const hasProfileBtn = Boolean(document.getElementById('tbQsHeaderProfile'));
+      const hasSettingsBtn = Boolean(document.getElementById('tbQsHeaderSettings'));
+      const hasPowerBtn = Boolean(document.getElementById('tbQsHeaderPower'));
+      const hasMediaSeek = Boolean(document.getElementById('tbQsMediaSeek'));
       const wifiCard = document.getElementById('tbQsWifiCard');
       const activeIconBg = wifiCard?.classList.contains('is-active')
         ? getComputedStyle(document.getElementById('tbQsWifiIcon')).backgroundColor
@@ -264,10 +273,13 @@ function killMeNotchTree() {
       await new Promise(r => setTimeout(r, 120));
       const backToMain = !document.getElementById('qsMainView')?.classList.contains('hidden');
       document.body.click();
-      return { qsOpen, activeIconBg, activeCardBg, utilIcons, volValBefore, wifiViewOpen, hasBack, hasRefresh, hasSubToggle, backToMain };
+      return { qsOpen, qsW: Math.round(qsRect?.width || 0), qsRadius, qsClock, qsClockSize, qsDate, hasProfileBtn, hasSettingsBtn, hasPowerBtn, hasMediaSeek, activeIconBg, activeCardBg, utilIcons, volValBefore, wifiViewOpen, hasBack, hasRefresh, hasSubToggle, backToMain };
     `);
-    assert('5. Quick Settings & Wi-Fi Panel open, navigate, and render redesigned Apple-glass tokens',
-      qsResult.qsOpen && qsResult.utilIcons === 4 && qsResult.wifiViewOpen &&
+    assert('5. Control Center & Wi-Fi Panel render header clock, Profile/Settings/Power, seekable media & Apple-glass tokens',
+      qsResult.qsOpen && qsResult.qsW === 376 && qsResult.qsRadius === '24px' &&
+      qsResult.qsClock.length >= 4 && qsResult.qsClockSize === '30px' &&
+      qsResult.hasProfileBtn && qsResult.hasSettingsBtn && qsResult.hasPowerBtn && qsResult.hasMediaSeek &&
+      qsResult.utilIcons === 4 && qsResult.wifiViewOpen &&
       qsResult.hasBack && qsResult.hasRefresh && qsResult.hasSubToggle && qsResult.backToMain &&
       (qsResult.activeIconBg === 'inactive' || qsResult.activeIconBg === 'rgb(10, 132, 255)'),
       JSON.stringify(qsResult));

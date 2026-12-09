@@ -558,6 +558,17 @@
         clockDate.style.display = showDate ? 'block' : 'none';
       }
     }
+    const qsClockTimeEl = document.getElementById('tbQsClockTime');
+    const qsClockDateEl = document.getElementById('tbQsClockDate');
+    if (qsClockTimeEl) {
+      let qh = now.getHours();
+      let qampm = '';
+      if (!isMilitary) { qampm = qh >= 12 ? ' PM' : ' AM'; qh = qh % 12 || 12; }
+      qsClockTimeEl.textContent = `${qh}:${String(now.getMinutes()).padStart(2, '0')}${qampm}`;
+    }
+    if (qsClockDateEl) {
+      qsClockDateEl.textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    }
     if (tbClockItem) {
       tbClockItem.dataset.tooltip = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     }
@@ -598,6 +609,10 @@
       else if (remStr) qsParts.push(`${remStr} left`);
       if (saverStr) qsParts.push('Saver');
       qsBatteryPct.textContent = qsParts.join(' · ');
+    }
+    const qsBatteryBolt = document.getElementById('tbQsBatteryBolt');
+    if (qsBatteryBolt) {
+      qsBatteryBolt.classList.toggle('hidden', !bat.charging);
     }
     if (batteryDot) {
       batteryDot.classList.toggle('is-charging', Boolean(bat.charging));
@@ -2715,9 +2730,18 @@
   }
 
   // 10. Media Widget Handler
+  function formatMediaDurationMs(ms) {
+    const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000));
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  let lastMediaDurationMs = 0;
   function handleMediaUpdate(media) {
     if (!mediaWidget) return;
     hasLiveMediaData = Boolean(media && media.active && media.title);
+    const qsMediaCard = document.getElementById('tbQsMediaCard');
     if (hasLiveMediaData) {
       if (activeSettings?.widgets?.media !== false) {
         mediaWidget.classList.remove('hidden');
@@ -2739,10 +2763,93 @@
           '<rect x="6" y="4" width="3.5" height="16" rx="1"/><rect x="14.5" y="4" width="3.5" height="16" rx="1"/>' :
           '<polygon points="5 3 19 12 5 21 5 3"/>';
       }
+
+      if (qsMediaCard) {
+        qsMediaCard.classList.remove('hidden');
+        const qt = document.getElementById('tbQsMediaTitle');
+        const qa = document.getElementById('tbQsMediaArtist');
+        const qImg = document.getElementById('tbQsMediaArtImg');
+        const qFb = document.getElementById('tbQsMediaArtFallback');
+        const qPlaySvg = document.getElementById('tbQsMediaPlaySvg');
+        const qCur = document.getElementById('tbQsMediaTimeCur');
+        const qDur = document.getElementById('tbQsMediaTimeDur');
+        const qSeek = document.getElementById('tbQsMediaSeek');
+        if (qt) qt.textContent = media.title || 'Playing';
+        if (qa) qa.textContent = media.artist || media.album || 'Media session';
+        if (media.art && qImg) {
+          qImg.src = media.art;
+          qImg.classList.remove('hidden');
+          if (qFb) qFb.classList.add('hidden');
+        } else {
+          if (qImg) qImg.classList.add('hidden');
+          if (qFb) qFb.classList.remove('hidden');
+        }
+        if (qPlaySvg) {
+          qPlaySvg.innerHTML = isMediaPlaying
+            ? '<rect x="6" y="4" width="3.5" height="16" rx="1"/><rect x="14.5" y="4" width="3.5" height="16" rx="1"/>'
+            : '<polygon points="5 3 19 12 5 21 5 3"/>';
+        }
+        const posMs = Number(media.position) || 0;
+        const durMs = Number(media.duration) || 0;
+        lastMediaDurationMs = durMs;
+        if (qCur) qCur.textContent = formatMediaDurationMs(posMs);
+        if (qDur) qDur.textContent = formatMediaDurationMs(durMs);
+        const pct = durMs > 0 ? Math.min(100, Math.round((posMs / durMs) * 100)) : 0;
+        if (qSeek) {
+          qSeek.value = String(pct);
+          qSeek.disabled = !(durMs > 0);
+          qSeek.style.setProperty('--seek-pct', `${pct}%`);
+        }
+      }
     } else {
+      lastMediaDurationMs = 0;
       mediaWidget.classList.add('hidden');
+      if (qsMediaCard) qsMediaCard.classList.add('hidden');
     }
   }
+
+  document.getElementById('tbQsHeaderProfile')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.taskbar?.openSystemTool?.('ms-settings:yourinfo');
+    hideQuickSettings();
+  });
+  document.getElementById('tbQsHeaderSettings')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.taskbar?.openSettings?.();
+    hideQuickSettings();
+  });
+  document.getElementById('tbQsMediaSeek')?.addEventListener('input', (e) => {
+    const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+    e.target.style.setProperty('--seek-pct', `${val}%`);
+    const qCur = document.getElementById('tbQsMediaTimeCur');
+    if (qCur && lastMediaDurationMs > 0) {
+      qCur.textContent = formatMediaDurationMs(Math.round((val / 100) * lastMediaDurationMs));
+    }
+  });
+  document.getElementById('tbQsMediaSeek')?.addEventListener('change', (e) => {
+    const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+    if (lastMediaDurationMs > 0) {
+      window.taskbar?.mediaSeek?.(Math.round((val / 100) * lastMediaDurationMs));
+    }
+  });
+
+  document.getElementById('tbQsHeaderPower')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.taskbar?.triggerPowerMenu?.();
+    hideQuickSettings();
+  });
+  document.getElementById('tbQsMediaPrev')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.taskbar?.mediaPrev?.();
+  });
+  document.getElementById('tbQsMediaPlay')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.taskbar?.mediaToggle?.();
+  });
+  document.getElementById('tbQsMediaNext')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    window.taskbar?.mediaNext?.();
+  });
 
   if (btnMediaPlay) {
     btnMediaPlay.addEventListener('click', (e) => {
@@ -3557,7 +3664,7 @@
     const target = anchorEl || btnVolume || tbWifiItem;
     if (!target) return;
     const rect = target.getBoundingClientRect();
-    const flyoutWidth = 356;
+    const flyoutWidth = 376;
 
     let left = rect.left + (rect.width / 2) - (flyoutWidth / 2);
     if (left + flyoutWidth > window.innerWidth - 10) left = window.innerWidth - flyoutWidth - 10;
@@ -3574,7 +3681,7 @@
       quickSettingsFlyout.style.bottom = `${tbH + 4}px`;
       quickSettingsFlyout.style.top = 'auto';
     }
-    openFlyoutCanvas(520);
+    openFlyoutCanvas(640);
   }
 
   function escHtml(val) {
@@ -4452,7 +4559,7 @@
     if (!api || !glassActive) return;
 
     const hostMap = {
-      qs: { el: tbQsGlassHostEl, r: 16 },
+      qs: { el: tbQsGlassHostEl, r: 24 },
       hover: { el: tbHoverGlassHostEl, r: 14 },
       winFlyout: { el: tbWindowFlyoutGlassHostEl, r: 16 },
       tray: { el: tbTrayGlassHostEl, r: 16 },

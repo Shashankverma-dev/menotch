@@ -512,7 +512,27 @@
     <div class="mn-lg-mount" id="tbQsGlassHost"></div>
     <!-- MAIN CONTROL CENTER VIEW -->
     <div class="tb-qs-view" id="qsMainView">
-      <div class="tb-qs-grid">
+      <div class="tb-cc-handle" aria-hidden="true"></div>
+      <div class="tb-cc-header">
+        <div class="tb-cc-clock-wrap">
+          <div class="tb-cc-clock" id="tbQsClockTime">12:00</div>
+          <div class="tb-cc-date" id="tbQsClockDate">Wednesday, Dec 9</div>
+        </div>
+        <div class="tb-cc-header-actions">
+          <button type="button" class="tb-cc-hdr-btn" id="tbQsHeaderProfile" title="Windows Account &amp; Profile">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          </button>
+          <button type="button" class="tb-cc-hdr-btn" id="tbQsHeaderSettings" title="MeNotch Settings">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </button>
+          <button type="button" class="tb-cc-hdr-btn" id="tbQsHeaderPower" title="Power &amp; Session Menu">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Connectivity Section (Wi-Fi + Bluetooth) -->
+      <div class="tb-qs-grid tb-cc-connectivity">
         <!-- Wi-Fi Split Card -->
         <div class="tb-qs-card" id="tbQsWifiCard">
           <button class="tb-qs-card-toggle" id="tbQsWifiToggle" title="Toggle Wi-Fi On/Off">
@@ -551,40 +571,36 @@
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
         </div>
+      </div>
 
-        <!-- Airplane Mode Card -->
-        <div class="tb-qs-card" id="tbQsAirplaneCard">
-          <button class="tb-qs-card-toggle tb-qs-card-full" id="tbQsAirplaneToggle" title="Toggle Airplane Mode">
+      <!-- Unified 4-Column Quick Controls Section -->
+      <div class="tb-cc-controls-section" id="tbQsUtilities">
+        <div class="tb-qs-card tb-cc-mini-tile" id="tbQsAirplaneCard">
+          <button class="tb-qs-card-toggle tb-cc-mini-btn" id="tbQsAirplaneToggle" title="Toggle Airplane Mode">
             <div class="tb-qs-card-icon">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.3c.4-.2.6-.6.5-1.1z"/>
               </svg>
             </div>
-            <div class="tb-qs-card-text">
-              <span class="tb-qs-card-label">Airplane mode</span>
-              <span class="tb-qs-card-status" id="tbQsAirplaneStatus">Off</span>
-            </div>
+            <span class="tb-cc-mini-label">Airplane</span>
+            <span class="tb-qs-card-status tb-cc-mini-status" id="tbQsAirplaneStatus">Off</span>
           </button>
         </div>
 
-        <!-- Night Light Card -->
-        <div class="tb-qs-card" id="tbQsNightLightCard">
-          <button class="tb-qs-card-toggle tb-qs-card-full" id="tbQsNightLightToggle" title="Toggle Night Light">
+        <div class="tb-qs-card tb-cc-mini-tile" id="tbQsNightLightCard">
+          <button class="tb-qs-card-toggle tb-cc-mini-btn" id="tbQsNightLightToggle" title="Toggle Night Light">
             <div class="tb-qs-card-icon">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
               </svg>
             </div>
-            <div class="tb-qs-card-text">
-              <span class="tb-qs-card-label">Night light</span>
-              <span class="tb-qs-card-status" id="tbQsNightLightStatus">Off</span>
-            </div>
+            <span class="tb-cc-mini-label">Night light</span>
+            <span class="tb-qs-card-status tb-cc-mini-status" id="tbQsNightLightStatus">Off</span>
           </button>
         </div>
 
-        <!-- Mobile Hotspot Card -->
-        <div class="tb-qs-card" id="tbQsHotspotCard">
-          <button class="tb-qs-card-toggle tb-qs-card-full" id="tbQsHotspotToggle" title="Toggle Mobile Hotspot">
+        <div class="tb-qs-card tb-cc-mini-tile" id="tbQsHotspotCard">
+          <button class="tb-qs-card-toggle tb-cc-mini-btn" id="tbQsHotspotToggle" title="Toggle Mobile Hotspot">
             <div class="tb-qs-card-icon">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
                 <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
@@ -594,51 +610,42 @@
                 <path d="M18.5 5.5a9.2 9.2 0 0 1 0 13"/>
               </svg>
             </div>
-            <div class="tb-qs-card-text">
-              <span class="tb-qs-card-label">Mobile hotspot</span>
-              <span class="tb-qs-card-status" id="tbQsHotspotStatus">Off</span>
-            </div>
+            <span class="tb-cc-mini-label">Hotspot</span>
+            <span class="tb-qs-card-status tb-cc-mini-status" id="tbQsHotspotStatus">Off</span>
           </button>
         </div>
 
-        <!-- VPN Split Card -->
-        <div class="tb-qs-card" id="tbQsVpnCard">
-          <button class="tb-qs-card-toggle" id="tbQsVpnToggle" title="VPN Connections">
+        <div class="tb-qs-card tb-cc-mini-tile" id="tbQsVpnCard">
+          <button class="tb-qs-card-toggle tb-cc-mini-btn" id="tbQsVpnToggle" title="VPN Connections">
             <div class="tb-qs-card-icon">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
                 <path d="M9 12l2 2 4-4"/>
               </svg>
             </div>
-            <div class="tb-qs-card-text">
-              <span class="tb-qs-card-label">VPN</span>
-              <span class="tb-qs-card-status" id="tbQsVpnStatus">Checking...</span>
-            </div>
+            <span class="tb-cc-mini-label">VPN</span>
+            <span class="tb-qs-card-status tb-cc-mini-status" id="tbQsVpnStatus">Off</span>
           </button>
-          <button class="tb-qs-card-arrow" id="tbQsVpnSettings" title="Manage VPN connections">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          <button class="tb-cc-mini-subdot" id="tbQsVpnSettings" title="Manage VPN connections" aria-label="Manage VPN">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
         </div>
 
-        <!-- Focus / Do Not Disturb Card -->
-        <div class="tb-qs-card" id="tbQsFocusCard">
-          <button class="tb-qs-card-toggle tb-qs-card-full" id="tbQsFocusToggle" title="Toggle Focus / Do Not Disturb">
+        <div class="tb-qs-card tb-cc-mini-tile" id="tbQsFocusCard">
+          <button class="tb-qs-card-toggle tb-cc-mini-btn" id="tbQsFocusToggle" title="Toggle Focus / Do Not Disturb">
             <div class="tb-qs-card-icon">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
                 <line x1="4" y1="4" x2="20" y2="20"/>
               </svg>
             </div>
-            <div class="tb-qs-card-text">
-              <span class="tb-qs-card-label">Focus / DND</span>
-              <span class="tb-qs-card-status" id="tbQsFocusStatus">Off</span>
-            </div>
+            <span class="tb-cc-mini-label">Focus</span>
+            <span class="tb-qs-card-status tb-cc-mini-status" id="tbQsFocusStatus">Off</span>
           </button>
         </div>
 
-        <!-- Accessibility Sub-Panel Card -->
-        <div class="tb-qs-card" id="tbQsA11yCard">
-          <button class="tb-qs-card-toggle" id="tbQsA11yToggle" title="Open Accessibility tools">
+        <div class="tb-qs-card tb-cc-mini-tile" id="tbQsA11yCard">
+          <button class="tb-qs-card-toggle tb-cc-mini-btn" id="tbQsA11yToggle" title="Open Accessibility tools">
             <div class="tb-qs-card-icon">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="5" r="2"/>
@@ -647,34 +654,40 @@
                 <path d="M12 15l3 5"/>
               </svg>
             </div>
-            <div class="tb-qs-card-text">
-              <span class="tb-qs-card-label">Accessibility</span>
-              <span class="tb-qs-card-status">Tools</span>
-            </div>
+            <span class="tb-cc-mini-label">A11y</span>
+            <span class="tb-qs-card-status tb-cc-mini-status">Tools</span>
           </button>
-          <button class="tb-qs-card-arrow" id="tbQsA11ySettings" title="Accessibility tools">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+          <button class="tb-cc-mini-subdot" id="tbQsA11ySettings" title="Accessibility tools" aria-label="Accessibility tools">
+            <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>
           </button>
         </div>
-      </div>
 
-      <!-- Compact Utility Shortcuts (Project, Cast, Nearby Sharing, Location) -->
-      <div class="tb-qs-utilities" id="tbQsUtilities">
-        <button type="button" class="tb-qs-util-btn" id="tbQsUtilProject" title="Project display (Win + P)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-          <span>Project</span>
+        <button type="button" class="tb-qs-util-btn tb-cc-mini-btn" id="tbQsUtilProject" title="Project display (Win + P)">
+          <div class="tb-qs-card-icon">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+          </div>
+          <span class="tb-cc-mini-label">Project</span>
         </button>
-        <button type="button" class="tb-qs-util-btn" id="tbQsUtilCast" title="Cast screen (Win + K)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg>
-          <span>Cast</span>
+
+        <button type="button" class="tb-qs-util-btn tb-cc-mini-btn" id="tbQsUtilCast" title="Cast screen (Win + K)">
+          <div class="tb-qs-card-icon">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 16.1A5 5 0 0 1 5.9 20M2 12.05A9 9 0 0 1 9.95 20M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6"/><line x1="2" y1="20" x2="2.01" y2="20"/></svg>
+          </div>
+          <span class="tb-cc-mini-label">Cast</span>
         </button>
-        <button type="button" class="tb-qs-util-btn" id="tbQsUtilNearby" title="Nearby sharing">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-          <span>Nearby</span>
+
+        <button type="button" class="tb-qs-util-btn tb-cc-mini-btn" id="tbQsUtilNearby" title="Nearby sharing">
+          <div class="tb-qs-card-icon">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </div>
+          <span class="tb-cc-mini-label">Nearby</span>
         </button>
-        <button type="button" class="tb-qs-util-btn" id="tbQsUtilLocation" title="Location privacy settings">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-          <span>Location</span>
+
+        <button type="button" class="tb-qs-util-btn tb-cc-mini-btn" id="tbQsUtilLocation" title="Location privacy settings">
+          <div class="tb-qs-card-icon">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+          </div>
+          <span class="tb-cc-mini-label">Location</span>
         </button>
       </div>
 
@@ -722,6 +735,36 @@
         </div>
       </div>
 
+      <!-- Integrated Media Player (hidden when nothing is active) -->
+      <div class="tb-cc-media-card hidden" id="tbQsMediaCard">
+        <div class="tb-cc-media-top">
+          <div class="tb-cc-media-art" id="tbQsMediaArtBox">
+            <img class="tb-cc-media-art-img hidden" id="tbQsMediaArtImg" src="" alt="Album artwork">
+            <svg class="tb-cc-media-art-fallback" id="tbQsMediaArtFallback" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          </div>
+          <div class="tb-cc-media-meta">
+            <div class="tb-cc-media-title" id="tbQsMediaTitle">Not playing</div>
+            <div class="tb-cc-media-artist" id="tbQsMediaArtist">Media session</div>
+          </div>
+          <div class="tb-cc-media-btns">
+            <button type="button" class="tb-cc-media-btn" id="tbQsMediaPrev" title="Previous track">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.2"/></svg>
+            </button>
+            <button type="button" class="tb-cc-media-btn is-play" id="tbQsMediaPlay" title="Play / Pause">
+              <svg id="tbQsMediaPlaySvg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+            </button>
+            <button type="button" class="tb-cc-media-btn" id="tbQsMediaNext" title="Next track">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.2"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="tb-cc-media-progress-row">
+          <span class="tb-cc-media-time" id="tbQsMediaTimeCur">0:00</span>
+          <input type="range" class="tb-cc-media-seek" id="tbQsMediaSeek" min="0" max="100" value="0" title="Seek playback position">
+          <span class="tb-cc-media-time" id="tbQsMediaTimeDur">0:00</span>
+        </div>
+      </div>
+
       <!-- Footer -->
       <div class="tb-qs-footer">
         <div class="tb-qs-battery" id="tbQsBattery">
@@ -729,10 +772,14 @@
             <rect x="2" y="7" width="16" height="10" rx="2" ry="2"/>
             <line x1="22" y1="11" x2="22" y2="13"/>
           </svg>
+          <svg class="tb-qs-battery-bolt hidden" id="tbQsBatteryBolt" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none" aria-hidden="true">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
+          </svg>
           <span id="tbQsBatteryPct">100%</span>
         </div>
         <button class="tb-qs-settings-btn" id="tbQsOpenSettings" title="All Windows settings">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>All Settings</span>
         </button>
       </div>
     </div>
