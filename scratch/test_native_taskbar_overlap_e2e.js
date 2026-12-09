@@ -321,6 +321,8 @@ using System.Runtime.InteropServices;
 public static class FsDesk {
   [DllImport("user32.dll")] public static extern IntPtr OpenDesktop(string d, uint f, bool i, uint a);
   [DllImport("user32.dll")] public static extern bool SetThreadDesktop(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
 }
 '@
 $hDef = [FsDesk]::OpenDesktop("Default", 0, $false, 0x01FF)
@@ -334,7 +336,7 @@ $f.TopMost = $true
 $t = New-Object System.Windows.Forms.Timer
 $t.Interval = 5000
 $t.Add_Tick({ $t.Stop(); $f.Close() })
-$f.Add_Shown({ $f.Activate(); $t.Start() })
+$f.Add_Shown({ [FsDesk]::SetForegroundWindow($f.Handle) | Out-Null; [FsDesk]::BringWindowToTop($f.Handle) | Out-Null; $f.Activate(); $t.Start() })
 [System.Windows.Forms.Application]::Run($f)
 `;
     const fsB64 = Buffer.from(fsPs, 'utf16le').toString('base64');
@@ -486,7 +488,7 @@ $f.Add_Shown({ $f.Activate(); $t.Start() })
     // 9. Total process-tree kill (/T) + --restore-taskbar emergency CLI recovery
     killMeNotchTree();
     await waitForNoMeNotch();
-    await sleep(400);
+    await sleep(1200);
     const child3 = spawn(EXE_PATH, [`--remote-debugging-port=${CDP_PORT + 2}`], { env: cleanEnv, stdio: 'ignore' });
     await waitForTargets(CDP_PORT + 2);
     for (let i = 0; i < 26; i++) {

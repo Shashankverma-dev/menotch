@@ -6,6 +6,7 @@ const { app, BrowserWindow, screen, ipcMain, shell, desktopCapturer } = require(
 const path = require('path');
 const fs = require('fs');
 const { exec, execSync, spawn } = require('child_process');
+const TaskbarWindowController = require('./taskbar-window-controller');
 
 // Cache for native Windows Shell extracted executable icons (bounded LRU)
 const MAX_ICON_CACHE = 150;
@@ -67,6 +68,7 @@ class TaskbarManager {
     this._pendingNativeHideTimer = null;
     this.workAreaBaseline = null;
     this._suppressingShutdownRestore = false;
+    this.windowController = new TaskbarWindowController();
   }
 
   getRecoveryFilePath() {
@@ -580,7 +582,6 @@ class TaskbarManager {
 
         if (!topoChanged && !recreate) {
           // Ignore self-triggered display-metrics-changed caused solely by workArea updates
-          this.updateBounds();
           return;
         }
 
@@ -645,7 +646,7 @@ class TaskbarManager {
       this.createWindows();
       for (const [dId, win] of this.windows.entries()) {
         if (win && !win.isDestroyed() && !win.isVisible() && !this.lastFullscreenByDisplay.get(dId)) {
-          try { win.showInactive(); } catch (_) { }
+          this.windowController.commitVisibility(dId, win, true, 'updateSettings');
         }
       }
       this.updateBounds();
@@ -693,9 +694,9 @@ class TaskbarManager {
 
   show() {
     this.createWindows();
-    for (const win of this.windows.values()) {
+    for (const [dId, win] of this.windows.entries()) {
       if (win && !win.isDestroyed()) {
-        try { win.showInactive(); } catch (_) { win.show(); }
+        this.windowController.commitVisibility(dId, win, true, 'show');
       }
     }
     this.updateBounds();
@@ -736,9 +737,10 @@ class TaskbarManager {
     }
     for (const timer of this.hideTimers.values()) clearTimeout(timer);
     this.hideTimers.clear();
-    for (const win of this.windows.values()) {
+    for (const [dId, win] of this.windows.entries()) {
       if (win && !win.isDestroyed()) {
-        win.hide();
+        this.windowController.nextTransitionGen(dId);
+        this.windowController.commitVisibility(dId, win, false, 'hide');
       }
     }
     this.revealedDisplays.clear();
@@ -860,15 +862,20 @@ class TaskbarManager {
         }
       }
 
-      const { x, y, width, height } = display.bounds;
-      const winY = isTop ? y : (y + height - barHeight);
+      const spawnBounds = this.windowController.computeStaticCanvasBounds(display, tbCfg) || {
+        x: display.bounds.x,
+        y: isTop ? display.bounds.y : (display.bounds.y + display.bounds.height - Math.min(660, Math.max(120, display.bounds.height - 20))),
+        width: display.bounds.width,
+        height: Math.min(660, Math.max(120, display.bounds.height - 20))
+      };
+      const { x, y: winY, width, height: spawnHeight } = spawnBounds;
 
       const win = new BrowserWindow({
         title: `MeNotch Taskbar - Display ${display.id}`,
         x,
         y: winY,
         width,
-        height: barHeight,
+        height: spawnHeight,
         frame: false,
         transparent: true,
         alwaysOnTop: true,
@@ -886,7 +893,7 @@ class TaskbarManager {
       });
 
       try {
-        win.setAlwaysOnTop(true, 'status');
+        this.windowController.commitZOrder(display.id, win, true, 'status', 'createWindows');
         win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: false });
       } catch (_) { }
 
@@ -934,36 +941,31 @@ class TaskbarManager {
         this.hoveredDisplays.delete(dId);
         this.loadedDisplays.delete(dId);
         this.readyDisplays.delete(dId);
+        this.windowController.resetDisplay(dId);
       });
 
       this.windows.set(dId, win);
-      console.log(`[TaskbarManager] Taskbar dock spawned for display ${dId} at:`, { x, y: winY, width, height: barHeight });
+      console.log(`[TaskbarManager] Taskbar dock spawned for display ${dId} at:`, spawnBounds);
     }
   }
 
-  setWinBoundsIfChanged(win, nextBounds) {
+  setWinBoundsIfChanged(win, nextBounds, eventName = 'setWinBoundsIfChanged') {
     if (!win || win.isDestroyed() || !nextBounds) return;
-    try {
-      const cur = win.getBounds();
-      if (cur.x !== nextBounds.x || cur.y !== nextBounds.y || cur.width !== nextBounds.width || cur.height !== nextBounds.height) {
-        win.setBounds(nextBounds, false);
-      }
-    } catch (_) { }
+    const displayId = this.getDisplayIdForWindow(win);
+    const display = screen.getAllDisplays().find(d => d.id === displayId) || screen.getPrimaryDisplay();
+    this.windowController.commitBounds(displayId, win, nextBounds, display, eventName, 'TaskbarManager');
   }
 
   updateBounds() {
     const tbCfg = this.settings.customTaskbar || {};
-    const barHeight = this.getBarHeight(tbCfg);
-    const isTop = tbCfg.position === 'top';
-
     for (const [displayId, win] of this.windows.entries()) {
       if (!win || win.isDestroyed()) continue;
       const display = screen.getAllDisplays().find(d => d.id === displayId);
       if (!display) continue;
-
-      const { x, y, width, height } = display.bounds;
-      const winY = isTop ? y : (y + height - barHeight);
-      this.setWinBoundsIfChanged(win, { x, y: winY, width, height: barHeight });
+      const nextBounds = this.windowController.computeStaticCanvasBounds(display, tbCfg);
+      if (nextBounds) {
+        this.windowController.commitBounds(displayId, win, nextBounds, display, 'updateBounds', 'TaskbarManager');
+      }
     }
   }
 
@@ -1060,13 +1062,8 @@ class TaskbarManager {
       }
     }
     if (!targetDisplay) targetDisplay = screen.getPrimaryDisplay();
-    const tbCfg = this.settings.customTaskbar || {};
-    const isTop = tbCfg.position === 'top';
-    const { x, y, width, height } = targetDisplay.bounds;
-    const canvasHeight = Math.min(requestedHeight || 520, height - 20);
-    const winY = isTop ? y : (y + height - canvasHeight);
+    const canvasHeight = this.windowController.getCanvasHeightForDisplay(targetDisplay);
     try {
-      this.setWinBoundsIfChanged(win, { x, y: winY, width, height: canvasHeight });
       if (win.webContents && !win.webContents.isDestroyed()) {
         win.webContents.send('taskbar:canvas-resized', { height: canvasHeight });
       }
@@ -1075,28 +1072,13 @@ class TaskbarManager {
 
   collapseCanvas(win) {
     if (!win || win.isDestroyed()) return;
-    let targetDisplay = null;
-    let targetDisplayId = null;
     for (const [displayId, w] of this.windows.entries()) {
       if (w === win) {
-        targetDisplayId = displayId;
         this.openPopupDisplays.delete(displayId);
-        targetDisplay = screen.getAllDisplays().find(d => d.id === displayId);
         break;
       }
     }
-    if (!targetDisplay) targetDisplay = screen.getPrimaryDisplay();
-    const tbCfg = this.settings.customTaskbar || {};
-    const barHeight = this.getBarHeight(tbCfg);
-    const isTop = tbCfg.position === 'top';
-    const { x, y, width, height } = targetDisplay.bounds;
-    const winY = isTop ? y : (y + height - barHeight);
     try {
-      const cur = win.getBounds();
-      if (cur.x === x && cur.y === winY && cur.width === width && cur.height === barHeight) {
-        return;
-      }
-      this.setWinBoundsIfChanged(win, { x, y: winY, width, height: barHeight });
       if (win.webContents && !win.webContents.isDestroyed()) {
         win.webContents.send('taskbar:request-geometry');
       }
@@ -1165,11 +1147,7 @@ class TaskbarManager {
       if (!isD3DFs && tbCfg.fullscreenEdgeReveal !== false) {
         const triggerSensitivity = Math.max(4, Number(tbCfg.revealSensitivity || 4));
         const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 350;
-        const fsWin = this.windows.get(display.id);
         if (distFromEdge <= triggerSensitivity) {
-          if (fsWin && !fsWin.isDestroyed()) {
-            try { fsWin.showInactive(); fsWin.setAlwaysOnTop(true, 'status'); } catch (_) { }
-          }
           this.revealTaskbar(display.id);
         } else if (distFromEdge > (barHeight + 20) && !this.openPopupDisplays.has(display.id) && !this.hoverPreviewDisplays.has(display.id)) {
           if (this.revealedDisplays.has(display.id)) {
@@ -1269,19 +1247,22 @@ class TaskbarManager {
       clearTimeout(timer);
       this.hideTimers.delete(displayId);
     }
+    const gen = this.windowController.nextTransitionGen(displayId);
     this.displayStates.set(displayId, 'VISIBLE');
     if (this.revealedDisplays.has(displayId)) return;
     this.revealedDisplays.add(displayId);
 
     const win = this.windows.get(displayId);
     if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
-      try {
-        if (!win.isVisible()) win.showInactive();
-        win.setAlwaysOnTop(true, 'status');
-      } catch (_) { }
+      this.windowController.commitVisibility(displayId, win, true, 'revealTaskbar');
+      this.windowController.commitZOrder(displayId, win, true, 'status', 'revealTaskbar');
       win.webContents.send('taskbar:set-revealed', true);
       this.setWinIgnoreMouse(win, displayId, false);
-      setTimeout(() => this.applyDisplayGlass(displayId), 180);
+      setTimeout(() => {
+        if (this.windowController.isTransitionCurrent(displayId, gen)) {
+          this.applyDisplayGlass(displayId);
+        }
+      }, 180);
     }
   }
 
@@ -1306,6 +1287,7 @@ class TaskbarManager {
       this.displayStates.set(displayId, 'VISIBLE');
       return;
     }
+    const gen = this.windowController.nextTransitionGen(displayId);
     this.revealedDisplays.delete(displayId);
     this.displayStates.set(displayId, this.lastFullscreenByDisplay.get(displayId) ? 'FULLSCREEN' : 'HIDDEN');
     try { this.mediaController?.clearDwmPreviews?.(); } catch (_) { }
@@ -1315,9 +1297,11 @@ class TaskbarManager {
       win.webContents.send('taskbar:set-revealed', false);
       this.setWinIgnoreMouse(win, displayId, true);
       setTimeout(() => {
+        if (!this.windowController.isTransitionCurrent(displayId, gen)) return;
         if (!this.revealedDisplays.has(displayId)) {
           if (this.lastFullscreenByDisplay.get(displayId) && win && !win.isDestroyed()) {
-            try { win.setAlwaysOnTop(false); win.hide(); } catch (_) { }
+            this.windowController.commitZOrder(displayId, win, false, 'normal', 'doConceal:fullscreen');
+            this.windowController.commitVisibility(displayId, win, false, 'doConceal:fullscreen');
           }
           this.applyDisplayGlass(displayId);
         }
@@ -1703,7 +1687,7 @@ class TaskbarManager {
           this.applyWorkAreaMode();
           for (const [dId, w] of this.windows.entries()) {
             if (w && !w.isDestroyed() && !this.lastFullscreenByDisplay.get(dId)) {
-              try { w.setAlwaysOnTop(true, 'status'); } catch (_) { }
+              this.windowController.commitZOrder(dId, w, true, 'status', 'shell-taskbar-recreated');
             }
           }
           if (typeof this.mediaController?.getSystemTrayApps === 'function') {
@@ -1792,21 +1776,20 @@ class TaskbarManager {
       this.lastFullscreenByDisplay.set(displayId, hideForFullscreen);
 
       if (hideForFullscreen) {
-        try {
-          win.setAlwaysOnTop(false);
-          this.setWinIgnoreMouse(win, displayId, true);
-          win.hide();
-        } catch (_) { }
+        this.hoveredDisplays.delete(displayId);
+        this.hoverPreviewDisplays.delete(displayId);
+        this.openPopupDisplays.delete(displayId);
         this.doConceal(displayId);
+        this.windowController.nextTransitionGen(displayId);
+        this.windowController.commitZOrder(displayId, win, false, 'normal', 'fullscreen:enter');
+        this.setWinIgnoreMouse(win, displayId, true);
+        this.windowController.commitVisibility(displayId, win, false, 'fullscreen:enter');
       } else {
-        try {
-          const tbCfg = this.settings.customTaskbar || {};
-          if (tbCfg.enabled) {
-            win.showInactive();
-            win.setAlwaysOnTop(true, 'status');
-          }
-        } catch (_) { }
         const tbCfg = this.settings.customTaskbar || {};
+        if (tbCfg.enabled) {
+          this.windowController.commitVisibility(displayId, win, true, 'fullscreen:exit');
+          this.windowController.commitZOrder(displayId, win, true, 'status', 'fullscreen:exit');
+        }
         if (tbCfg.enabled && tbCfg.autoHide === false) {
           this.revealTaskbar(displayId);
         } else {
@@ -1817,6 +1800,17 @@ class TaskbarManager {
   }
 
   registerIpc() {
+    ipcMain.handle('taskbar:get-native-diag', async () => {
+      return this.windowController.getDiagSnapshot();
+    });
+    ipcMain.handle('taskbar:set-native-diag', async (_e, enabled) => {
+      this.windowController.setDiagEnabled(Boolean(enabled));
+      return this.windowController.getDiagSnapshot();
+    });
+    ipcMain.handle('taskbar:clear-native-diag', async () => {
+      this.windowController.clearDiag();
+      return true;
+    });
     ipcMain.handle('taskbar:get-settings', async () => {
       const tbCfg = this.settings.customTaskbar || {};
       if (tbCfg.pinnedApps && Array.isArray(tbCfg.pinnedApps)) {

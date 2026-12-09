@@ -875,6 +875,7 @@ function createWindow() {
   currentIgnoreMouse = null;
 
   let cursorTimer = null;
+  let lastCursorMovedAt = Date.now();
   const scheduleNextCursorTick = (delay = 32) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     cursorTimer = setTimeout(cursorTick, delay);
@@ -899,6 +900,7 @@ function createWindow() {
       const cursor = screen.getCursorScreenPoint();
       const hasMoved = (cursor.x !== lastCursorX || cursor.y !== lastCursorY);
       if (hasMoved) {
+        lastCursorMovedAt = Date.now();
         const dx = lastCursorX >= 0 ? (cursor.x - lastCursorX) : 0;
         const dy = lastCursorY >= 0 ? (cursor.y - lastCursorY) : 0;
         lastCursorDeltaSq = dx * dx + dy * dy;
@@ -906,6 +908,9 @@ function createWindow() {
         lastCursorY = cursor.y;
       } else {
         lastCursorDeltaSq = 0;
+        if (!isExpanded && (Date.now() - lastCursorMovedAt) > 1500) {
+          nextDelay = isOnBatteryPower ? 96 : 64;
+        }
       }
       if (hasMoved && taskbarManager) {
         taskbarManager.onCursorPoint(cursor);

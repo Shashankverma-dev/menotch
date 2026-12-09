@@ -133,6 +133,9 @@ contextBridge.exposeInMainWorld('taskbar', {
   mediaNext: () => ipcRenderer.invoke('media:next'),
   mediaPrev: () => ipcRenderer.invoke('media:prev'),
   mediaSeek: (posMs) => ipcRenderer.invoke('media:seek', posMs),
+  getNativeDiag: () => ipcRenderer.invoke('taskbar:get-native-diag'),
+  setNativeDiag: (enabled) => ipcRenderer.invoke('taskbar:set-native-diag', Boolean(enabled)),
+  clearNativeDiag: () => ipcRenderer.invoke('taskbar:clear-native-diag'),
   mediaToggleMute: () => ipcRenderer.invoke('media:mute'),
 
   // Stopwatch / Timer Controls

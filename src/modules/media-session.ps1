@@ -398,16 +398,13 @@ namespace TwoCode {
       int gen = Interlocked.Increment(ref _suppressSweepGen);
       ThreadPool.QueueUserWorkItem(_ => {
         try {
-          foreach (int delayMs in new int[] { 45, 120, 220, 320 }) {
-            Thread.Sleep(delayMs);
-            if (Volatile.Read(ref _suppressSweepGen) != gen) return;
-            if (!_suppressNativePrimary && !_suppressNativeSecondary) return;
-            SetNativeTaskbarSuppressionInternal(_suppressNativePrimary, _suppressNativeSecondary);
-            int[] wa = _lastWorkAreas;
-            if (_hasModifiedWorkArea && wa != null && wa.Length >= 4) {
-              SetDesktopWorkAreas(wa);
-              SetNativeTaskbarSuppressionInternal(_suppressNativePrimary, _suppressNativeSecondary);
-            }
+          Thread.Sleep(120);
+          if (Volatile.Read(ref _suppressSweepGen) != gen) return;
+          if (!_suppressNativePrimary && !_suppressNativeSecondary) return;
+          SetNativeTaskbarSuppressionInternal(_suppressNativePrimary, _suppressNativeSecondary);
+          int[] wa = _lastWorkAreas;
+          if (_hasModifiedWorkArea && wa != null && wa.Length >= 4) {
+            SetDesktopWorkAreas(wa);
           }
         } catch {}
       });
@@ -4083,7 +4080,7 @@ while ($true) {
     catch { Say @{ active = $false; error = $_.Exception.Message } }
   }
   if ([DateTime]::UtcNow -ge $fullAt) { $fullAt = [DateTime]::UtcNow.AddMilliseconds(3000); CheckFull }
-  if ([DateTime]::UtcNow -ge $backdropAt) { $backdropAt = [DateTime]::UtcNow.AddMilliseconds(2500); CheckBackdrop }
+  if ([DateTime]::UtcNow -ge $backdropAt) { $backdropAt = [DateTime]::UtcNow.AddMilliseconds(4000); CheckBackdrop }
   if ([DateTime]::UtcNow -ge $frontAt) {
     $frontStep = if ($lastPlaying) { 500 } else { 1500 }
     $frontAt = [DateTime]::UtcNow.AddMilliseconds($frontStep)
@@ -4103,7 +4100,6 @@ while ($true) {
     if (($nowWe - $script:lastWinEventPush).TotalMilliseconds -ge 140) {
       $script:lastWinEventPush = $nowWe
       CheckFull
-      CheckBackdrop
       CheckFront
       GetRunningWindows
       $frontAt = $nowWe.AddMilliseconds(1400)
