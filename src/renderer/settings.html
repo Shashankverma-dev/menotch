@@ -836,12 +836,13 @@
                 <div class="tb-style-header-bar">
                   <div class="setting-info">
                     <span class="setting-title">Taskbar Style</span>
-                    <span class="setting-desc">Three customizable Liquid Glass layouts — switches instantaneously</span>
+                    <span class="setting-desc">Four customizable Liquid Glass layouts — switches instantaneously</span>
                   </div>
                   <div class="segmented-control" id="segTaskbarStyle">
                     <button class="seg-btn" data-val="islands">Islands</button>
                     <button class="seg-btn active" data-val="dock">Dock</button>
                     <button class="seg-btn" data-val="full">Full</button>
+                    <button class="seg-btn" data-val="macos-tahoe-dock">macOS Desktop</button>
                   </div>
                 </div>
                 <div class="tb-style-cards-grid" id="tbVisualStyleGrid" role="radiogroup" aria-label="Taskbar Style">
@@ -878,6 +879,15 @@
                     <div class="tb-style-card-meta">
                       <span class="tb-style-card-title">Full</span>
                       <span class="tb-style-card-sub">Full-width edge-to-edge glass bar</span>
+                    </div>
+                  </button>
+                  <button type="button" class="tb-style-visual-card" data-val="macos-tahoe-dock" aria-checked="false">
+                    <div class="tb-mini-stage tb-mini-mac-tahoe">
+                      <span class="tb-mini-pill tb-mini-mac-capsule"><i></i><i></i><i class="is-zoom"></i><i></i><span class="tb-mini-sep"></span><em></em></span>
+                    </div>
+                    <div class="tb-style-card-meta">
+                      <span class="tb-style-card-title">macOS Tahoe Desktop</span>
+                      <span class="tb-style-card-sub">Slim top menu bar + separate bottom app Dock</span>
                     </div>
                   </button>
                 </div>
@@ -981,6 +991,19 @@
 
               <div class="setting-row">
                 <div class="setting-info">
+                  <span class="setting-title">Taskbar Search Experience</span>
+                  <span class="setting-desc">Use built-in Liquid Glass Search panel or native Windows Search (Win+S)</span>
+                </div>
+                <div class="setting-control">
+                  <select id="selTbSearchMode" class="setting-select">
+                    <option value="integrated" selected>Integrated Taskbar Search (Recommended)</option>
+                    <option value="native">Native Windows Search (Win+S)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
                   <span class="setting-title">Start Button Logo Style</span>
                   <span class="setting-desc">Choose between authentic Windows 11 Fluent blue panes, monochrome, or squircle grid</span>
                 </div>
@@ -1075,6 +1098,210 @@
                   <input type="range" id="rngTbDockOpacity" min="50" max="100" value="90" style="width:140px;accent-color:#60cdff;cursor:pointer;">
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- Optional macOS Tahoe Desktop Customization Section -->
+          <div class="settings-section" id="sectionMacOsDockConfig">
+            <h3 class="section-label">MACOS TAHOE DESKTOP (OPTIONAL PRESET)</h3>
+            <div class="setting-card">
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Enable macOS Tahoe Desktop</span>
+                  <span class="setting-desc">Reserved slim top menu bar plus a separate magnifying bottom app Dock</span>
+                </div>
+                <label class="toggle-pill-switch" title="Enable macOS Tahoe Desktop">
+                  <input type="checkbox" id="chkMacDockEnabled">
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Menu Bar &amp; Dock Alignment</span>
+                  <span class="setting-desc">Top menu bar stays fixed; the bottom Dock is an overlay; Windows taskbar is hidden while active</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div class="segmented-control" aria-label="Tahoe menu bar placement">
+                    <button class="seg-btn active" type="button" disabled>Top (fixed)</button>
+                  </div>
+                  <div class="segmented-control" id="segMacDockAlign">
+                    <button class="seg-btn active" data-val="center">Center</button>
+                    <button class="seg-btn" data-val="left">Left</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Dock Icon Size &amp; Spacing</span>
+                  <span class="setting-desc">Tile size (<span id="txtMacDockIconSize">44px</span>) &amp; gap (<span id="txtMacDockIconSpacing">6px</span>)</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <input type="range" id="rngMacDockIconSize" min="28" max="64" step="2" value="44" style="width:92px;accent-color:#60cdff;cursor:pointer;">
+                  <input type="range" id="rngMacDockIconSpacing" min="2" max="18" step="1" value="6" style="width:76px;accent-color:#60cdff;cursor:pointer;">
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Hover Magnification</span>
+                  <span class="setting-desc">Smooth nearby-icon wave scaling on pointer hover</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkMacDockMag" checked>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Magnification Scale &amp; Radius</span>
+                  <span class="setting-desc">Max zoom (<span id="txtMacDockScale">1.42x</span>) across <span id="txtMacDockRadius">125px</span> radius</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <input type="range" id="rngMacDockScale" min="1.0" max="1.75" step="0.05" value="1.42" style="width:92px;accent-color:#60cdff;cursor:pointer;">
+                  <input type="range" id="rngMacDockRadius" min="60" max="240" step="5" value="125" style="width:88px;accent-color:#60cdff;cursor:pointer;">
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Spring Strength &amp; Animation Speed</span>
+                  <span class="setting-desc">Spring (<span id="txtMacDockSpring">0.65</span>) &amp; response (<span id="txtMacDockSpeed">160ms</span>)</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <input type="range" id="rngMacDockSpring" min="0.2" max="1.0" step="0.05" value="0.65" style="width:82px;accent-color:#60cdff;cursor:pointer;">
+                  <input type="range" id="rngMacDockSpeed" min="80" max="360" step="10" value="160" style="width:88px;accent-color:#60cdff;cursor:pointer;">
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Dock Glass Appearance</span>
+                  <span class="setting-desc">Clear, Tinted, or Wallpaper-Adaptive Liquid Glass with opacity (<span id="txtMacDockOpacity">68%</span>)</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div class="segmented-control" id="segMacDockGlass">
+                    <button class="seg-btn active" data-val="adaptive">Adaptive</button>
+                    <button class="seg-btn" data-val="clear">Clear</button>
+                    <button class="seg-btn" data-val="tinted">Tinted</button>
+                  </div>
+                  <input type="color" id="clrMacDockTint" value="#1e3a5f" title="Custom dock glass tint" style="width:26px;height:26px;border:none;border-radius:6px;background:transparent;cursor:pointer;">
+                  <button type="button" class="btn btn-secondary btn-sm" id="btnResetMacDockTint" style="padding:4px 8px;font-size:11px;">Auto</button>
+                  <input type="range" id="rngMacDockOpacity" min="35" max="95" step="1" value="68" style="width:88px;accent-color:#60cdff;cursor:pointer;">
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Running-App Indicator Dots</span>
+                  <span class="setting-desc">Show small status dot beneath open, grouped, and minimized apps</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkMacDockDots" checked>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Recent Apps Section</span>
+                  <span class="setting-desc">Display recently closed unpinned apps after a vertical separator</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkMacDockRecent" checked>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Recycle Bin (Trash) Icon</span>
+                  <span class="setting-desc">Pin live Windows Recycle Bin at the far right with Empty option</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkMacDockTrash" checked>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Low-Power / Performance Mode</span>
+                  <span class="setting-desc">Disable magnification, launch bounce, and multi-pass shader dispersion</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkMacDockPerf">
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-divider" style="margin: 14px 0 10px; border-top: 1px solid rgba(255,255,255,0.08);"></div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Desktop Widgets (Mac Style)</span>
+                  <span class="setting-desc">Show floating Liquid Glass widgets on the desktop behind app windows</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkMacDesktopWidgets">
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Date &amp; Analog Clock Widget</span>
+                  <span class="setting-desc">Live calendar date and analog watch face</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkDwClock">
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Weather Widget</span>
+                  <span class="setting-desc">Live local weather temperature, conditions, and high/low range</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkDwWeather">
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Today Agenda Widget</span>
+                  <span class="setting-desc">Your today schedule events with quick add and remove</span>
+                </div>
+                <label class="toggle-pill-switch">
+                  <input type="checkbox" id="chkDwCalendar">
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Widget Display Target</span>
+                  <span class="setting-desc">Choose whether widgets anchor to primary or active display</span>
+                </div>
+                <div class="segmented-control" id="segDwMonitor">
+                  <button type="button" class="seg-btn active" data-val="primary">Primary</button>
+                  <button type="button" class="seg-btn" data-val="active">Active</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
+                  <span class="setting-title">Reset Widget Positions</span>
+                  <span class="setting-desc">Restore left-column stack alignment on the desktop</span>
+                </div>
+                <button type="button" class="btn-secondary" id="btnDwResetPos" style="padding:6px 14px;border-radius:8px;font-size:12px;">Reset Layout</button>
+              </div>
+
             </div>
           </div>
 

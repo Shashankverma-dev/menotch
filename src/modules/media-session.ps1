@@ -13,26 +13,30 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-function Say($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress -Depth 3)); [Console]::Out.Flush() }
+function Say($o) { [Console]::Out.WriteLine(($o | ConvertTo-Json -Compress -Depth 6)); [Console]::Out.Flush() }
+function Reply([string]$reqId, [bool]$ok, $data = $null, [string]$reason = '') {
+  if ([string]::IsNullOrWhiteSpace($reqId)) { return }
+  Say @{ reply = @{ reqId = $reqId; ok = $ok; reason = $reason; data = $data } }
+}
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
 $asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
     $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
 $script:awaitMethodCache = @{}
-function Await($op, [Type]$type) {
+function Await($op, [Type]$type, [int]$timeoutMs = 1200) {
   $m = $script:awaitMethodCache[$type.FullName]
   if (-not $m) {
     $m = $asTask.MakeGenericMethod($type)
     $script:awaitMethodCache[$type.FullName] = $m
   }
   $t = $m.Invoke($null, @($op))
-  [void]$t.Wait(5000)
+  [void]$t.Wait($timeoutMs)
   if ($t.IsCompleted) { $t.Result } else { $null }
 }
 [void][Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
 [void][Windows.Storage.Streams.IRandomAccessStreamWithContentType, Windows.Storage.Streams, ContentType = WindowsRuntime]
 $Manager = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]
 $Props = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties]
-$mgr = Await ($Manager::RequestAsync()) $Manager
+$mgr = Await ($Manager::RequestAsync()) $Manager 3500
 # PowerShell cannot hand a WinRT stream to .NET by itself; reflection can (it casts the COM object for us)
 $asStream = [System.IO.WindowsRuntimeStreamExtensions].GetMethod('AsStreamForRead', [Type[]]@([Windows.Storage.Streams.IInputStream]))
 
@@ -156,6 +160,14 @@ namespace TwoCode {
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("shell32.dll")] public static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid rfid, uint dwFlags, IntPtr hToken, out IntPtr ppszPath);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SHQUERYRBINFO {
+      public int cbSize;
+      public long i64Size;
+      public long i64NumItems;
+    }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SHQueryRecycleBinW(string pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SHEmptyRecycleBinW(IntPtr hwnd, string pszRootPath, uint dwFlags);
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
@@ -169,6 +181,8 @@ namespace TwoCode {
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
     [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("dwmapi.dll", EntryPoint="DwmGetWindowAttribute")]
+    static extern int GetVisibleFrame(IntPtr hwnd, int attribute, out RECT frame, int size);
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
     [DllImport("dwmapi.dll")] public static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
     [DllImport("dwmapi.dll")] public static extern int DwmRegisterThumbnail(IntPtr hwndDestination, IntPtr hwndSource, out IntPtr phThumbnailId);
@@ -186,6 +200,15 @@ namespace TwoCode {
     }
     [DllImport("dwmapi.dll")] public static extern int DwmUpdateThumbnailProperties(IntPtr hThumbnailId, ref DWM_THUMBNAIL_PROPERTIES ptnProperties);
     [DllImport("gdi32.dll")] static extern IntPtr CreateSolidBrush(uint crColor);
+    [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellItemImageFactory {
+      [PreserveSig]
+      int GetImage(SIZE size, int flags, out IntPtr phbm);
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SIZE { public int cx; public int cy; }
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    static extern int SHCreateItemFromParsingName([MarshalAs(UnmanagedType.LPWStr)] string pszPath, IntPtr pbc, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory ppv);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint crKey, out byte bAlpha, out uint dwFlags);
@@ -303,12 +326,61 @@ namespace TwoCode {
     }
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern ushort RegisterClassExW(ref WNDCLASSEXW lpwcx);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateWindowExW(uint exStyle, string lpClassName, string lpWindowName, uint dwStyle, int X, int Y, int nWidth, int nHeight, IntPtr hWndParent, IntPtr hMenu, IntPtr hInstance, IntPtr lpParam);
+    [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
     [DllImport("user32.dll")] static extern IntPtr DefWindowProcW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
     [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public int ptX; public int ptY; }
     [DllImport("user32.dll")] static extern int GetMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+    [DllImport("user32.dll")] static extern bool PeekMessageW(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
     [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
     [DllImport("user32.dll")] static extern IntPtr DispatchMessageW(ref MSG lpMsg);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string lpModuleName);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT {
+      public ushort wVk;
+      public ushort wScan;
+      public uint dwFlags;
+      public uint time;
+      public IntPtr dwExtraInfo;
+    }
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUTUNION {
+      [FieldOffset(0)] public KEYBDINPUT ki;
+      [FieldOffset(0)] public int pad0;
+      [FieldOffset(28)] public int padEnd;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT {
+      public uint type;
+      public INPUTUNION U;
+    }
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    public sealed class AppBarSpec {
+      public string Device;
+      public int Left;
+      public int Top;
+      public int Right;
+      public int Bottom;
+      public uint Edge;
+      public long BarHwnd;
+    }
+    public sealed class AppBarSlot {
+      public IntPtr Hwnd;
+      public AppBarSpec Spec;
+      public bool OwnsWindow;
+    }
+    public sealed class AppBarResult {
+      public string Device;
+      public int MonL, MonT, MonR, MonB;
+      public int ReqL, ReqT, ReqR, ReqB;
+      public int ActL, ActT, ActR, ActB;
+      public bool ReservedConfirmed;
+      public long Hwnd;
+      public string Reason;
+    }
 
     public sealed class DwmSlotRequest {
       public long Hwnd;
@@ -327,16 +399,19 @@ namespace TwoCode {
     }
 
     private static volatile bool _winEventDirty = false;
+    private static volatile bool _appBarDirty = false;
     private static volatile bool _abFullscreenActive = false;
     private static volatile bool _abRegistered = false;
     private static volatile bool _shellTaskbarRecreated = false;
+    private static volatile bool _nativeTaskbarShown = false;
+    private static long _nativeShownCooldownTicks = 0;
     private static volatile bool _suppressNativePrimary = false;
     private static volatile bool _suppressNativeSecondary = false;
+    private static volatile bool _releaseEdgeAutoHide = false;
     private static volatile bool _hasOrigAppBarState = false;
     private static int _origAppBarState = 0;
     private static volatile bool _alteredAppBarState = false;
     private static volatile bool _hasModifiedWorkArea = false;
-    private static int[] _lastWorkAreas = null;
     private static int _suppressSweepGen = 0;
     private static uint _wmTaskbarCreated = 0;
     private static readonly object _wakeLock = new object();
@@ -352,6 +427,13 @@ namespace TwoCode {
     private static DwmSlotResult[] _lastDwmResults = new DwmSlotResult[0];
     private static readonly ManualResetEventSlim _dwmSyncDone = new ManualResetEventSlim(true);
     private static readonly object _dwmLock = new object();
+    private static readonly object _abLock = new object();
+    private static readonly List<AppBarSlot> _appBarSlots = new List<AppBarSlot>();
+    private static AppBarSpec[] _pendingAppBarSpecs = new AppBarSpec[0];
+    private static AppBarResult[] _lastAppBarResults = new AppBarResult[0];
+    private static readonly ManualResetEventSlim _abSyncDone = new ManualResetEventSlim(true);
+    private static volatile bool _suppressSelfAppBarNotify = false;
+    private static long _suppressSelfAppBarUntilTicks = 0;
     private static IntPtr _fgHook = IntPtr.Zero;
     private static IntPtr _minHook = IntPtr.Zero;
     private static IntPtr _objHook = IntPtr.Zero;
@@ -359,9 +441,6 @@ namespace TwoCode {
 
     private static IntPtr SlotWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) {
       if (_wmTaskbarCreated != 0 && msg == _wmTaskbarCreated) {
-        if (_suppressNativePrimary || _suppressNativeSecondary) {
-          ScheduleSuppressionSweep();
-        }
         _shellTaskbarRecreated = true;
         _winEventDirty = true;
         lock (_wakeLock) {
@@ -391,29 +470,33 @@ namespace TwoCode {
         }
         return IntPtr.Zero;
       }
-      return DefWindowProcW(hWnd, msg, wParam, lParam);
-    }
-
-    private static void ScheduleSuppressionSweep() {
-      int gen = Interlocked.Increment(ref _suppressSweepGen);
-      ThreadPool.QueueUserWorkItem(_ => {
-        try {
-          Thread.Sleep(120);
-          if (Volatile.Read(ref _suppressSweepGen) != gen) return;
-          if (!_suppressNativePrimary && !_suppressNativeSecondary) return;
-          SetNativeTaskbarSuppressionInternal(_suppressNativePrimary, _suppressNativeSecondary);
-          int[] wa = _lastWorkAreas;
-          if (_hasModifiedWorkArea && wa != null && wa.Length >= 4) {
-            SetDesktopWorkAreas(wa);
+      if (msg == 0x8004) { // WM_APP_SYNC_APPBARS
+        ApplyAppBarsOnPumpThread();
+        return IntPtr.Zero;
+      }
+      if (msg == 0x8005) { // WM_APP_CLEAR_APPBARS
+        ClearAppBarsOnPumpThread();
+        return IntPtr.Zero;
+      }
+      if (msg == 0x8010) { // WM_APP_PERMON_AB_NOTIFY
+        int abCode = (int)wParam;
+        if (abCode == 1 && !_suppressSelfAppBarNotify && Environment.TickCount >= _suppressSelfAppBarUntilTicks) { // ABN_POSCHANGED
+          _appBarDirty = true;
+          lock (_wakeLock) {
+            if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
+              _wakeTcs.TrySetResult(true);
+            }
           }
-        } catch {}
-      });
+        }
+        return IntPtr.Zero;
+      }
+      return DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
     private static void WinEventCallback(IntPtr hHook, uint ev, IntPtr hwnd, int idObj, int idChild, uint tid, uint ms) {
       if (hwnd == IntPtr.Zero || idObj != 0 || idChild != 0) return;
 
-      // Immediately re-hide native Windows taskbars if Explorer attempts to show or recreate them (Win+D, tray, Explorer restart)
+      // Passive observation only: NEVER fight Explorer with ShowWindowAsync(0) loops inside WinEventHook
       if ((_suppressNativePrimary || _suppressNativeSecondary) && (ev == 0x8002 || ev == 0x8000)) {
         try {
           var clsSb = new System.Text.StringBuilder(64);
@@ -421,14 +504,15 @@ namespace TwoCode {
             string cls = clsSb.ToString();
             if ((cls == "Shell_TrayWnd" && _suppressNativePrimary) ||
                 (cls == "Shell_SecondaryTrayWnd" && _suppressNativeSecondary)) {
-              ShowWindowAsync(hwnd, 0); // SW_HIDE immediately
-              ScheduleSuppressionSweep();
               if (ev == 0x8000) {
                 _shellTaskbarRecreated = true;
                 _winEventDirty = true;
-                lock (_wakeLock) {
-                  if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) _wakeTcs.TrySetResult(true);
-                }
+              } else if (Environment.TickCount >= _nativeShownCooldownTicks) {
+                _nativeShownCooldownTicks = Environment.TickCount + 900;
+                _nativeTaskbarShown = true;
+              }
+              lock (_wakeLock) {
+                if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) _wakeTcs.TrySetResult(true);
               }
               return;
             }
@@ -552,6 +636,8 @@ namespace TwoCode {
         try {
           IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
           if (hDef != IntPtr.Zero) SetThreadDesktop(hDef);
+          // DWM slot coordinates arrive in physical pixels on this dedicated thread.
+          try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
           _wndProcRef = new WndProcDelegate(SlotWndProc);
           IntPtr hInst = GetModuleHandle(null);
           WNDCLASSEXW wc = new WNDCLASSEXW();
@@ -596,6 +682,14 @@ namespace TwoCode {
       _pumpThread.Start();
     }
 
+    // ABN_FULLSCREENAPP is sent directly by Explorer to our AppBar pump. It
+    // covers F11/borderless applications which do not always update
+    // SHQueryUserNotificationState promptly (or at all on some Windows 11
+    // builds).  The manager still receives the foreground monitor separately.
+    public static bool IsAppBarFullscreenActive() {
+      return _abFullscreenActive;
+    }
+
     public static System.Threading.Tasks.Task<bool> WaitForWinEventAsync(int timeoutMs) {
       lock (_wakeLock) {
         if (_winEventDirty) return System.Threading.Tasks.Task.FromResult(true);
@@ -607,6 +701,415 @@ namespace TwoCode {
       }
     }
 
+    private static void PumpThreadMessages() {
+      MSG msg;
+      while (PeekMessageW(out msg, IntPtr.Zero, 0, 0, 1)) {
+        TranslateMessage(ref msg);
+        DispatchMessageW(ref msg);
+      }
+    }
+
+    private static void ClearAppBarsInternalOnPumpThread() {
+      lock (_abLock) {
+        for (int i = 0; i < _appBarSlots.Count; i++) {
+          var sl = _appBarSlots[i];
+          if (sl == null || sl.Hwnd == IntPtr.Zero) continue;
+          try {
+            APPBARDATA abd = new APPBARDATA();
+            abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abd.hWnd = sl.Hwnd;
+            SHAppBarMessage(1, ref abd); // ABM_REMOVE
+          } catch (Exception ex) {
+            Console.Error.WriteLine("[MeNotch PS] ABM_REMOVE failed: " + ex.Message);
+          }
+          if (sl.OwnsWindow) {
+            try { DestroyWindow(sl.Hwnd); } catch {}
+          }
+        }
+        _appBarSlots.Clear();
+      }
+      PumpThreadMessages();
+    }
+
+    private static void ClearAppBarsOnPumpThread() {
+      ClearAppBarsInternalOnPumpThread();
+      lock (_abLock) { _lastAppBarResults = new AppBarResult[0]; }
+      _hasModifiedWorkArea = false;
+      _abSyncDone.Set();
+    }
+
+    private static bool RectEqualTol(RECT a, RECT b, int tol) {
+      return Math.Abs(a.L - b.L) <= tol && Math.Abs(a.T - b.T) <= tol &&
+             Math.Abs(a.R - b.R) <= tol && Math.Abs(a.B - b.B) <= tol;
+    }
+
+    private static void ApplyAppBarsOnPumpThread() {
+      AppBarSpec[] specs;
+      lock (_abLock) { specs = _pendingAppBarSpecs ?? new AppBarSpec[0]; }
+      IntPtr oldDpi = IntPtr.Zero;
+      try { oldDpi = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
+      IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
+      if (hDef != IntPtr.Zero) { try { SetThreadDesktop(hDef); } catch {} }
+      _suppressSelfAppBarNotify = true;
+      _suppressSelfAppBarUntilTicks = unchecked(Environment.TickCount + 1200L);
+      try {
+        List<AppBarSlot> existingSlots;
+        lock (_abLock) { existingSlots = new List<AppBarSlot>(_appBarSlots); }
+
+        var preMons = new List<MONITORINFOEX>();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hm, IntPtr dc, ref RECT rc, IntPtr data) => {
+          MONITORINFOEX mi = new MONITORINFOEX();
+          mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+          if (GetMonitorInfo(hm, ref mi)) preMons.Add(mi);
+          return true;
+        }, IntPtr.Zero);
+
+        var nextSlots = new List<AppBarSlot>(specs.Length);
+        var results = new List<AppBarResult>(specs.Length);
+        IntPtr hInst = GetModuleHandle(null);
+        bool anyMutated = false;
+
+        // Diff existing AppBar slots against incoming specs so unchanged displays never churn on ABN_POSCHANGED
+        var consumedExisting = new HashSet<int>();
+        for (int i = 0; i < specs.Length; i++) {
+          var sp = specs[i];
+          if (sp == null || (sp.Right - sp.Left) < 100 || (sp.Bottom - sp.Top) < 20) {
+            results.Add(new AppBarResult { Device = (sp != null && sp.Device != null) ? sp.Device : "", ReservedConfirmed = false, Reason = "invalid_spec" });
+            continue;
+          }
+
+          int matchIdx = -1;
+          for (int j = 0; j < existingSlots.Count; j++) {
+            if (consumedExisting.Contains(j)) continue;
+            var sl = existingSlots[j];
+            if (sl == null || sl.Spec == null || sl.Hwnd == IntPtr.Zero || !IsWindow(sl.Hwnd)) continue;
+            bool sameDev = !string.IsNullOrEmpty(sp.Device) && string.Equals(sl.Spec.Device, sp.Device, StringComparison.OrdinalIgnoreCase);
+            bool sameEdge = sl.Spec.Edge == sp.Edge;
+            if (string.IsNullOrEmpty(sp.Device) && string.IsNullOrEmpty(sl.Spec.Device))
+              sameDev = sl.Spec.Left == sp.Left && sl.Spec.Top == sp.Top && sl.Spec.Right == sp.Right && sl.Spec.Bottom == sp.Bottom;
+            if (sameDev && sameEdge) {
+              matchIdx = j;
+              break;
+            }
+          }
+
+          AppBarSlot reuseSlot = (matchIdx >= 0) ? existingSlots[matchIdx] : null;
+          IntPtr reqBarHwnd = (sp.BarHwnd > 0) ? new IntPtr(sp.BarHwnd) : IntPtr.Zero;
+          if (reuseSlot != null && reqBarHwnd != IntPtr.Zero && !reuseSlot.OwnsWindow && reuseSlot.Hwnd != reqBarHwnd) {
+            reuseSlot = null; // Bar BrowserWindow HWND changed -> replace cleanly
+          }
+          if (reuseSlot != null) {
+            consumedExisting.Add(matchIdx);
+            bool sameRect = reuseSlot.Spec.Left == sp.Left && reuseSlot.Spec.Top == sp.Top &&
+              reuseSlot.Spec.Right == sp.Right && reuseSlot.Spec.Bottom == sp.Bottom;
+            if (sameRect) {
+              MONITORINFOEX matchedPre = new MONITORINFOEX();
+              bool hasPre = false;
+              foreach (var cm in preMons) {
+                bool sDev = !string.IsNullOrEmpty(sp.Device) && string.Equals(cm.szDevice, sp.Device, StringComparison.OrdinalIgnoreCase);
+                bool ins = sp.Left >= cm.rcMonitor.L - 4 && sp.Right <= cm.rcMonitor.R + 4 && sp.Top >= cm.rcMonitor.T - 4 && sp.Bottom <= cm.rcMonitor.B + 4;
+                if (sDev || ins) { matchedPre = cm; hasPre = true; break; }
+              }
+              bool alreadyOk = hasPre && ((sp.Edge == 1u)
+                ? (matchedPre.rcWork.T >= sp.Bottom - 4 && matchedPre.rcWork.T > matchedPre.rcMonitor.T + 10)
+                : (matchedPre.rcWork.B <= sp.Top + 4 && matchedPre.rcWork.B < matchedPre.rcMonitor.B - 10));
+              if (alreadyOk) {
+                nextSlots.Add(reuseSlot);
+                results.Add(new AppBarResult {
+                  Device = matchedPre.szDevice ?? sp.Device ?? "",
+                  MonL = matchedPre.rcMonitor.L, MonT = matchedPre.rcMonitor.T, MonR = matchedPre.rcMonitor.R, MonB = matchedPre.rcMonitor.B,
+                  ReqL = sp.Left, ReqT = sp.Top, ReqR = sp.Right, ReqB = sp.Bottom,
+                  ActL = matchedPre.rcWork.L, ActT = matchedPre.rcWork.T, ActR = matchedPre.rcWork.R, ActB = matchedPre.rcWork.B,
+                  ReservedConfirmed = true,
+                  Hwnd = reuseSlot.Hwnd.ToInt64(),
+                  Reason = ""
+                });
+                continue;
+              }
+            }
+          }
+
+          anyMutated = true;
+          IntPtr hw = IntPtr.Zero;
+          bool ownsHw = false;
+          bool registeredNew = false;
+
+          if (reuseSlot != null && reuseSlot.Hwnd != IntPtr.Zero && IsWindow(reuseSlot.Hwnd)) {
+            hw = reuseSlot.Hwnd;
+            ownsHw = reuseSlot.OwnsWindow;
+            registeredNew = true;
+          } else {
+            // 1. Prefer registering actual Electron barWindow HWND directly as AppBar
+            if (reqBarHwnd != IntPtr.Zero && IsWindow(reqBarHwnd)) {
+              APPBARDATA abdReal = new APPBARDATA();
+              abdReal.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+              abdReal.hWnd = reqBarHwnd;
+              abdReal.uCallbackMessage = 0x8010;
+              if (SHAppBarMessage(0, ref abdReal) != UIntPtr.Zero) {
+                hw = reqBarHwnd;
+                ownsHw = false;
+                registeredNew = true;
+              }
+            }
+            // 2. Fallback to empty-region native slot HWND if OS rejects out-of-process HWND
+            if (!registeredNew) {
+              hw = CreateWindowExW(0x080000A8u, "MeNotchDwmSlotCls", "MeNotchAppBar", 0x90000000u,
+                sp.Left, sp.Top, sp.Right - sp.Left, sp.Bottom - sp.Top, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+              if (hw == IntPtr.Zero) {
+                results.Add(new AppBarResult { Device = sp.Device ?? "", ReservedConfirmed = false, Reason = "create_window_failed" });
+                continue;
+              }
+              IntPtr emptyRgn = CreateRectRgn(0, 0, 0, 0);
+              if (emptyRgn != IntPtr.Zero && SetWindowRgn(hw, emptyRgn, false) == 0) {
+                DeleteObject(emptyRgn);
+              }
+              APPBARDATA abdSlot = new APPBARDATA();
+              abdSlot.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+              abdSlot.hWnd = hw;
+              abdSlot.uCallbackMessage = 0x8010;
+              if (SHAppBarMessage(0, ref abdSlot) == UIntPtr.Zero) {
+                DestroyWindow(hw);
+                results.Add(new AppBarResult { Device = sp.Device ?? "", ReservedConfirmed = false, Reason = "abm_new_failed" });
+                continue;
+              }
+              ownsHw = true;
+              registeredNew = true;
+            }
+          }
+
+          APPBARDATA abd = new APPBARDATA();
+          abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+          abd.hWnd = hw;
+          abd.uEdge = (sp.Edge == 1u) ? 1u : 3u;
+          int reqH = sp.Bottom - sp.Top;
+          abd.rc = new RECT { L = sp.Left, T = sp.Top, R = sp.Right, B = sp.Bottom };
+          SHAppBarMessage(2, ref abd); // ABM_QUERYPOS
+          if (abd.uEdge == 1u) {
+            abd.rc.B = abd.rc.T + reqH;
+          } else {
+            abd.rc.T = abd.rc.B - reqH;
+          }
+          SHAppBarMessage(3, ref abd); // ABM_SETPOS
+          if (ownsHw) {
+            SetWindowPos(hw, new IntPtr(1), abd.rc.L, abd.rc.T, Math.Max(1, abd.rc.R - abd.rc.L), Math.Max(1, abd.rc.B - abd.rc.T), 0x0010);
+          }
+          PumpThreadMessages();
+          var slotObj = new AppBarSlot { Hwnd = hw, Spec = sp, OwnsWindow = ownsHw };
+          nextSlots.Add(slotObj);
+          results.Add(new AppBarResult {
+            Device = sp.Device ?? "",
+            ReqL = abd.rc.L, ReqT = abd.rc.T, ReqR = abd.rc.R, ReqB = abd.rc.B,
+            ReservedConfirmed = false,
+            Hwnd = hw.ToInt64(),
+            Reason = ""
+          });
+        }
+
+        // Remove only AppBar slots that are no longer present in specs
+        for (int j = 0; j < existingSlots.Count; j++) {
+          if (consumedExisting.Contains(j)) continue;
+          var oldSl = existingSlots[j];
+          if (oldSl == null || oldSl.Hwnd == IntPtr.Zero) continue;
+          anyMutated = true;
+          try {
+            APPBARDATA abdRmOld = new APPBARDATA();
+            abdRmOld.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abdRmOld.hWnd = oldSl.Hwnd;
+            SHAppBarMessage(1, ref abdRmOld);
+          } catch {}
+          if (oldSl.OwnsWindow) {
+            try { DestroyWindow(oldSl.Hwnd); } catch {}
+          }
+        }
+        lock (_abLock) {
+          _appBarSlots.Clear();
+          _appBarSlots.AddRange(nextSlots);
+        }
+
+        // Verify newly added/updated slots against actual OS MONITORINFOEX.rcWork
+        if (anyMutated && results.Exists(r => !r.ReservedConfirmed && r.Hwnd != 0)) {
+          int[] waitSteps = new int[] { 120, 140, 160, 180 };
+          for (int pass = 0; pass < waitSteps.Length; pass++) {
+            PumpThreadMessages();
+            Thread.Sleep(waitSteps[pass]);
+            PumpThreadMessages();
+
+            var curMons = new List<MONITORINFOEX>();
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hm, IntPtr dc, ref RECT rc, IntPtr data) => {
+              MONITORINFOEX mi = new MONITORINFOEX();
+              mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+              if (GetMonitorInfo(hm, ref mi)) curMons.Add(mi);
+              return true;
+            }, IntPtr.Zero);
+
+            bool allConfirmed = true;
+            for (int i = 0; i < specs.Length; i++) {
+              var sp = specs[i];
+              var res = results[i];
+              if (res.ReservedConfirmed || res.Hwnd == 0 || sp == null) continue;
+              bool hasMatch = false;
+              MONITORINFOEX matched = new MONITORINFOEX();
+              foreach (var cm in curMons) {
+                bool sameDev = !string.IsNullOrEmpty(sp.Device) && string.Equals(cm.szDevice, sp.Device, StringComparison.OrdinalIgnoreCase);
+                bool inside = sp.Left >= cm.rcMonitor.L - 4 && sp.Right <= cm.rcMonitor.R + 4 && sp.Top >= cm.rcMonitor.T - 4 && sp.Bottom <= cm.rcMonitor.B + 4;
+                if (sameDev || inside) { matched = cm; hasMatch = true; break; }
+              }
+              if (!hasMatch) {
+                res.ReservedConfirmed = false;
+                res.Reason = "monitor_not_found";
+                allConfirmed = false;
+              } else {
+                res.Device = matched.szDevice ?? res.Device;
+                res.MonL = matched.rcMonitor.L; res.MonT = matched.rcMonitor.T; res.MonR = matched.rcMonitor.R; res.MonB = matched.rcMonitor.B;
+                res.ActL = matched.rcWork.L; res.ActT = matched.rcWork.T; res.ActR = matched.rcWork.R; res.ActB = matched.rcWork.B;
+                bool okEdge = (sp.Edge == 1u)
+                  ? (matched.rcWork.T >= res.ReqB - 4 && matched.rcWork.T > matched.rcMonitor.T + 10)
+                  : (matched.rcWork.B <= res.ReqT + 4 && matched.rcWork.B < matched.rcMonitor.B - 10);
+                res.ReservedConfirmed = okEdge;
+                res.Reason = okEdge ? "" : "workarea_not_reserved";
+                if (!okEdge) {
+                  allConfirmed = false;
+                  if (pass == 1) {
+                    try {
+                      APPBARDATA abdRe = new APPBARDATA();
+                      abdRe.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+                      abdRe.hWnd = new IntPtr(res.Hwnd);
+                      abdRe.uEdge = (sp.Edge == 1u) ? 1u : 3u;
+                      int rH = sp.Bottom - sp.Top;
+                      abdRe.rc = new RECT { L = sp.Left, T = sp.Top, R = sp.Right, B = sp.Bottom };
+                      SHAppBarMessage(2, ref abdRe);
+                      if (abdRe.uEdge == 1u) abdRe.rc.B = abdRe.rc.T + rH;
+                      else abdRe.rc.T = abdRe.rc.B - rH;
+                      SHAppBarMessage(3, ref abdRe);
+                      res.ReqL = abdRe.rc.L; res.ReqT = abdRe.rc.T; res.ReqR = abdRe.rc.R; res.ReqB = abdRe.rc.B;
+                      var matchSlot = nextSlots.Find(s => s.Hwnd.ToInt64() == res.Hwnd);
+                      if (matchSlot != null && matchSlot.OwnsWindow) {
+                        SetWindowPos(new IntPtr(res.Hwnd), new IntPtr(1), abdRe.rc.L, abdRe.rc.T, Math.Max(1, abdRe.rc.R - abdRe.rc.L), Math.Max(1, abdRe.rc.B - abdRe.rc.T), 0x0010);
+                      }
+                      PumpThreadMessages();
+                    } catch {}
+                  }
+                }
+              }
+            }
+            if (allConfirmed) break;
+          }
+        }
+
+        for (int i = 0; i < specs.Length; i++) {
+          var res = results[i];
+          if (!res.ReservedConfirmed && res.Hwnd != 0) {
+            IntPtr badHwnd = new IntPtr(res.Hwnd);
+            AppBarSlot badSlot = null;
+            lock (_abLock) {
+              badSlot = _appBarSlots.Find(s => s.Hwnd == badHwnd);
+              _appBarSlots.RemoveAll(s => s.Hwnd == badHwnd);
+            }
+            try {
+              APPBARDATA abdRm = new APPBARDATA();
+              abdRm.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+              abdRm.hWnd = badHwnd;
+              SHAppBarMessage(1, ref abdRm);
+            } catch {}
+            if (badSlot == null || badSlot.OwnsWindow) {
+              try { DestroyWindow(badHwnd); } catch {}
+            }
+            res.Hwnd = 0;
+          }
+        }
+        bool anyOk = results.Exists(r => r.ReservedConfirmed);
+        _hasModifiedWorkArea = anyOk;
+        lock (_abLock) { _lastAppBarResults = results.ToArray(); }
+        // SHAppBarMessage(ABM_SETPOS) notifies Explorer (ABN_POSCHANGED), which can wake
+        // Shell_TrayWnd / Shell_SecondaryTrayWnd in auto-hide mode. Re-apply suppression once.
+        if (_suppressNativePrimary || _suppressNativeSecondary) {
+          try {
+            IntPtr hpPost = FindWindow("Shell_TrayWnd", null);
+            if (_suppressNativePrimary && hpPost != IntPtr.Zero && IsWindowVisible(hpPost)) {
+              ApplyWindowShowState(hpPost, false);
+            }
+            if (_suppressNativeSecondary) {
+              IntPtr hsPost = IntPtr.Zero;
+              while ((hsPost = FindWindowEx(IntPtr.Zero, hsPost, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+                if (IsWindowVisible(hsPost)) ApplyWindowShowState(hsPost, false);
+              }
+            }
+          } catch {}
+        }
+      } catch (Exception ex) {
+        Console.Error.WriteLine("[MeNotch PS] ApplyAppBarsOnPumpThread failed: " + ex.Message);
+        lock (_abLock) { _lastAppBarResults = new AppBarResult[0]; }
+      } finally {
+        if (hDef != IntPtr.Zero) { try { CloseDesktop(hDef); } catch {} }
+        if (oldDpi != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(oldDpi); } catch {} }
+        _appBarDirty = false;
+        _suppressSelfAppBarNotify = false;
+        _suppressSelfAppBarUntilTicks = unchecked(Environment.TickCount + 900L);
+        _abSyncDone.Set();
+      }
+    }
+
+    public static AppBarResult[] SyncAppBars(AppBarSpec[] specs) {
+      if (_pumpHwnd == IntPtr.Zero) return new AppBarResult[0];
+      lock (_abLock) { _pendingAppBarSpecs = specs ?? new AppBarSpec[0]; }
+      _abSyncDone.Reset();
+      PostMessage(_pumpHwnd, 0x8004, IntPtr.Zero, IntPtr.Zero);
+      _abSyncDone.Wait(2800);
+      lock (_abLock) { return _lastAppBarResults ?? new AppBarResult[0]; }
+    }
+
+    public static int ClearAppBars() {
+      int prevCount = 0;
+      lock (_abLock) { prevCount = _appBarSlots.Count; }
+      if (_pumpHwnd == IntPtr.Zero) return prevCount;
+      _abSyncDone.Reset();
+      PostMessage(_pumpHwnd, 0x8005, IntPtr.Zero, IntPtr.Zero);
+      _abSyncDone.Wait(1000);
+      return prevCount;
+    }
+
+    public static bool ConsumeAppBarDirty() {
+      if (!_appBarDirty) return false;
+      _appBarDirty = false;
+      return true;
+    }
+
+    public static bool SendWinChord(byte[] vks, out string reason) {
+      reason = "";
+      if (vks == null || vks.Length == 0) {
+        reason = "empty_keys";
+        return false;
+      }
+      bool ok = false;
+      string localReason = "";
+      RunOnDefaultDesktop(() => {
+        try {
+          int count = vks.Length * 2;
+          INPUT[] inputs = new INPUT[count];
+          int cbSize = Marshal.SizeOf(typeof(INPUT));
+          for (int i = 0; i < vks.Length; i++) {
+            inputs[i].type = 1; // INPUT_KEYBOARD
+            inputs[i].U.ki.wVk = vks[i];
+            inputs[i].U.ki.dwFlags = 0;
+          }
+          for (int i = 0; i < vks.Length; i++) {
+            int rIdx = vks.Length + i;
+            inputs[rIdx].type = 1;
+            inputs[rIdx].U.ki.wVk = vks[vks.Length - 1 - i];
+            inputs[rIdx].U.ki.dwFlags = 2; // KEYEVENTF_KEYUP
+          }
+          uint sent = SendInput((uint)count, inputs, cbSize);
+          ok = (sent == (uint)count);
+          if (!ok) localReason = "sendinput_blocked:" + Marshal.GetLastWin32Error();
+        } catch (Exception ex) {
+          localReason = ex.Message;
+          Console.Error.WriteLine("[MeNotch PS] SendWinChord failed: " + ex.Message);
+        }
+      }, 600);
+      reason = localReason;
+      return ok;
+    }
+
     public static bool ConsumeWinEventDirty() {
       if (!_winEventDirty) return false;
       _winEventDirty = false;
@@ -616,6 +1119,12 @@ namespace TwoCode {
     public static bool ConsumeShellTaskbarRecreated() {
       if (!_shellTaskbarRecreated) return false;
       _shellTaskbarRecreated = false;
+      return true;
+    }
+
+    public static bool ConsumeNativeTaskbarShown() {
+      if (!_nativeTaskbarShown) return false;
+      _nativeTaskbarShown = false;
       return true;
     }
 
@@ -633,6 +1142,37 @@ namespace TwoCode {
       _dwmSyncDone.Reset();
       PostMessage(_pumpHwnd, 0x8002, IntPtr.Zero, IntPtr.Zero);
       _dwmSyncDone.Wait(150);
+    }
+
+    public static bool QueryRecycleBin(out long itemCount, out long totalBytes, out int hr) {
+      itemCount = 0;
+      totalBytes = 0;
+      hr = 0;
+      try {
+        var info = new SHQUERYRBINFO();
+        info.cbSize = Marshal.SizeOf(typeof(SHQUERYRBINFO));
+        hr = SHQueryRecycleBinW(null, ref info);
+        if (hr == 0) {
+          itemCount = info.i64NumItems;
+          totalBytes = info.i64Size;
+          return true;
+        }
+      } catch (Exception ex) {
+        Console.Error.WriteLine("[MeNotch PS] QueryRecycleBin error: " + ex.Message);
+        hr = -1;
+      }
+      return false;
+    }
+
+    public static int EmptyRecycleBin(bool noConfirm) {
+      try {
+        uint flags = 0x00000002 | 0x00000004; // SHERB_NOPROGRESSUI | SHERB_NOSOUND
+        if (noConfirm) flags |= 0x00000001; // SHERB_NOCONFIRMATION
+        return SHEmptyRecycleBinW(IntPtr.Zero, null, flags);
+      } catch (Exception ex) {
+        Console.Error.WriteLine("[MeNotch PS] EmptyRecycleBin error: " + ex.Message);
+        return -1;
+      }
     }
 
     public static bool IsTaskbarWindow(IntPtr hWnd) {
@@ -876,7 +1416,7 @@ namespace TwoCode {
         if (hp != IntPtr.Zero) {
           SetTaskbarAppBarState(hp, autoHide);
         }
-      }, 600);
+      }, 1500);
     }
 
     private static void ApplyWindowShowState(IntPtr hWnd, bool visible) {
@@ -884,7 +1424,17 @@ namespace TwoCode {
       try {
         if (!visible) {
           if (!IsWindowVisible(hWnd)) return;
+          // Explorer can ignore a purely asynchronous SW_HIDE while its
+          // multi-monitor work area is being recalculated. This is one bounded
+          // hide attempt, never a WinEvent-driven hide loop.
+          ShowWindow(hWnd, 0); // SW_HIDE
+          SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0097); // NOSIZE|NOMOVE|NOZORDER|NOACTIVATE|HIDEWINDOW
+          if (!IsWindowVisible(hWnd)) return;
           ShowWindowAsync(hWnd, 0);
+          Thread.Sleep(35);
+          if (IsWindowVisible(hWnd)) {
+            SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0097);
+          }
           return;
         }
         ShowWindowAsync(hWnd, 5); // SW_SHOW (5) without mutating Explorer registry state
@@ -895,33 +1445,96 @@ namespace TwoCode {
     }
 
     public static void SetNativeTaskbarSuppression(bool suppressPrimary, bool suppressSecondary) {
+      SetNativeTaskbarSuppressionWithEdge(suppressPrimary, suppressSecondary, false);
+    }
+
+    public static void SetNativeTaskbarSuppressionWithEdge(bool suppressPrimary, bool suppressSecondary, bool releaseEdgeAutoHide) {
+      if (_shutdownRestored && (suppressPrimary || suppressSecondary)) return;
       Interlocked.Increment(ref _suppressSweepGen);
+      _releaseEdgeAutoHide = releaseEdgeAutoHide;
       SetNativeTaskbarSuppressionInternal(suppressPrimary, suppressSecondary, true);
+    }
+
+    // Returns [total, visible, primaryTotal, primaryVisible, secondaryTotal,
+    // secondaryVisible]. A stubborn secondary must not force the primary bar
+    // back on-screen after a successful replacement-mode hide.
+    public static void AlignMenu(long handle, int left, int top, int right, int bottom) {
+      IntPtr h = new IntPtr(handle);
+      uint owner;
+      GetWindowThreadProcessId(h, out owner);
+      if (ParentPid <= 0 || owner != (uint)ParentPid || right <= left || bottom <= top || bottom-top > 240) return;
+      IntPtr old = IntPtr.Zero;
+      try {
+        old = SetThreadDpiAwarenessContext(new IntPtr(-4));
+        RECT r;
+        if (GetWindowRect(h, out r) && (r.L != left || r.T != top || r.R != right || r.B != bottom))
+          SetWindowPos(h, IntPtr.Zero, left, top, right-left, bottom-top, 0x4014);
+      } finally {
+        if (old != IntPtr.Zero) SetThreadDpiAwarenessContext(old);
+      }
+    }
+
+    private static bool TrayOnScreen(IntPtr h) {
+      return h != IntPtr.Zero && IsWindowVisible(h);
+    }
+
+    public static int[] GetNativeTaskbarVisibilityDetailed(bool includeSecondary) {
+      int total = 0;
+      int visible = 0;
+      int primaryTotal = 0;
+      int primaryVisible = 0;
+      int secondaryTotal = 0;
+      int secondaryVisible = 0;
+      RunOnDefaultDesktop(() => {
+        IntPtr hp = FindWindow("Shell_TrayWnd", null);
+        if (hp != IntPtr.Zero) {
+          total++;
+          primaryTotal++;
+          if (TrayOnScreen(hp)) { visible++; primaryVisible++; }
+        }
+        if (includeSecondary) {
+          IntPtr hs = IntPtr.Zero;
+          while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+            total++;
+            secondaryTotal++;
+            if (TrayOnScreen(hs)) { visible++; secondaryVisible++; }
+          }
+        }
+      }, 1000);
+      return new int[] { total, visible, primaryTotal, primaryVisible, secondaryTotal, secondaryVisible };
+    }
+
+    public static int[] GetNativeTaskbarVisibility(bool includeSecondary) {
+      int[] state = GetNativeTaskbarVisibilityDetailed(includeSecondary);
+      return new int[] { state[0], state[1] };
     }
 
     private static void SetNativeTaskbarSuppressionInternal(bool suppressPrimary, bool suppressSecondary, bool triggerConfirm = false) {
       _suppressNativePrimary = suppressPrimary;
       _suppressNativeSecondary = suppressSecondary;
-      bool anyHid = false;
+      _nativeShownCooldownTicks = Environment.TickCount + 900;
       RunOnDefaultDesktop(() => {
         IntPtr hp = FindWindow("Shell_TrayWnd", null);
         if (hp != IntPtr.Zero) {
           CaptureOrigAppBarStateOnce(hp);
-          if (suppressPrimary && IsWindowVisible(hp)) anyHid = true;
+          // Restore the original preference on switching away from the Mac layout.
+          if (suppressPrimary && !_releaseEdgeAutoHide && _alteredAppBarState) {
+            SetTaskbarAppBarState(hp, (_origAppBarState & 1) != 0);
+            _alteredAppBarState = false;
+          }
           ApplyWindowShowState(hp, !suppressPrimary);
         }
         IntPtr hs = IntPtr.Zero;
         while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
-          if (suppressSecondary && IsWindowVisible(hs)) anyHid = true;
           ApplyWindowShowState(hs, !suppressSecondary);
         }
         if (!suppressPrimary && _alteredAppBarState) {
-          bool wasAh = (_origAppBarState & 1) != 0;
+          _releaseEdgeAutoHide = false;
           if (hp != IntPtr.Zero) {
             APPBARDATA abd = new APPBARDATA();
             abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
             abd.hWnd = hp;
-            abd.lParam = (IntPtr)(wasAh ? 1 : 0);
+            abd.lParam = (IntPtr)_origAppBarState;
             SHAppBarMessage(10, ref abd);
           }
           _alteredAppBarState = false;
@@ -930,10 +1543,7 @@ namespace TwoCode {
           IntPtr res = IntPtr.Zero;
           SendMessageTimeout(hp, 0, IntPtr.Zero, IntPtr.Zero, 2, 180, out res);
         }
-      }, 700);
-      if (triggerConfirm && anyHid && (suppressPrimary || suppressSecondary)) {
-        ScheduleSuppressionSweep();
-      }
+      }, 1800);
     }
 
     public static void SetTaskbarsVisible(bool visible) {
@@ -945,31 +1555,45 @@ namespace TwoCode {
     }
 
     public static bool RegisterAppBar(IntPtr hWnd, int left, int top, int right, int bottom, uint uEdge) {
+      bool ok = false;
       try {
         if (hWnd == IntPtr.Zero) return false;
-        APPBARDATA abd = new APPBARDATA();
-        abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
-        abd.hWnd = hWnd;
-        abd.uCallbackMessage = 0x0400 + 100;
-        SHAppBarMessage(0, ref abd); // ABM_NEW
+        RunOnDefaultDesktop(() => {
+          APPBARDATA abd = new APPBARDATA();
+          abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+          abd.hWnd = hWnd;
+          abd.uCallbackMessage = 0x0400 + 100;
+          SHAppBarMessage(0, ref abd); // ABM_NEW
 
-        abd.uEdge = uEdge;
-        abd.rc = new RECT { L = left, T = top, R = right, B = bottom };
-        SHAppBarMessage(2, ref abd); // ABM_QUERYPOS
-        SHAppBarMessage(3, ref abd); // ABM_SETPOS
-        return true;
-      } catch { return false; }
+          abd.uEdge = uEdge;
+          abd.rc = new RECT { L = left, T = top, R = right, B = bottom };
+          SHAppBarMessage(2, ref abd); // ABM_QUERYPOS
+          SHAppBarMessage(3, ref abd); // ABM_SETPOS
+          ok = true;
+        }, 700);
+      } catch (Exception ex) {
+        Console.Error.WriteLine("[MeNotch PS] RegisterAppBar failed: " + ex.Message);
+        ok = false;
+      }
+      return ok;
     }
 
     public static bool UnregisterAppBar(IntPtr hWnd) {
+      bool ok = false;
       try {
         if (hWnd == IntPtr.Zero) return false;
-        APPBARDATA abd = new APPBARDATA();
-        abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
-        abd.hWnd = hWnd;
-        SHAppBarMessage(1, ref abd); // ABM_REMOVE
-        return true;
-      } catch { return false; }
+        RunOnDefaultDesktop(() => {
+          APPBARDATA abd = new APPBARDATA();
+          abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+          abd.hWnd = hWnd;
+          SHAppBarMessage(1, ref abd); // ABM_REMOVE
+          ok = true;
+        }, 700);
+      } catch (Exception ex) {
+        Console.Error.WriteLine("[MeNotch PS] UnregisterAppBar failed: " + ex.Message);
+        ok = false;
+      }
+      return ok;
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
@@ -1026,11 +1650,26 @@ namespace TwoCode {
           }
         }
 
-        if (!hasStoredOriginalWorkAreas || (topologyChanged && !_hasModifiedWorkArea)) {
+        if (!hasStoredOriginalWorkAreas || !_hasModifiedWorkArea) {
           originalMonitorInfos = current;
           originalWorkAreas.Clear();
           foreach (var c in current) originalWorkAreas.Add(c.Work);
           hasStoredOriginalWorkAreas = true;
+        } else if (topologyChanged) {
+          var merged = new List<OrigMonitorInfo>();
+          foreach (var c in current) {
+            OrigMonitorInfo existing = null;
+            foreach (var o in originalMonitorInfos) {
+              if (o.Device == c.Device && RectSame(o.Monitor, c.Monitor, 2)) {
+                existing = o;
+                break;
+              }
+            }
+            merged.Add(existing != null ? existing : c);
+          }
+          originalMonitorInfos = merged;
+          originalWorkAreas.Clear();
+          foreach (var m in merged) originalWorkAreas.Add(m.Work);
         }
       }, 500);
     }
@@ -1056,7 +1695,19 @@ namespace TwoCode {
       }, 400);
     }
 
-    private static Dictionary<string, string> iconCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private sealed class CachedIconEntry {
+      public string DataUrl;
+      public long CachedTicks;
+    }
+    private static readonly Dictionary<string, CachedIconEntry> iconCache = new Dictionary<string, CachedIconEntry>(StringComparer.OrdinalIgnoreCase);
+    private static readonly LinkedList<string> iconCacheLru = new LinkedList<string>();
+
+    public static void ClearIconCache() {
+      lock (iconCache) {
+        iconCache.Clear();
+        iconCacheLru.Clear();
+      }
+    }
 
     [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
@@ -1201,6 +1852,39 @@ namespace TwoCode {
       } catch {}
     }
 
+    private static Dictionary<IntPtr, string> _nativeAcrylicCache = new Dictionary<IntPtr, string>();
+
+    public static void SetNativeAcrylic(IntPtr hWnd, bool enable, int cornerPref, uint gradientColor) {
+      if (hWnd == IntPtr.Zero) return;
+      try {
+        string sig = (enable ? "1" : "0") + "|" + cornerPref + "|" + gradientColor;
+        string prev;
+        if (_nativeAcrylicCache.TryGetValue(hWnd, out prev) && prev == sig) return;
+        _nativeAcrylicCache[hWnd] = sig;
+
+        // Clear any leftover GDI region so DWM hardware rounded corners & Acrylic clip cleanly without jagged edges
+        SetWindowRgn(hWnd, IntPtr.Zero, false);
+        int cp = enable ? Math.Max(0, Math.Min(3, cornerPref)) : 0;
+        try { DwmSetWindowAttribute(hWnd, 33, ref cp, 4); } catch {}
+
+        ACCENT_POLICY policy = new ACCENT_POLICY {
+          AccentState = enable ? 4 : 0, // ACCENT_ENABLE_ACRYLICBLURBEHIND
+          AccentFlags = enable ? 2u : 0u,
+          GradientColor = enable ? gradientColor : 0u,
+          AnimationId = 0
+        };
+        int sz = Marshal.SizeOf(policy);
+        IntPtr ptr = Marshal.AllocHGlobal(sz);
+        try {
+          Marshal.StructureToPtr(policy, ptr, false);
+          WINCOMPATTRDATA data = new WINCOMPATTRDATA { Attribute = 19, Data = ptr, SizeOfData = sz };
+          SetWindowCompositionAttribute(hWnd, ref data);
+        } finally {
+          Marshal.FreeHGlobal(ptr);
+        }
+      } catch {}
+    }
+
     [DllImport("user32.dll", EntryPoint = "GetClassLongPtr")]
     public static extern IntPtr GetClassLongPtr64(IntPtr hWnd, int nIndex);
     [DllImport("user32.dll", EntryPoint = "GetClassLong")]
@@ -1210,17 +1894,76 @@ namespace TwoCode {
       return (IntPtr.Size == 8) ? GetClassLongPtr64(hWnd, nIndex) : GetClassLong32(hWnd, nIndex);
     }
 
-    public static string GetWindowIconBase64(IntPtr hWnd, string exePath) {
+    public static string GetShellItemIconBase64(string parsingName, int sizePx = 96) {
+      if (string.IsNullOrWhiteSpace(parsingName)) return "";
+      string result = "";
+      int clamped = Math.Max(32, Math.Min(128, sizePx));
+      Thread t = new Thread(() => {
+        IntPtr hBitmap = IntPtr.Zero;
+        IShellItemImageFactory factory = null;
+        try {
+          Guid iid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
+          int hr = SHCreateItemFromParsingName(parsingName, IntPtr.Zero, ref iid, out factory);
+          if (hr == 0 && factory != null) {
+            SIZE sz = new SIZE { cx = clamped, cy = clamped };
+            // SIIGBF_ICONONLY (0x04) | SIIGBF_BIGGERSIZEOK (0x01)
+            hr = factory.GetImage(sz, 0x05, out hBitmap);
+            if (hr != 0 || hBitmap == IntPtr.Zero) {
+              hr = factory.GetImage(sz, 0x01, out hBitmap);
+            }
+            if (hr == 0 && hBitmap != IntPtr.Zero) {
+              using (Bitmap raw = Image.FromHbitmap(hBitmap)) {
+                // Image.FromHbitmap may drop pre-multiplied alpha on 32bpp DIBs if copied without locking; use Bitmap from Hbitmap scan0 when 32bpp
+                using (Bitmap outBmp = new Bitmap(clamped, clamped, PixelFormat.Format32bppArgb)) {
+                  using (Graphics g = Graphics.FromImage(outBmp)) {
+                    g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
+                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                    g.DrawImage(raw, new Rectangle(0, 0, clamped, clamped));
+                  }
+                  using (MemoryStream ms = new MemoryStream()) {
+                    outBmp.Save(ms, ImageFormat.Png);
+                    string b64 = Convert.ToBase64String(ms.ToArray());
+                    if (b64.Length >= 420) result = "data:image/png;base64," + b64;
+                  }
+                }
+              }
+            }
+          }
+        } catch {}
+        finally {
+          if (hBitmap != IntPtr.Zero) { try { DeleteObject(hBitmap); } catch {} }
+          if (factory != null) { try { Marshal.ReleaseComObject(factory); } catch {} }
+        }
+      });
+      try {
+        t.SetApartmentState(ApartmentState.STA);
+        t.IsBackground = true;
+        t.Start();
+        t.Join(450);
+      } catch {}
+      return result;
+    }
+
+    public static string GetWindowIconBase64(IntPtr hWnd, string exePath, string aumid = "") {
       if (hWnd == IntPtr.Zero) return "";
       IntPtr hIcon = IntPtr.Zero;
       IntPtr ownedIcon = IntPtr.Zero;
       try {
-        // 1. Prefer crisp 48x48 private icon resource extraction for desktop Win32 executables (non-WindowsApps stubs)
+        // 0. For packaged Store/UWP apps (WindowsApps or AUMID), resolve authentic native asset via IShellItemImageFactory
+        if (!string.IsNullOrEmpty(aumid) && (!string.IsNullOrEmpty(exePath) && exePath.ToLowerInvariant().Contains("\\windowsapps\\") || aumid.Contains("!"))) {
+          string aumidName = aumid.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ? aumid : ("shell:AppsFolder\\" + aumid);
+          string shellB64 = GetShellItemIconBase64(aumidName, 96);
+          if (!string.IsNullOrEmpty(shellB64)) return shellB64;
+        }
+
+        // 1. Prefer crisp 64x64 private icon resource extraction for desktop Win32 executables (non-WindowsApps stubs)
         if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath) && !exePath.ToLowerInvariant().Contains("\\windowsapps\\")) {
           try {
             IntPtr[] hIcons = new IntPtr[1];
             uint[] ids = new uint[1];
-            uint extracted = PrivateExtractIcons(exePath, 0, 48, 48, hIcons, ids, 1, 0);
+            uint extracted = PrivateExtractIcons(exePath, 0, 64, 64, hIcons, ids, 1, 0);
             if (extracted > 0 && hIcons[0] != IntPtr.Zero) {
               ownedIcon = hIcons[0];
               hIcon = hIcons[0];
@@ -1231,15 +1974,15 @@ namespace TwoCode {
         // 2. WM_GETICON (BIG = 1, SMALL2 = 2, SMALL = 0)
         if (hIcon == IntPtr.Zero) {
           IntPtr res = IntPtr.Zero;
-          SendMessageTimeout(hWnd, 0x007F, (IntPtr)1, IntPtr.Zero, 2, 60, out res);
+          SendMessageTimeout(hWnd, 0x007F, (IntPtr)1, IntPtr.Zero, 2, 20, out res);
           if (res != IntPtr.Zero) hIcon = res;
 
           if (hIcon == IntPtr.Zero) {
-            SendMessageTimeout(hWnd, 0x007F, (IntPtr)2, IntPtr.Zero, 2, 60, out res);
+            SendMessageTimeout(hWnd, 0x007F, (IntPtr)2, IntPtr.Zero, 2, 20, out res);
             if (res != IntPtr.Zero) hIcon = res;
           }
           if (hIcon == IntPtr.Zero) {
-            SendMessageTimeout(hWnd, 0x007F, IntPtr.Zero, IntPtr.Zero, 2, 60, out res);
+            SendMessageTimeout(hWnd, 0x007F, IntPtr.Zero, IntPtr.Zero, 2, 20, out res);
             if (res != IntPtr.Zero) hIcon = res;
           }
         }
@@ -1252,16 +1995,16 @@ namespace TwoCode {
           hIcon = GetClassLongPtr(hWnd, -34);
         }
 
-        // 4. If HICON found, convert to high-DPI 48x48 PNG
+        // 4. If HICON found, convert to high-DPI 64x64 PNG
         if (hIcon != IntPtr.Zero) {
           using (Icon ico = Icon.FromHandle(hIcon)) {
-            using (Bitmap bmp = new Bitmap(48, 48, PixelFormat.Format32bppArgb)) {
+            using (Bitmap bmp = new Bitmap(64, 64, PixelFormat.Format32bppArgb)) {
               using (Graphics g = Graphics.FromImage(bmp)) {
                 g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
                 g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
                 g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                g.DrawIcon(ico, new Rectangle(0, 0, 48, 48));
+                g.DrawIcon(ico, new Rectangle(0, 0, 64, 64));
               }
               using (MemoryStream ms = new MemoryStream()) {
                 bmp.Save(ms, ImageFormat.Png);
@@ -1274,8 +2017,10 @@ namespace TwoCode {
           }
         }
 
-        // 5. Fallback to ExtractAssociatedIcon
+        // 5. Fallback to IShellItemImageFactory for files/shortcuts or ExtractAssociatedIcon
         if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath)) {
+          string shellFileB64 = GetShellItemIconBase64(exePath, 64);
+          if (!string.IsNullOrEmpty(shellFileB64)) return shellFileB64;
           using (Icon ico = Icon.ExtractAssociatedIcon(exePath)) {
             if (ico != null) {
               using (Bitmap bmp = ico.ToBitmap()) {
@@ -1313,6 +2058,13 @@ namespace TwoCode {
       public bool IsMin;
       public bool IsActive;
       public string Screen;
+      // Physical desktop rectangle.  Keeping this with the monitor identity
+      // lets the Electron side prove that a maximized app was actually moved
+      // below a reserved AppBar edge before showing a top overlay.
+      public int Left;
+      public int Top;
+      public int Right;
+      public int Bottom;
       public string IconData;
       public bool IsHung;
     }
@@ -1328,6 +2080,10 @@ namespace TwoCode {
       public bool IsMax;
       public bool IsActive;
       public string Screen;
+      public int Left;
+      public int Top;
+      public int Right;
+      public int Bottom;
     }
 
     public static List<TaskbarWinItem> GetTaskbarWindows() {
@@ -1336,6 +2092,7 @@ namespace TwoCode {
       IntPtr hDefault = OpenDesktop("Default", 0, false, 0x01FF);
       Thread th = new Thread(() => {
         if (hDefault != IntPtr.Zero) SetThreadDesktop(hDefault);
+        try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
         IntPtr fg = GetForegroundWindow();
         EnumWindows((hWnd, lParam) => {
           try {
@@ -1352,6 +2109,10 @@ namespace TwoCode {
             GetClassName(hWnd, sbC, 128);
             uint pid = 0;
             GetWindowThreadProcessId(hWnd, out pid);
+            RECT windowRect = new RECT();
+            // DWMWA_EXTENDED_FRAME_BOUNDS excludes invisible resize borders.
+            bool hasWindowRect = GetVisibleFrame(hWnd, 9, out windowRect, Marshal.SizeOf(typeof(RECT))) == 0;
+            if (!hasWindowRect) hasWindowRect = GetWindowRect(hWnd, out windowRect);
             snaps.Add(new RawWinSnap {
               HwndPtr = hWnd,
               Title = winTitle,
@@ -1362,14 +2123,22 @@ namespace TwoCode {
               IsMin = IsIconic(hWnd),
               IsMax = IsZoomed(hWnd),
               IsActive = (hWnd == fg),
-              Screen = GetScreenCoords(hWnd)
+              Screen = GetScreenCoords(hWnd),
+              Left = hasWindowRect ? windowRect.L : 0,
+              Top = hasWindowRect ? windowRect.T : 0,
+              Right = hasWindowRect ? windowRect.R : 0,
+              Bottom = hasWindowRect ? windowRect.B : 0
             });
           } catch {}
           return true;
         }, IntPtr.Zero);
       });
-      th.Start();
-      th.Join(1200);
+      try {
+        th.Start();
+        th.Join(480);
+      } finally {
+        if (hDefault != IntPtr.Zero) { try { CloseDesktop(hDefault); } catch {} }
+      }
 
       List<RawWinSnap> snapCopy;
       lock (snaps) {
@@ -1397,21 +2166,36 @@ namespace TwoCode {
         string iconKey = !string.IsNullOrEmpty(s.Aumid) ? s.Aumid : (!string.IsNullOrEmpty(path) ? path : (!string.IsNullOrEmpty(proc) ? proc : s.Title));
         string iconData = "";
         try {
-          string cachedIcon = "";
+          CachedIconEntry cachedEntry = null;
           bool found = false;
+          long nowTicks = DateTime.UtcNow.Ticks;
+          long ttlTicks = TimeSpan.FromMinutes(5).Ticks;
           if (!string.IsNullOrEmpty(iconKey)) {
             lock (iconCache) {
-              found = iconCache.TryGetValue(iconKey, out cachedIcon);
+              if (iconCache.TryGetValue(iconKey, out cachedEntry) && (nowTicks - cachedEntry.CachedTicks) < ttlTicks) {
+                found = true;
+                iconCacheLru.Remove(iconKey);
+                iconCacheLru.AddLast(iconKey);
+              } else if (cachedEntry != null) {
+                iconCache.Remove(iconKey);
+                iconCacheLru.Remove(iconKey);
+              }
             }
           }
           if (found) {
-            iconData = cachedIcon;
+            iconData = cachedEntry.DataUrl ?? "";
           } else {
-            iconData = GetWindowIconBase64(s.HwndPtr, path);
-            if (!string.IsNullOrEmpty(iconData) && !string.IsNullOrEmpty(iconKey)) {
+            iconData = GetWindowIconBase64(s.HwndPtr, path, s.Aumid);
+            if (!string.IsNullOrEmpty(iconKey)) {
               lock (iconCache) {
-                if (iconCache.Count > 240) iconCache.Clear();
-                iconCache[iconKey] = iconData;
+                if (iconCache.ContainsKey(iconKey)) iconCacheLru.Remove(iconKey);
+                iconCache[iconKey] = new CachedIconEntry { DataUrl = iconData ?? "", CachedTicks = nowTicks };
+                iconCacheLru.AddLast(iconKey);
+                while (iconCache.Count > 120 && iconCacheLru.First != null) {
+                  string evictKey = iconCacheLru.First.Value;
+                  iconCacheLru.RemoveFirst();
+                  iconCache.Remove(evictKey);
+                }
               }
             }
           }
@@ -1431,6 +2215,10 @@ namespace TwoCode {
           IsMax = s.IsMax,
           IsActive = s.IsActive,
           Screen = s.Screen ?? "",
+          Left = s.Left,
+          Top = s.Top,
+          Right = s.Right,
+          Bottom = s.Bottom,
           IconData = iconData ?? "",
           IsHung = IsHungAppWindow(s.HwndPtr)
         });
@@ -1488,88 +2276,174 @@ namespace TwoCode {
       } catch {}
     }
 
-    public static void FocusWindow(IntPtr hWnd) {
-      try {
-        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
-        IntPtr root = GetAncestor(hWnd, 2);
-        if (root != IntPtr.Zero && IsWindow(root)) hWnd = root;
-        if (IsIconic(hWnd)) {
-          ShowWindow(hWnd, 9); // SW_RESTORE
-          for (int i = 0; i < 6 && IsIconic(hWnd); i++) Thread.Sleep(30);
-          if (IsIconic(hWnd)) PostMessage(hWnd, 0x0112, new IntPtr(0xF120), IntPtr.Zero); // SC_RESTORE
+    public static bool IsProtectedSystemOrOwnWindow(IntPtr hWnd, out string reason) {
+      reason = "";
+      if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) {
+        reason = "invalid_hwnd";
+        return true;
+      }
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (ParentPid > 0 && pid == (uint)ParentPid) {
+        reason = "own_process_window";
+        return true;
+      }
+      var sbC = new System.Text.StringBuilder(128);
+      if (GetClassName(hWnd, sbC, 128) > 0) {
+        string cls = sbC.ToString();
+        if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd" ||
+            cls == "EdgeUiInputTopWndClass" || cls == "Windows.UI.Core.CoreWindow" || cls == "TopLevelWindowForOverflowXamlIsland") {
+          reason = "protected_system_window";
+          return true;
         }
-        ForceForeground(hWnd);
-        Thread.Sleep(35);
-      } catch {}
+      }
+      var sbT = new System.Text.StringBuilder(256);
+      GetWindowText(hWnd, sbT, 256);
+      string t = sbT.ToString().Trim();
+      if (t == "Program Manager" || t == "Windows Input Experience" || t == "MeNotch Custom Taskbar Dock" || t == "MeNotch") {
+        reason = "protected_system_title";
+        return true;
+      }
+      return false;
     }
 
-    public static void MinimizeWindow(IntPtr hWnd) {
+    private static bool ResolveSafeTargetWindow(IntPtr hWnd, out IntPtr targetHwnd, out string reason) {
+      targetHwnd = IntPtr.Zero;
+      reason = "";
+      if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) {
+        reason = "invalid_hwnd";
+        return false;
+      }
+      IntPtr root = GetAncestor(hWnd, 2);
+      IntPtr candidate = (root != IntPtr.Zero && IsWindow(root)) ? root : hWnd;
+      if (IsProtectedSystemOrOwnWindow(candidate, out reason)) {
+        return false;
+      }
+      targetHwnd = candidate;
+      return true;
+    }
+
+    public static bool FocusWindow(IntPtr hWnd) {
+      string reason = "";
+      return ExecuteWindowAction("focus", hWnd, out reason);
+    }
+
+    public static bool MinimizeWindow(IntPtr hWnd) {
+      string reason = "";
+      return ExecuteWindowAction("min", hWnd, out reason);
+    }
+
+    public static bool MaximizeWindow(IntPtr hWnd) {
+      string reason = "";
+      return ExecuteWindowAction("max", hWnd, out reason);
+    }
+
+    public static bool RestoreWindow(IntPtr hWnd) {
+      string reason = "";
+      return ExecuteWindowAction("restore", hWnd, out reason);
+    }
+
+    public static string ExecuteWindowActionDetailed(string action, IntPtr hWnd) {
+      bool ok = false;
+      string localReason = "";
       try {
-        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
-        IntPtr root = GetAncestor(hWnd, 2);
-        if (root != IntPtr.Zero && IsWindow(root)) hWnd = root;
-        if (!IsIconic(hWnd)) {
-          ShowWindowAsync(hWnd, 6); // SW_MINIMIZE
-          for (int i = 0; i < 5 && !IsIconic(hWnd); i++) Thread.Sleep(25);
-          if (!IsIconic(hWnd)) {
-            ShowWindow(hWnd, 6);
-            Thread.Sleep(25);
-            if (!IsIconic(hWnd)) {
-              PostMessage(hWnd, 0x0112, new IntPtr(0xF020), IntPtr.Zero); // SC_MINIMIZE
+        RunOnDefaultDesktop(() => {
+          IntPtr target;
+          if (!ResolveSafeTargetWindow(hWnd, out target, out localReason)) {
+            ok = false;
+            return;
+          }
+          if (action == "focus") {
+            if (IsIconic(target)) {
+              ShowWindowAsync(target, 9);
+              for (int i = 0; i < 4 && IsIconic(target); i++) Thread.Sleep(25);
+              if (IsIconic(target)) PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
             }
+            ForceForeground(target);
+            Thread.Sleep(20);
+            ok = !IsIconic(target);
+            if (!ok) localReason = "focus_blocked_by_os";
+            return;
           }
-        }
-        Thread.Sleep(35);
-      } catch {}
-    }
-
-    public static void MaximizeWindow(IntPtr hWnd) {
-      try {
-        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
-        IntPtr root = GetAncestor(hWnd, 2);
-        if (root != IntPtr.Zero && IsWindow(root)) hWnd = root;
-        if (IsIconic(hWnd)) {
-          ShowWindow(hWnd, 9); // SW_RESTORE
-          for (int i = 0; i < 6 && IsIconic(hWnd); i++) Thread.Sleep(30);
-        }
-        if (!IsZoomed(hWnd)) {
-          ShowWindowAsync(hWnd, 3); // SW_MAXIMIZE
-          for (int i = 0; i < 5 && !IsZoomed(hWnd); i++) Thread.Sleep(30);
-          if (!IsZoomed(hWnd)) {
-            ShowWindow(hWnd, 3); // SW_MAXIMIZE
-            Thread.Sleep(25);
-            if (!IsZoomed(hWnd)) {
-              PostMessage(hWnd, 0x0112, new IntPtr(0xF030), IntPtr.Zero); // SC_MAXIMIZE
+          if (action == "min") {
+            if (!IsIconic(target)) {
+              ShowWindowAsync(target, 6);
+              for (int i = 0; i < 4 && !IsIconic(target); i++) Thread.Sleep(25);
+              if (!IsIconic(target)) {
+                PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
+                for (int i = 0; i < 3 && !IsIconic(target); i++) Thread.Sleep(25);
+              }
             }
+            ok = IsIconic(target);
+            if (!ok) localReason = "minimize_not_confirmed";
+            return;
           }
-        }
-        ForceForeground(hWnd);
-        Thread.Sleep(35);
-      } catch {}
+          if (action == "max") {
+            if (IsIconic(target)) {
+              ShowWindowAsync(target, 9);
+              for (int i = 0; i < 5 && IsIconic(target); i++) Thread.Sleep(25);
+              if (IsIconic(target)) {
+                PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+                for (int i = 0; i < 4 && IsIconic(target); i++) Thread.Sleep(25);
+              }
+            }
+            ForceForeground(target);
+            if (!IsZoomed(target)) {
+              ShowWindowAsync(target, 3);
+              for (int i = 0; i < 6 && !IsZoomed(target); i++) Thread.Sleep(25);
+              if (!IsZoomed(target)) {
+                PostMessage(target, 0x0112, new IntPtr(0xF030), IntPtr.Zero);
+                for (int i = 0; i < 5 && !IsZoomed(target); i++) Thread.Sleep(25);
+              }
+            }
+            ForceForeground(target);
+            ok = IsZoomed(target);
+            if (!ok) localReason = "maximize_not_supported";
+            return;
+          }
+          if (action == "restore") {
+            bool wasIconic = IsIconic(target);
+            bool wasZoomed = IsZoomed(target);
+            ShowWindowAsync(target, 9);
+            for (int i = 0; i < 4; i++) {
+              if ((wasIconic && !IsIconic(target)) || (!wasIconic && wasZoomed && !IsZoomed(target))) break;
+              Thread.Sleep(25);
+            }
+            if ((wasIconic && IsIconic(target)) || (!wasIconic && wasZoomed && IsZoomed(target))) {
+              PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+              for (int i = 0; i < 4; i++) {
+                if (!IsIconic(target) && (!wasZoomed || !IsZoomed(target))) break;
+                Thread.Sleep(25);
+              }
+            }
+            ForceForeground(target);
+            ok = !IsIconic(target);
+            if (!ok) localReason = "restore_not_confirmed";
+            return;
+          }
+          if (action == "close") {
+            bool sent = PostMessage(target, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            if (!sent) sent = PostMessage(target, 0x0112, new IntPtr(0xF060), IntPtr.Zero);
+            Thread.Sleep(40);
+            ok = sent;
+            if (!ok) localReason = "close_post_failed";
+            return;
+          }
+          localReason = "unknown_action";
+        }, 950);
+      } catch (Exception ex) {
+        localReason = ex.Message;
+      }
+      return ok ? "ok|" : ("err|" + (string.IsNullOrEmpty(localReason) ? "action_failed" : localReason));
     }
-
-    public static void RestoreWindow(IntPtr hWnd) {
-      try {
-        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
-        IntPtr root = GetAncestor(hWnd, 2);
-        if (root != IntPtr.Zero && IsWindow(root)) hWnd = root;
-        bool wasIconic = IsIconic(hWnd);
-        bool wasZoomed = IsZoomed(hWnd);
-        ShowWindowAsync(hWnd, 9); // SW_RESTORE
-        for (int i = 0; i < 5; i++) {
-          if ((wasIconic && !IsIconic(hWnd)) || (!wasIconic && wasZoomed && !IsZoomed(hWnd))) break;
-          Thread.Sleep(28);
-        }
-        if ((wasIconic && IsIconic(hWnd)) || (!wasIconic && wasZoomed && IsZoomed(hWnd))) {
-          ShowWindow(hWnd, 9); // SW_RESTORE
-          Thread.Sleep(25);
-          if ((wasIconic && IsIconic(hWnd)) || (!wasIconic && wasZoomed && IsZoomed(hWnd))) {
-            PostMessage(hWnd, 0x0112, new IntPtr(0xF120), IntPtr.Zero); // SC_RESTORE
-          }
-        }
-        ForceForeground(hWnd);
-        Thread.Sleep(35);
-      } catch {}
+    public static bool ExecuteWindowAction(string action, IntPtr hWnd, out string reason) {
+      string res = ExecuteWindowActionDetailed(action, hWnd);
+      if (res.StartsWith("ok|")) {
+        reason = "";
+        return true;
+      }
+      reason = res.Length > 4 ? res.Substring(4) : "action_failed";
+      return false;
     }
 
     public static bool ActivateTrayProcess(string targetName) {
@@ -1690,93 +2564,26 @@ namespace TwoCode {
       return false;
     }
 
-    public static void CloseWindow(IntPtr hWnd) {
-      try {
-        if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
-        IntPtr root = GetAncestor(hWnd, 2);
-        if (root != IntPtr.Zero && IsWindow(root)) hWnd = root;
-        PostMessage(hWnd, 0x0010, IntPtr.Zero, IntPtr.Zero); // WM_CLOSE
-        PostMessage(hWnd, 0x0112, new IntPtr(0xF060), IntPtr.Zero); // SC_CLOSE
-        Thread.Sleep(40);
-      } catch {}
+    public static bool CloseWindow(IntPtr hWnd) {
+      string reason = "";
+      return ExecuteWindowAction("close", hWnd, out reason);
     }
 
     public static bool SetDesktopWorkAreas(int[] flatRects) {
-      if (flatRects == null || flatRects.Length < 4) return false;
-      _lastWorkAreas = (int[])flatRects.Clone();
-      StoreOriginalWorkArea();
-      bool changedAny = false;
-      RunOnDefaultDesktop(() => {
-        var current = new List<MONITORINFOEX>();
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) => {
-          MONITORINFOEX mi = new MONITORINFOEX();
-          mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
-          if (GetMonitorInfo(hMon, ref mi)) current.Add(mi);
-          return true;
-        }, IntPtr.Zero);
-
-        for (int i = 0; i + 3 < flatRects.Length; i += 4) {
-          RECT target = new RECT { L = flatRects[i], T = flatRects[i + 1], R = flatRects[i + 2], B = flatRects[i + 3] };
-          bool alreadyMatches = false;
-          foreach (var mi in current) {
-            bool sameMonitor = target.L < mi.rcMonitor.R && target.R > mi.rcMonitor.L && target.T < mi.rcMonitor.B && target.B > mi.rcMonitor.T;
-            if (sameMonitor && RectSame(mi.rcWork, target, 1)) {
-              alreadyMatches = true;
-              break;
-            }
-          }
-          if (!alreadyMatches) {
-            if (SystemParametersInfo(0x002F, 0, ref target, 0)) {
-              changedAny = true;
-            }
-          }
-        }
-        _hasModifiedWorkArea = true;
-      }, 900);
-      if (changedAny) {
-        RefreshMaximizedWindows();
-      }
-      return true;
+      // Deprecated: per-monitor work area reservation uses real SHAppBarMessage (SyncAppBars), not SPI_SETWORKAREA loops.
+      Console.Error.WriteLine("[MeNotch PS] SetDesktopWorkAreas ignored; use SyncAppBars instead.");
+      return false;
     }
 
     public static bool SetDesktopWorkArea(int left, int top, int right, int bottom) {
-      return SetDesktopWorkAreas(new int[] { left, top, right, bottom });
+      return false;
     }
 
     public static void RestoreOriginalWorkArea() {
-      _lastWorkAreas = null;
-      bool changedAny = false;
-      RunOnDefaultDesktop(() => {
-        var current = new List<MONITORINFOEX>();
-        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdc, ref RECT rc, IntPtr data) => {
-          MONITORINFOEX mi = new MONITORINFOEX();
-          mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
-          if (GetMonitorInfo(hMon, ref mi)) current.Add(mi);
-          return true;
-        }, IntPtr.Zero);
-
-        if (hasStoredOriginalWorkAreas && originalMonitorInfos.Count > 0) {
-          foreach (var cur in current) {
-            OrigMonitorInfo match = null;
-            foreach (var orig in originalMonitorInfos) {
-              if (orig.Device == cur.szDevice && RectSame(orig.Monitor, cur.rcMonitor, 2)) {
-                match = orig;
-                break;
-              }
-            }
-            if (match != null && !RectSame(cur.rcWork, match.Work, 1)) {
-              RECT r = match.Work;
-              if (SystemParametersInfo(0x002F, 0, ref r, 0)) {
-                changedAny = true;
-              }
-            }
-          }
-        }
-        _hasModifiedWorkArea = false;
-      }, 900);
-      if (changedAny) {
-        RefreshMaximizedWindows();
+      try { ClearAppBars(); } catch (Exception ex) {
+        Console.Error.WriteLine("[MeNotch PS] RestoreOriginalWorkArea ClearAppBars failed: " + ex.Message);
       }
+      _hasModifiedWorkArea = false;
     }
 
     private static readonly object _shutdownLock = new object();
@@ -1787,9 +2594,10 @@ namespace TwoCode {
         if (_shutdownRestored) return;
         _shutdownRestored = true;
         bool wasHiddenInMem = _suppressNativePrimary || _suppressNativeSecondary || _alteredAppBarState;
-        bool modWorkInMem = _hasModifiedWorkArea;
+        bool modWorkInMem = _hasModifiedWorkArea || _appBarSlots.Count > 0;
         _suppressNativePrimary = false;
         _suppressNativeSecondary = false;
+        _releaseEdgeAutoHide = false;
 
         string recPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "menotch", "native-taskbar-recovery.json");
         bool fileSaysHidden = false;
@@ -1800,8 +2608,11 @@ namespace TwoCode {
             fileSaysHidden = json.IndexOf("\"nativeHidden\":true", StringComparison.OrdinalIgnoreCase) >= 0;
             wasAhFromFile = json.IndexOf("\"wasAutoHide\":true", StringComparison.OrdinalIgnoreCase) >= 0;
           }
-        } catch {}
+        } catch (Exception ex) {
+          Console.Error.WriteLine("[MeNotch PS] ShutdownRestoreOnce read recovery failed: " + ex.Message);
+        }
 
+        try { ClearAppBars(); } catch {}
         try {
           if (_abRegistered && _pumpHwnd != IntPtr.Zero) {
             _abRegistered = false;
@@ -1812,14 +2623,15 @@ namespace TwoCode {
           }
         } catch {}
         if (wasHiddenInMem || modWorkInMem || fileSaysHidden) {
-          try { RestoreOriginalWorkArea(); } catch {}
-          try { SetNativeTaskbarSuppression(false, false); } catch {}
+          try { SetNativeTaskbarSuppression(false, false); } catch (Exception ex) {
+            Console.Error.WriteLine("[MeNotch PS] ShutdownRestoreOnce SetNativeTaskbarSuppression failed: " + ex.Message);
+          }
           if (fileSaysHidden && _hasOrigAppBarState) {
             try { SetAllTaskbarsAutoHide((_origAppBarState & 1) != 0); } catch {}
           } else if (fileSaysHidden && wasAhFromFile) {
             try { SetAllTaskbarsAutoHide(true); } catch {}
           }
-          // Ping Shell_TrayWnd and verify visible in case an async hide just raced before exit
+          // Ping Shell_TrayWnd and all Shell_SecondaryTrayWnd taskbars to verify visible on exit/crash
           RunOnDefaultDesktop(() => {
             IntPtr hp = FindWindow("Shell_TrayWnd", null);
             if (hp != IntPtr.Zero) {
@@ -1828,10 +2640,17 @@ namespace TwoCode {
               IntPtr res = IntPtr.Zero;
               SendMessageTimeout(hp, 0, IntPtr.Zero, IntPtr.Zero, 2, 250, out res);
             }
-          }, 400);
+            IntPtr hs = IntPtr.Zero;
+            while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+              ShowWindowAsync(hs, 5);
+              if (!IsWindowVisible(hs)) SetWindowPos(hs, IntPtr.Zero, 0, 0, 0, 0, 0x0057);
+            }
+          }, 450);
           try {
             File.WriteAllText(recPath, "{\"nativeHidden\":false,\"wasAutoHide\":false,\"restoredBy\":\"" + (fromCrashOrEof ? "sentinel" : "quit") + "\"}");
-          } catch {}
+          } catch (Exception ex) {
+            Console.Error.WriteLine("[MeNotch PS] ShutdownRestoreOnce write recovery failed: " + ex.Message);
+          }
         }
       }
     }
@@ -1882,7 +2701,66 @@ namespace TwoCodeMon {
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
     [DllImport("gdi32.dll")] static extern uint GetPixel(IntPtr hdc, int nXPos, int nYPos);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
+    delegate bool MonEnumProc(IntPtr hMon, IntPtr hdcMon, ref RECT lprcMon, IntPtr dwData);
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonEnumProc lpfnEnum, IntPtr dwData);
     [StructLayout(LayoutKind.Sequential)] struct POINT { public int X; public int Y; }
+
+    static string SampleMonitorInfo(IntPtr hdc, INFO mi, int offsetPx, bool isTop) {
+      int mw = Math.Max(100, mi.Monitor.R - mi.Monitor.L);
+      int y = isTop ? (mi.Monitor.T + Math.Max(4, offsetPx)) : (mi.Monitor.B - Math.Max(4, offsetPx));
+      y = Math.Max(mi.Monitor.T + 2, Math.Min(mi.Monitor.B - 2, y));
+      double sum = 0.0;
+      double sumSq = 0.0;
+      int count = 0;
+      for (int i = 1; i <= 8; i++) {
+        int x = mi.Monitor.L + (mw * i) / 9;
+        uint px = GetPixel(hdc, x, y);
+        if (px == 0xFFFFFFFFu) continue;
+        double r = (px & 0xFF) / 255.0;
+        double g = ((px >> 8) & 0xFF) / 255.0;
+        double b = ((px >> 16) & 0xFF) / 255.0;
+        double luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        sum += luma;
+        sumSq += luma * luma;
+        count++;
+      }
+      if (count == 0) return "";
+      double mean = sum / count;
+      double lumaVar = Math.Max(0.0, (sumSq / count) - (mean * mean));
+      double sd = Math.Sqrt(lumaVar);
+      string tone = mean >= 0.56 ? "light" : (sd >= 0.14 ? "busy" : "dark");
+      return string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0:F3}|{1:F3}|{2}", mean, sd, tone);
+    }
+
+    public static string SampleAllBackdrops(int offsetPx, bool isTop) {
+      IntPtr old = IntPtr.Zero;
+      try { old = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
+      IntPtr hdc = IntPtr.Zero;
+      try {
+        IntPtr hDef = TwoCode.Front.OpenDesktop("Default", 0, false, 0x01FF);
+        if (hDef != IntPtr.Zero) { try { TwoCode.Front.SetThreadDesktop(hDef); } catch {} }
+        hdc = GetDC(IntPtr.Zero);
+        if (hdc == IntPtr.Zero) return "";
+        var sb = new System.Text.StringBuilder();
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr hdcM, ref RECT rc, IntPtr data) => {
+          INFO mi = new INFO(); mi.Size = Marshal.SizeOf(typeof(INFO));
+          if (GetMonitorInfo(hMon, ref mi)) {
+            string res = SampleMonitorInfo(hdc, mi, offsetPx, isTop);
+            if (!string.IsNullOrEmpty(res)) {
+              if (sb.Length > 0) sb.Append(";");
+              sb.Append(mi.Monitor.L).Append(",").Append(mi.Monitor.T).Append("=").Append(res);
+            }
+          }
+          return true;
+        }, IntPtr.Zero);
+        return sb.ToString();
+      } catch {
+        return "";
+      } finally {
+        if (hdc != IntPtr.Zero) { try { ReleaseDC(IntPtr.Zero, hdc); } catch {} }
+        if (old != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(old); } catch {} }
+      }
+    }
 
     public static string SampleBackdrop(int offsetPx, bool isTop) {
       IntPtr old = IntPtr.Zero;
@@ -1939,15 +2817,33 @@ namespace TwoCodeMon {
         RECT r; if (!GetWindowRect(h, out r)) return false;
         bool rectCovers = r.L <= i.Monitor.L + 2 && r.T <= i.Monitor.T + 2 && r.R >= i.Monitor.R - 2 && r.B >= i.Monitor.B - 2;
         if (!rectCovers) return false;
+        // Chromium can maximize into a monitor with a two-pixel auto-hide
+        // inset. F11 removes WS_CAPTION and fills the actual monitor.
+        int style = TwoCode.Front.GetWindowLong(h, -16);
+        bool hasFrameStyle = (style & 0x00C40000) != 0; // WS_CAPTION | WS_THICKFRAME
+        if ((style & 0x00C00000) == 0x00C00000 && (IsZoomed(h) || c.StartsWith("Chrome_WidgetWin_"))) return false;
         if (IsZoomed(h)) {
+          // Custom-chrome maximized Chromium/Electron apps (ChatGPT, Codex, VS Code, etc.)
+          // omit WS_CAPTION while keeping WS_THICKFRAME (0x00040000). When native taskbars
+          // are hidden (rcWork == rcMonitor), they must not be misclassified as F11 fullscreen.
+          bool workDiffers = i.Work.L > i.Monitor.L || i.Work.T > i.Monitor.T || i.Work.R < i.Monitor.R || i.Work.B < i.Monitor.B;
+          if (hasFrameStyle && !workDiffers && !TwoCode.Front.IsAppBarFullscreenActive()) return false;
           // Distinguish normal maximized window (has caption/border inset) from Chrome/YouTube fullscreen inside a zoomed window
           RECT cr;
           if (!GetClientRect(h, out cr)) return false;
           POINT tl = new POINT { X = cr.L, Y = cr.T };
           POINT br = new POINT { X = cr.R, Y = cr.B };
           if (!ClientToScreen(h, ref tl) || !ClientToScreen(h, ref br)) return false;
-          return tl.Y <= i.Monitor.T + 2 && br.Y >= i.Monitor.B - 2;
+          bool coversMon = tl.X <= i.Monitor.L && tl.Y <= i.Monitor.T &&
+            br.X >= i.Monitor.R && br.Y >= i.Monitor.B;
+          if (!coversMon) return false;
+          if (hasFrameStyle && workDiffers && !TwoCode.Front.IsAppBarFullscreenActive()) {
+            // Maximized custom-chrome window constrained to rcWork never covers the AppBar inset.
+            return (tl.Y < i.Work.T - 2 || br.Y > i.Work.B + 2 || tl.X < i.Work.L - 2 || br.X > i.Work.R + 2);
+          }
+          return true;
         }
+        if ((style & 0x00C00000) != 0) return false;
         return true;
       } finally { if (old != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(old); } catch {} } }
     }
@@ -2307,20 +3203,57 @@ function CheckVolume {
 }
 $script:lastBackdropLuma = -1.0
 $script:lastBackdropTone = ""
+$script:lastBackdropAllSig = ""
+$script:lastNotchBackdropLuma = -1.0
+$script:lastNotchBackdropTone = ""
 $backdropAt = [DateTime]::UtcNow.AddMilliseconds(900)
 function CheckBackdrop {
   try {
     $raw = [TwoCodeMon.Front]::SampleBackdrop(72, $false)
-    if ([string]::IsNullOrEmpty($raw)) { return }
-    $parts = $raw.Split('|')
-    if ($parts.Length -lt 3) { return }
-    $luma = [double]$parts[0]
-    $sd = [double]$parts[1]
-    $tone = $parts[2]
-    if ($tone -ne $script:lastBackdropTone -or [Math]::Abs($luma - $script:lastBackdropLuma) -ge 0.07) {
-      $script:lastBackdropLuma = $luma
-      $script:lastBackdropTone = $tone
-      Say @{ backdrop_tone = @{ luma = $luma; variance = $sd; tone = $tone } }
+    $rawAll = [TwoCodeMon.Front]::SampleAllBackdrops(72, $false)
+    $dispMap = @{}
+    $allSigParts = @()
+    if (-not [string]::IsNullOrEmpty($rawAll)) {
+      foreach ($entry in ($rawAll -split ';')) {
+        $kv = $entry -split '=', 2
+        if ($kv.Count -eq 2) {
+          $dp = $kv[1].Split('|')
+          if ($dp.Length -ge 3) {
+            $dl = [double]$dp[0]; $ds = [double]$dp[1]; $dt = $dp[2]
+            $dispMap[$kv[0]] = @{ luma = $dl; variance = $ds; tone = $dt }
+            $allSigParts += "$($kv[0]):$dt`:$([Math]::Round($dl * 14))"
+          }
+        }
+      }
+    }
+    $allSig = ($allSigParts -join '|')
+    if (-not [string]::IsNullOrEmpty($raw)) {
+      $parts = $raw.Split('|')
+      if ($parts.Length -ge 3) {
+        $luma = [double]$parts[0]
+        $sd = [double]$parts[1]
+        $tone = $parts[2]
+        if ($tone -ne $script:lastBackdropTone -or [Math]::Abs($luma - $script:lastBackdropLuma) -ge 0.07 -or $allSig -ne $script:lastBackdropAllSig) {
+          $script:lastBackdropLuma = $luma
+          $script:lastBackdropTone = $tone
+          $script:lastBackdropAllSig = $allSig
+          Say @{ backdrop_tone = @{ luma = $luma; variance = $sd; tone = $tone; displays = $dispMap } }
+        }
+      }
+    }
+    $rawTop = [TwoCodeMon.Front]::SampleBackdrop(48, $true)
+    if (-not [string]::IsNullOrEmpty($rawTop)) {
+      $partsTop = $rawTop.Split('|')
+      if ($partsTop.Length -ge 3) {
+        $lumaTop = [double]$partsTop[0]
+        $sdTop = [double]$partsTop[1]
+        $toneTop = $partsTop[2]
+        if ($toneTop -ne $script:lastNotchBackdropTone -or [Math]::Abs($lumaTop - $script:lastNotchBackdropLuma) -ge 0.07) {
+          $script:lastNotchBackdropLuma = $lumaTop
+          $script:lastNotchBackdropTone = $toneTop
+          Say @{ notch_backdrop_tone = @{ luma = $lumaTop; variance = $sdTop; tone = $toneTop } }
+        }
+      }
     }
   } catch {}
 }
@@ -2330,14 +3263,16 @@ function CheckFull {
   # hidden as long as it ran, even on the desktop. It only counts when the window in front really fills the screen.
   try {
     $q = 0; [void][TwoCode.Quns]::SHQueryUserNotificationState([ref]$q);
-    $f = ($q -eq 3 -or $q -eq 4) -or (($q -eq 2 -or $q -eq 5 -or $q -eq 7) -and [TwoCodeMon.Front]::Covers())
+    # Explorer notifications are global and may outlive a monitor switch.
+    $appBarFullscreen = [TwoCode.Front]::IsAppBarFullscreenActive()
+    $f = ($q -eq 3) -or [TwoCodeMon.Front]::Covers()
     $isD3D = ($q -eq 3)
   }
   catch { return }
   $s = ''; if ($f) { try { $s = [TwoCodeMon.Front]::Screen() } catch {} }
   if ("$f $s $isD3D" -ne $script:wasFull) {
     $script:wasFull = "$f $s $isD3D";
-    Say @{ fullscreen = $f; isD3DGame = $isD3D; quns = $q; screen = $s }
+    Say @{ fullscreen = $f; isD3DGame = $isD3D; appBarFullscreen = $appBarFullscreen; quns = $q; screen = $s }
   }
 }
 
@@ -2384,6 +3319,7 @@ function FormatNotif($n) {
 
 function GetActiveNotifs {
   if (-not $script:notifListener) {
+    $script:lastNotifCount = 0
     Say @{ notifications_list = @() }
     return
   }
@@ -2419,9 +3355,11 @@ function GetActiveNotifs {
         if ($list.Count -ge 15) { break }
       }
     }
+    $script:lastNotifCount = $list.Count
     Say @{ notifications_list = $list }
   }
   catch {
+    $script:lastNotifCount = 0
     Say @{ notifications_list = @() }
   }
   finally {
@@ -2633,6 +3571,7 @@ function GetRunningWindows {
           isMin            = [bool]$w.IsMin
           isActive         = [bool]$w.IsActive
           screen           = $w.Screen
+          bounds           = @{ left = [int]$w.Left; top = [int]$w.Top; right = [int]$w.Right; bottom = [int]$w.Bottom }
           iconDataUrl      = $w.IconData
           isHung           = [bool]$w.IsHung
         })
@@ -2998,7 +3937,9 @@ function SetRadio($kind, $on) {
     }
   }
   catch { $why = 'failed' }
-  Say @{ radio = @{ kind = $kind; on = $on; ok = $ok; why = $why } }
+  $rObj = @{ kind = $kind; on = $on; ok = $ok; why = $why }
+  Say @{ radio = $rObj }
+  return $rObj
 }
 
 function ScanWifi {
@@ -3077,7 +4018,9 @@ function ScanWifi {
     catch {}
   }
   $nets = @($bySsid.Values | Sort-Object @{Expression = { if ($_.connected) { 0 } elseif ($_.saved) { 1 } else { 2 } } }, @{Expression = { - $_.signal } })
-  Say @{ wifi_list = @{ on = $isOn; hasAdapter = $hasWlanIface; connectedSsid = $connectedSsid; networks = @($nets | Select-Object -First 15) } }
+  $wlObj = @{ on = $isOn; hasAdapter = $hasWlanIface; connectedSsid = $connectedSsid; networks = @($nets | Select-Object -First 15) }
+  Say @{ wifi_list = $wlObj }
+  return $wlObj
 }
 
 function EscapeXml([string]$val) {
@@ -3256,8 +4199,10 @@ function ConnectWifi([string]$rawPayload) {
   }
   catch { $why = 'failed' }
 
-  Say @{ wifi_connect = @{ ok = $ok; ssid = $ssid; needsCredentials = $needsCreds; enterprise = $enterprise; why = $why } }
+  $wcObj = @{ ok = $ok; ssid = $ssid; needsCredentials = $needsCreds; enterprise = $enterprise; why = $why }
+  Say @{ wifi_connect = $wcObj }
   try { Say @{ net = (NetState) } } catch {}
+  return $wcObj
 }
 
 function GetBatteryStatus {
@@ -3266,17 +4211,20 @@ function GetBatteryStatus {
   try { $hasRead = [TwoCode.Front]::GetSystemPowerStatus([ref]$st) } catch {}
   if ($hasRead) {
     $hasBatt = (($st.BatteryFlag -band 128) -eq 0 -and $st.BatteryLifePercent -le 100)
-    Say @{ battery = @{
-        available = $hasBatt
-        percent   = if ($st.BatteryLifePercent -le 100) { [int]$st.BatteryLifePercent } else { 100 }
-        charging  = ($st.ACLineStatus -eq 1)
-        saver     = ($st.SystemStatusFlag -eq 1)
-        lifeSec   = [int]$st.BatteryLifeTime
-      } 
+    $bObj = @{
+      available = $hasBatt
+      percent   = if ($st.BatteryLifePercent -le 100) { [int]$st.BatteryLifePercent } else { 100 }
+      charging  = ($st.ACLineStatus -eq 1)
+      saver     = ($st.SystemStatusFlag -eq 1)
+      lifeSec   = [int]$st.BatteryLifeTime
     }
+    Say @{ battery = $bObj }
+    return $bObj
   }
   else {
-    Say @{ battery = @{ available = $false; percent = 100; charging = $true } }
+    $bObj = @{ available = $false; percent = 100; charging = $true }
+    Say @{ battery = $bObj }
+    return $bObj
   }
 }
 
@@ -3315,7 +4263,9 @@ function ListBtDevices {
     }
   }
   $sorted = @($devices | Sort-Object @{Expression = { if ($_.connected) { 0 } else { 1 } } }, @{Expression = { $_.name } })
-  Say @{ bt_list = @{ on = $isOn; devices = @($sorted | Select-Object -First 14) } }
+  $btObj = @{ on = $isOn; devices = @($sorted | Select-Object -First 14) }
+  Say @{ bt_list = $btObj }
+  return $btObj
 }
 
 function ToggleBtDevice([string]$devId, [bool]$connect) {
@@ -3332,11 +4282,13 @@ function ToggleBtDevice([string]$devId, [bool]$connect) {
     if (-not $ok) { $fallback = $true }
   }
   catch { $fallback = $true }
-  Say @{ bt_toggle_dev = @{ id = $devId; connected = $connect; ok = $ok; fallbackSettings = $fallback } }
+  $btTObj = @{ id = $devId; connected = $connect; ok = $ok; fallbackSettings = $fallback }
+  Say @{ bt_toggle_dev = $btTObj }
   if ($ok) {
     Start-Sleep -Milliseconds 300
     try { Say @{ net = (NetState) } } catch {}
   }
+  return $btTObj
 }
 
 function GetBrightnessInfo {
@@ -3490,217 +4442,550 @@ while ($true) {
       try { [TwoCode.Front]::ShutdownRestoreOnce($true) } catch {}
       break
     } # TwoCode is gone
-    $parts = $cmd.Trim().Split(' ')
+    $trimmedCmd = $cmd.Trim()
+    $script:curReqId = ''
+    if ($trimmedCmd -match '^r\s+([^\s]+)\s+(.+)$') {
+      $script:curReqId = $matches[1]
+      $trimmedCmd = $matches[2].Trim()
+    }
+    $parts = $trimmedCmd.Split(' ')
     if ($parts[0] -eq 'quit') {
       try { [TwoCode.Front]::ShutdownRestoreOnce($false) } catch {}
       break
     }
-    if ($parts[0] -eq 'endpoints') { SendEndpoints; $pending = $reader.ReadLineAsync(); continue }
-    if ($parts[0] -eq 'notifs_get') { GetActiveNotifs; $pending = $reader.ReadLineAsync(); continue }
-    if ($parts[0] -eq 'notifs_clear') { ClearAllNotifs; $pending = $reader.ReadLineAsync(); continue }
-    if ($parts[0] -eq 'notifs_remove' -and $parts.Count -ge 2) { RemoveNotif $parts[1]; $pending = $reader.ReadLineAsync(); continue }
-    if ($parts[0] -eq 'set_endpoint' -and $parts.Count -ge 2) { SetEndpoint $parts[1]; $pending = $reader.ReadLineAsync(); continue }
+    if ($parts[0] -eq 'endpoints') {
+      try {
+        $epInfo = GetAudioEndpoints
+        $script:lastDefEndpoint = $epInfo.defaultId
+        Say @{ audioDevices = $epInfo }
+        Reply $script:curReqId $true $epInfo ''
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] endpoints failed: $($_.Exception.Message)")
+        Reply $script:curReqId $false $null $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'notifs_get') {
+      GetActiveNotifs
+      Reply $script:curReqId $true @{ count = ($script:lastNotifCount) } ''
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'notifs_clear') {
+      ClearAllNotifs
+      Reply $script:curReqId $true @{ cleared = $true } ''
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'notifs_remove' -and $parts.Count -ge 2) {
+      RemoveNotif $parts[1]
+      Reply $script:curReqId $true @{ id = $parts[1] } ''
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'set_endpoint' -and $parts.Count -ge 2) {
+      $epRc = -1
+      try {
+        $epRc = [TwoCodeVolume.Audio]::SetDefaultEndpoint($parts[1])
+        SendEndpoints
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] set_endpoint failed: $($_.Exception.Message)")
+      }
+      Reply $script:curReqId ($epRc -eq 0) @{ id = $parts[1] } $(if ($epRc -eq 0) { '' } else { 'set_default_endpoint_failed' })
+      $pending = $reader.ReadLineAsync(); continue
+    }
     if ($parts[0] -eq 'dev_vol' -and $parts.Count -ge 4) {
       $flow = if ($parts[1] -eq 'capture') { 1 } else { 0 }
       $devId = $parts[2]
       $pct = [int]$parts[3]
-      try { [void][TwoCodeVolume.Audio]::SetDeviceVolume($devId, $flow, $pct) } catch {}
+      $dvRc = -1
+      try { $dvRc = [TwoCodeVolume.Audio]::SetDeviceVolume($devId, $flow, $pct) } catch {}
       $volAt = [DateTime]::MinValue
+      Reply $script:curReqId ($dvRc -eq 0) @{ id = $devId; volume = $pct } $(if ($dvRc -eq 0) { '' } else { 'set_dev_vol_failed' })
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'dev_mute' -and $parts.Count -ge 4) {
       $flow = if ($parts[1] -eq 'capture') { 1 } else { 0 }
       $devId = $parts[2]
       $mOn = ($parts[3] -eq '1')
-      try { [void][TwoCodeVolume.Audio]::SetDeviceMute($devId, $flow, $mOn) } catch {}
+      $dmRc = -1
+      try { $dmRc = [TwoCodeVolume.Audio]::SetDeviceMute($devId, $flow, $mOn) } catch {}
       $volAt = [DateTime]::MinValue
+      Reply $script:curReqId ($dmRc -eq 0) @{ id = $devId; muted = $mOn } $(if ($dmRc -eq 0) { '' } else { 'set_dev_mute_failed' })
       $pending = $reader.ReadLineAsync(); continue
     }
-    if ($parts[0] -eq 'vol') { try { [TwoCodeVolume.Audio]::Set([int]$parts[1]) } catch {}; $volAt = [DateTime]::MinValue; $pending = $reader.ReadLineAsync(); continue }
+    if ($parts[0] -eq 'vol') {
+      $vOk = $false; $vWhy = ''
+      try { [TwoCodeVolume.Audio]::Set([int]$parts[1]); $vOk = $true } catch { $vWhy = $_.Exception.Message }
+      $volAt = [DateTime]::MinValue
+      Reply $script:curReqId $vOk @{ level = [int]$parts[1] } $vWhy
+      $pending = $reader.ReadLineAsync(); continue
+    }
     if ($parts[0] -eq 'guard') { $lastFront = ''; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'min') { try { [void][TwoCode.Front]::ShowWindow([IntPtr][int64]$parts[1], 6) } catch {}; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'say' -and $parts.Count -ge 4) { SayAloud $parts[1] $parts[2] $parts[3]; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'listen') { VoiceTyping; $pending = $reader.ReadLineAsync(); continue }
-    if ($parts[0] -eq 'net') { try { Say @{ net = (NetState) } } catch { Say @{ net = @{ none = $true } } }; $pending = $reader.ReadLineAsync(); continue }
-    if ($parts[0] -eq 'radio' -and $parts.Count -ge 3) { SetRadio $parts[1] ($parts[2] -eq '1'); try { Say @{ net = (NetState) } } catch {}; $pending = $reader.ReadLineAsync(); continue }
-    if ($parts[0] -eq 'wifi_scan') { try { ScanWifi } catch { Say @{ wifi_list = @{ on = $false; networks = @() } } }; $pending = $reader.ReadLineAsync(); continue }
+    if ($parts[0] -eq 'net') {
+      try {
+        $ns = NetState
+        Say @{ net = $ns }
+        Reply $script:curReqId (-not $ns.none) $ns $(if ($ns.none) { 'net_unavailable' } else { '' })
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] net failed: $($_.Exception.Message)")
+        $nsErr = @{ none = $true }
+        Say @{ net = $nsErr }
+        Reply $script:curReqId $false $nsErr $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'radio' -and $parts.Count -ge 3) {
+      $rData = SetRadio $parts[1] ($parts[2] -eq '1')
+      $nsPost = $null
+      try { $nsPost = NetState; Say @{ net = $nsPost } } catch {}
+      $rOk = [bool]($rData -and $rData.ok)
+      Reply $script:curReqId $rOk @{ kind = $parts[1]; on = ($parts[2] -eq '1'); ok = $rOk; why = [string]$rData.why; net = $nsPost } $(if ($rOk) { '' } else { [string]$rData.why })
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'wifi_scan') {
+      try {
+        $wl = ScanWifi
+        Reply $script:curReqId $true $wl ''
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] wifi_scan failed: $($_.Exception.Message)")
+        $wlErr = @{ on = $false; hasAdapter = $true; networks = @() }
+        Say @{ wifi_list = $wlErr }
+        Reply $script:curReqId $false $wlErr $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
     if ($parts[0] -eq 'wifi_connect' -and $parts.Count -ge 2) {
       try {
         $payload = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
-        ConnectWifi $payload
+        $wcRes = ConnectWifi $payload
+        Reply $script:curReqId ([bool]$wcRes.ok) $wcRes $(if ($wcRes.ok) { '' } else { [string]$wcRes.why })
       }
-      catch { Say @{ wifi_connect = @{ ok = $false; why = 'decode_error' } } }
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] wifi_connect failed: $($_.Exception.Message)")
+        $wcErr = @{ ok = $false; why = 'decode_error' }
+        Say @{ wifi_connect = $wcErr }
+        Reply $script:curReqId $false $wcErr $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'battery_get') {
-      try { GetBatteryStatus } catch {}
+      try {
+        $batRes = GetBatteryStatus
+        Reply $script:curReqId $true $batRes ''
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] battery_get failed: $($_.Exception.Message)")
+        Reply $script:curReqId $false @{ available = $false; percent = 100; charging = $true } $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'task_view') {
-      try {
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x09, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x09, 0, 2, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
-      }
-      catch {}
+      $tvWhy = ''
+      $tvOk = [TwoCode.Front]::SendWinChord([byte[]]@(0x5B, 0x09), [ref]$tvWhy)
+      Reply $script:curReqId $tvOk @{ target = 'task-view' } $tvWhy
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'run_dialog') {
+      $rdOk = $false; $rdWhy = ''
       try {
         $sh = New-Object -ComObject Shell.Application
         $sh.FileRun()
+        $rdOk = $true
+      } catch {
+        $rdWhy = $_.Exception.Message
+        [Console]::Error.WriteLine("[MeNotch PS] run_dialog failed: $rdWhy")
       }
-      catch {}
+      Reply $script:curReqId $rdOk @{ target = 'run-dialog' } $rdWhy
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'wifi_disconnect') {
-      try { [void](netsh wlan disconnect 2>$null); Start-Sleep -Milliseconds 200 } catch {}
-      Say @{ wifi_connect = @{ ok = $true; disconnected = $true } }
+      $wdOk = $false; $wdWhy = ''
+      try { [void](netsh wlan disconnect 2>$null); $wdOk = ($LASTEXITCODE -eq 0); Start-Sleep -Milliseconds 180 } catch { $wdWhy = $_.Exception.Message }
+      $wdData = @{ ok = $wdOk; disconnected = $wdOk; why = $wdWhy }
+      Say @{ wifi_connect = $wdData }
       try { Say @{ net = (NetState) } } catch {}
+      Reply $script:curReqId $wdOk $wdData $wdWhy
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'wifi_forget' -and $parts.Count -ge 2) {
-      $fOk = $false; $fSsid = ''
+      $fOk = $false; $fSsid = ''; $fWhy = ''
       try {
         $fSsid = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
         if ($fSsid) {
           [void](netsh wlan delete profile name="$fSsid" 2>$null)
           $fOk = ($LASTEXITCODE -eq 0)
-        }
+          if (-not $fOk) { $fWhy = 'delete_profile_failed' }
+        } else { $fWhy = 'empty_ssid' }
       }
-      catch {}
-      Say @{ wifi_forget = @{ ok = $fOk; ssid = $fSsid } }
+      catch { $fWhy = $_.Exception.Message }
+      $wfData = @{ ok = $fOk; ssid = $fSsid; why = $fWhy }
+      Say @{ wifi_forget = $wfData }
       try { Say @{ net = (NetState) } } catch {}
+      Reply $script:curReqId $fOk $wfData $fWhy
       $pending = $reader.ReadLineAsync(); continue
     }
-    if ($parts[0] -eq 'bt_list') { try { ListBtDevices } catch { Say @{ bt_list = @{ on = $false; devices = @() } } }; $pending = $reader.ReadLineAsync(); continue }
+    if ($parts[0] -eq 'bt_list') {
+      try {
+        $btData = ListBtDevices
+        Reply $script:curReqId $true $btData ''
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] bt_list failed: $($_.Exception.Message)")
+        $btErr = @{ on = $false; devices = @() }
+        Say @{ bt_list = $btErr }
+        Reply $script:curReqId $false $btErr $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
     if ($parts[0] -eq 'bt_toggle_dev' -and $parts.Count -ge 3) {
       try {
         $devId = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
-        ToggleBtDevice $devId ($parts[2] -eq '1')
+        $btTData = ToggleBtDevice $devId ($parts[2] -eq '1')
+        Reply $script:curReqId ([bool]$btTData.ok) $btTData $(if ($btTData.ok) { '' } else { 'bt_toggle_failed' })
       }
-      catch { Say @{ bt_toggle_dev = @{ ok = $false; fallbackSettings = $true } } }
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] bt_toggle_dev failed: $($_.Exception.Message)")
+        $btTErr = @{ ok = $false; fallbackSettings = $true }
+        Say @{ bt_toggle_dev = $btTErr }
+        Reply $script:curReqId $false $btTErr $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'bright') {
       if ($parts.Count -ge 2) {
         $b = SetBrightness $parts[1]
         Say @{ brightnessInfo = $b }
+        Reply $script:curReqId ([bool]$b.supported) $b $(if ($b.supported) { '' } else { 'brightness_unsupported' })
       }
       else {
         $b = GetBrightnessInfo
         Say @{ brightnessInfo = $b }
+        Reply $script:curReqId $true $b ''
       }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'hotspot_get') {
-      try { Say @{ hotspot = (GetHotspotState) } } catch { Say @{ hotspot = @{ available = $false; on = $false } } }
+      try {
+        $hsData = GetHotspotState
+        Say @{ hotspot = $hsData }
+        Reply $script:curReqId $true $hsData ''
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] hotspot_get failed: $($_.Exception.Message)")
+        $hsErr = @{ available = $false; on = $false }
+        Say @{ hotspot = $hsErr }
+        Reply $script:curReqId $false $hsErr $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'hotspot_set' -and $parts.Count -ge 2) {
-      try { Say @{ hotspot_set = (SetHotspotState ($parts[1] -eq '1')) } } catch { Say @{ hotspot_set = @{ ok = $false; fallbackSettings = $true } } }
+      try {
+        $hssData = SetHotspotState ($parts[1] -eq '1')
+        Say @{ hotspot_set = $hssData }
+        Reply $script:curReqId ([bool]$hssData.ok) $hssData $(if ($hssData.ok) { '' } else { [string]$hssData.why })
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] hotspot_set failed: $($_.Exception.Message)")
+        $hssErr = @{ ok = $false; fallbackSettings = $true }
+        Say @{ hotspot_set = $hssErr }
+        Reply $script:curReqId $false $hssErr $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'vpn_list') {
-      try { Say @{ vpn_list = (GetVpnList) } } catch { Say @{ vpn_list = @{ connections = @() } } }
+      try {
+        $vData = GetVpnList
+        Say @{ vpn_list = $vData }
+        Reply $script:curReqId $true $vData ''
+      } catch {
+        [Console]::Error.WriteLine("[MeNotch PS] vpn_list failed: $($_.Exception.Message)")
+        $vErr = @{ connections = @() }
+        Say @{ vpn_list = $vErr }
+        Reply $script:curReqId $false $vErr $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'vpn_toggle' -and $parts.Count -ge 3) {
       $vName = ''
       try {
         $vName = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
-        Say @{ vpn_toggle = (ToggleVpn $vName ($parts[2] -eq '1')) }
+        $vtData = ToggleVpn $vName ($parts[2] -eq '1')
+        Say @{ vpn_toggle = $vtData }
+        Reply $script:curReqId ([bool]$vtData.ok) $vtData $(if ($vtData.ok) { '' } else { [string]$vtData.why })
       }
-      catch { Say @{ vpn_toggle = @{ ok = $false; name = $vName; fallbackSettings = $true } } }
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] vpn_toggle failed: $($_.Exception.Message)")
+        $vtErr = @{ ok = $false; name = $vName; fallbackSettings = $true }
+        Say @{ vpn_toggle = $vtErr }
+        Reply $script:curReqId $false $vtErr $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'win_chord' -and $parts.Count -ge 2) {
+      $wcWhy = ''
+      $wcOk = $false
       try {
         $vk = [byte]([int]$parts[1])
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event($vk, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event($vk, 0, 2, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+        $wcOk = [TwoCode.Front]::SendWinChord([byte[]]@(0x5B, $vk), [ref]$wcWhy)
       }
-      catch {}
+      catch { $wcWhy = $_.Exception.Message }
+      Reply $script:curReqId $wcOk @{ vk = $parts[1] } $wcWhy
       $pending = $reader.ReadLineAsync(); continue
     }
-    if ($parts[0] -eq 'mute') { try { [TwoCodeVolume.Audio]::Mute($parts[1] -eq '1') } catch {}; $volAt = [DateTime]::MinValue; $pending = $reader.ReadLineAsync(); continue }
-    if ($parts[0] -eq 'start_menu') {
-      try {
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
+    if ($parts[0] -eq 'search_index' -and $parts.Count -ge 3) {
+      $reqId = $parts[1]
+      $qRaw = ""
+      try { $qRaw = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[2])) } catch {}
+      $items = @()
+      $safeQ = ($qRaw -replace "[^a-zA-Z0-9\s\.\-_]", " ").Trim()
+      if ($safeQ.Length -ge 2) {
+        try {
+          $conn = New-Object System.Data.OleDb.OleDbConnection("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+          $conn.Open()
+          $cmd = $conn.CreateCommand()
+          $esc = $safeQ -replace "'", "''"
+          $cmd.CommandText = "SELECT TOP 12 System.ItemName, System.ItemPathDisplay, System.Kind FROM SystemIndex WHERE System.ItemName LIKE '%$esc%' ORDER BY System.DateModified DESC"
+          $rdr = $cmd.ExecuteReader()
+          while ($rdr.Read()) {
+            $name = if ($rdr.IsDBNull(0)) { "" } else { [string]$rdr.GetValue(0) }
+            $p = if ($rdr.IsDBNull(1)) { "" } else { [string]$rdr.GetValue(1) }
+            $kind = if ($rdr.IsDBNull(2)) { "" } else { [string]$rdr.GetValue(2) }
+            if ($p -and -not $p.StartsWith("\\{")) {
+              $items += @{ name = $name; path = $p; kind = $kind }
+            }
+          }
+          $conn.Close()
+        } catch {}
       }
-      catch {}
+      Say @{ search_index_results = @{ reqId = $reqId; items = $items } }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'mute') { try { [TwoCodeVolume.Audio]::Mute($parts[1] -eq '1') } catch {}; $volAt = [DateTime]::MinValue; Reply $script:curReqId $true @{ muted = ($parts[1] -eq '1') } ''; $pending = $reader.ReadLineAsync(); continue }
+    if ($parts[0] -eq 'start_menu') {
+      $smWhy = ''
+      $smOk = [TwoCode.Front]::SendWinChord([byte[]]@(0x5B), [ref]$smWhy)
+      Reply $script:curReqId $smOk @{ target = 'start-menu' } $smWhy
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'action_center') {
-      try {
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x41, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x41, 0, 2, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
-      }
-      catch {}
+      $acWhy = ''
+      $acOk = [TwoCode.Front]::SendWinChord([byte[]]@(0x5B, 0x41), [ref]$acWhy)
+      Reply $script:curReqId $acOk @{ target = 'action-center' } $acWhy
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'align_menu' -and $parts.Count -eq 6) {
+      try { [TwoCode.Front]::AlignMenu([long]$parts[1], [int]$parts[2], [int]$parts[3], [int]$parts[4], [int]$parts[5]) }
+      catch { [Console]::Error.WriteLine($_.Exception.Message) }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'taskbar_hide') {
       try {
         $incSec = $true
         if ($parts.Count -ge 2 -and $parts[1] -eq '0') { $incSec = $false }
-        [TwoCode.Front]::SetNativeTaskbarSuppression($true, $incSec)
+        $releaseEdge = $false
+        if ($parts.Count -ge 3 -and $parts[2] -eq '1') { $releaseEdge = $true }
+        $toggledAutoHide = $false
+        if ($releaseEdge -and $incSec -and -not [TwoCode.Front]::GetOriginalAutoHideState()) {
+          [TwoCode.Front]::SetAllTaskbarsAutoHide($true)
+          $toggledAutoHide = $true
+          Start-Sleep -Milliseconds 650
+        }
+        [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($true, $incSec, $releaseEdge)
+        Start-Sleep -Milliseconds 350
+        $midState = [TwoCode.Front]::GetNativeTaskbarVisibilityDetailed($incSec)
+        if ([int]$midState[1] -gt 0) {
+          # Explorer can finish auto-hide animation asynchronously and re-show taskbars; perform one bounded re-hide pass.
+          [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($true, $incSec, $releaseEdge)
+          Start-Sleep -Milliseconds 400
+        }
+        $state = [TwoCode.Front]::GetNativeTaskbarVisibilityDetailed($incSec)
+        if ($toggledAutoHide -and [int]$state[1] -gt 0) {
+          # Explorer finished switching into ABS_AUTOHIDE after the first sweep; one final bounded pass.
+          [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($true, $incSec, $releaseEdge)
+          Start-Sleep -Milliseconds 350
+          $state = [TwoCode.Front]::GetNativeTaskbarVisibilityDetailed($incSec)
+        }
+        $total = [int]$state[0]
+        $visibleCount = [int]$state[1]
+        $primaryTotal = [int]$state[2]
+        $primaryVisible = [int]$state[3]
+        $secondaryTotal = [int]$state[4]
+        $secondaryVisible = [int]$state[5]
+        $hOk = ($total -gt 0 -and $primaryTotal -gt 0 -and $primaryVisible -eq 0)
+        $partial = ($hOk -and $secondaryVisible -gt 0)
+        if (-not $hOk) {
+          # A failed primary hide is unsafe. A visible secondary is a supported
+          # partial result and must not enter this rollback path.
+          [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($false, $false, $false)
+          Start-Sleep -Milliseconds 200
+        }
+        $tvData = @{ ok = $hOk; visible = ($visibleCount -gt 0); total = $total; visibleCount = $visibleCount; primaryTotal = $primaryTotal; primaryVisible = ($primaryVisible -gt 0); secondaryTotal = $secondaryTotal; secondaryVisible = $secondaryVisible; partial = $partial; releaseEdge = $releaseEdge; reason = $(if (-not $hOk -and $total -eq 0) { 'no_native_taskbar_found' } elseif (-not $hOk) { 'primary_taskbar_remained_visible' } elseif ($partial) { 'secondary_taskbar_remained_visible' } else { '' }) }
+        Say @{ taskbar_visibility = $tvData }
+        Reply $script:curReqId $hOk $tvData $tvData.reason
       }
-      catch {}
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] taskbar_hide failed: $($_.Exception.Message)")
+        [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($false, $false, $false)
+        $tvErr = @{ ok = $false; visible = $true; reason = 'hide-failed' }
+        Say @{ taskbar_visibility = $tvErr }
+        Reply $script:curReqId $false $tvErr $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'taskbar_visibility_get') {
+      try {
+        $incSec = $true
+        if ($parts.Count -ge 2 -and $parts[1] -eq '0') { $incSec = $false }
+        $state = [TwoCode.Front]::GetNativeTaskbarVisibilityDetailed($incSec)
+        $total = [int]$state[0]
+        $visibleCount = [int]$state[1]
+        $primaryTotal = [int]$state[2]
+        $primaryVisible = [int]$state[3]
+        $secondaryTotal = [int]$state[4]
+        $secondaryVisible = [int]$state[5]
+        Reply $script:curReqId ($total -gt 0) @{ ok = ($total -gt 0); total = $total; visibleCount = $visibleCount; visible = ($visibleCount -gt 0); primaryTotal = $primaryTotal; primaryVisible = ($primaryVisible -gt 0); secondaryTotal = $secondaryTotal; secondaryVisible = $secondaryVisible; partial = (($primaryVisible -eq 0) -and ($secondaryVisible -gt 0)) } $(if ($total -gt 0) { '' } else { 'no_native_taskbar_found' })
+      }
+      catch {
+        Reply $script:curReqId $false @{ total = 0; visibleCount = 0; visible = $true } $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'taskbar_show') {
       try {
-        [TwoCode.Front]::SetNativeTaskbarSuppression($false, $false)
+        [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($false, $false, $false)
+        Start-Sleep -Milliseconds 250
+        $state = [TwoCode.Front]::GetNativeTaskbarVisibility($true)
+        $total = [int]$state[0]
+        $visibleCount = [int]$state[1]
+        $sOk = ($total -gt 0 -and $visibleCount -eq $total)
+        $tvData = @{ ok = $sOk; visible = $true; total = $total; visibleCount = $visibleCount; reason = $(if ($sOk) { '' } else { 'show-unconfirmed' }) }
+        Say @{ taskbar_visibility = $tvData }
+        Reply $script:curReqId $sOk $tvData $tvData.reason
       }
-      catch {}
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] taskbar_show failed: $($_.Exception.Message)")
+        $tvErr = @{ ok = $false; visible = $true; reason = 'show-failed' }
+        Say @{ taskbar_visibility = $tvErr }
+        Reply $script:curReqId $false $tvErr $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'taskbar_autohide' -and $parts.Count -ge 2) {
+      $ahOk = $false; $ahWhy = ''
+      $ah = ($parts[1] -eq '1')
       try {
-        $ah = ($parts[1] -eq '1')
         if ($ah) {
-          [TwoCode.Front]::SetNativeTaskbarSuppression($false, $false)
+          [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($false, $false, $false)
           [TwoCode.Front]::SetAllTaskbarsAutoHide($true)
         } else {
           $origAh = [TwoCode.Front]::GetOriginalAutoHideState()
           [TwoCode.Front]::SetAllTaskbarsAutoHide($origAh)
         }
+        $ahOk = $true
       }
-      catch {}
+      catch {
+        $ahWhy = $_.Exception.Message
+        [Console]::Error.WriteLine("[MeNotch PS] taskbar_autohide failed: $ahWhy")
+      }
+      Reply $script:curReqId $ahOk @{ autoHide = $ah } $ahWhy
       $pending = $reader.ReadLineAsync(); continue
     }
-    if ($parts[0] -eq 'workarea_set_all' -and $parts.Count -ge 5) {
+    if ($parts[0] -eq 'appbar_sync' -and $parts.Count -ge 2) {
       try {
-        $coords = New-Object System.Collections.Generic.List[int]
-        for ($wi = 1; $wi -lt $parts.Count; $wi++) {
-          [int]$parsedInt = 0
-          if ([int]::TryParse($parts[$wi], [ref]$parsedInt)) { $coords.Add($parsedInt) }
+        $rawAbJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
+        $specsParsed = $rawAbJson | ConvertFrom-Json
+        $specList = New-Object 'System.Collections.Generic.List[TwoCode.Front+AppBarSpec]'
+        foreach ($sp in @($specsParsed)) {
+          if ($null -eq $sp) { continue }
+          $obj = New-Object TwoCode.Front+AppBarSpec
+          $obj.Device = if ($sp.device) { [string]$sp.device } else { '' }
+          $obj.Left = [int]$sp.left
+          $obj.Top = [int]$sp.top
+          $obj.Right = [int]$sp.right
+          $obj.Bottom = [int]$sp.bottom
+          $obj.Edge = if ($sp.edge -eq 1) { [uint32]1 } else { [uint32]3 }
+          $obj.BarHwnd = if ($sp.hwnd) { [long]$sp.hwnd } else { [long]0 }
+          $specList.Add($obj)
         }
-        if ($coords.Count -ge 4) {
-          [void][TwoCode.Front]::SetDesktopWorkAreas($coords.ToArray())
+        $abResArr = [TwoCode.Front]::SyncAppBars($specList.ToArray())
+        $monOut = @()
+        $allConfirmed = ($specList.Count -gt 0)
+        foreach ($ar in @($abResArr)) {
+          if (-not $ar.ReservedConfirmed) { $allConfirmed = $false }
+          $monOut += @{
+            device            = [string]$ar.Device
+            monitor           = @([int]$ar.MonL, [int]$ar.MonT, [int]$ar.MonR, [int]$ar.MonB)
+            requestedWork     = @([int]$ar.ReqL, [int]$ar.ReqT, [int]$ar.ReqR, [int]$ar.ReqB)
+            actualWork        = @([int]$ar.ActL, [int]$ar.ActT, [int]$ar.ActR, [int]$ar.ActB)
+            reservedConfirmed = [bool]$ar.ReservedConfirmed
+            appBarHwnd        = [string]$ar.Hwnd
+            reason            = [string]$ar.Reason
+          }
         }
+        if ($monOut.Count -ne $specList.Count) { $allConfirmed = $false }
+        Reply $script:curReqId $allConfirmed @{ monitors = @($monOut) } $(if ($allConfirmed) { '' } else { 'appbar_partial_or_unconfirmed' })
       }
-      catch {}
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] appbar_sync failed: $($_.Exception.Message)")
+        Reply $script:curReqId $false @{ monitors = @() } $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
-    if ($parts[0] -eq 'workarea_set' -and $parts.Count -ge 5) {
+    if ($parts[0] -eq 'appbar_clear') {
       try {
-        [void][TwoCode.Front]::SetDesktopWorkArea([int]$parts[1], [int]$parts[2], [int]$parts[3], [int]$parts[4])
+        $rmCnt = [TwoCode.Front]::ClearAppBars()
+        Reply $script:curReqId $true @{ removed = $rmCnt } ''
       }
-      catch {}
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] appbar_clear failed: $($_.Exception.Message)")
+        Reply $script:curReqId $false @{ removed = 0 } $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'workarea_restore') {
       try {
-        [TwoCode.Front]::RestoreOriginalWorkArea()
+        $rmCnt = [TwoCode.Front]::ClearAppBars()
+        Reply $script:curReqId $true @{ removed = $rmCnt } ''
       }
-      catch {}
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] workarea_restore failed: $($_.Exception.Message)")
+        Reply $script:curReqId $false $null $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'prune_resources') {
+      try {
+        [TwoCode.Front]::ClearIconCache()
+      } catch {}
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'recycle_bin_query') {
+      try {
+        [long]$cnt = 0; [long]$bytes = 0; [int]$hr = 0
+        $ok = [TwoCode.Front]::QueryRecycleBin([ref]$cnt, [ref]$bytes, [ref]$hr)
+        Reply $script:curReqId $ok @{ itemCount = $cnt; totalBytes = $bytes; empty = ($cnt -le 0); hr = $hr } $(if ($ok) { '' } else { "shqueryrecyclebin_hr_$hr" })
+      } catch {
+        Reply $script:curReqId $false @{ itemCount = 0; totalBytes = 0; empty = $true } $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'recycle_bin_empty') {
+      try {
+        [long]$cntBefore = 0; [long]$bytesBefore = 0; [int]$hrQ = 0
+        [void][TwoCode.Front]::QueryRecycleBin([ref]$cntBefore, [ref]$bytesBefore, [ref]$hrQ)
+        if ($cntBefore -le 0) {
+          Reply $script:curReqId $true @{ itemCount = 0; totalBytes = 0; empty = $true; alreadyEmpty = $true } ''
+        } else {
+          $hrE = [TwoCode.Front]::EmptyRecycleBin($true)
+          [long]$cntAfter = 0; [long]$bytesAfter = 0; [int]$hrQ2 = 0
+          [void][TwoCode.Front]::QueryRecycleBin([ref]$cntAfter, [ref]$bytesAfter, [ref]$hrQ2)
+          $ok = ($hrE -eq 0 -or $cntAfter -eq 0)
+          Reply $script:curReqId $ok @{ itemCount = $cntAfter; totalBytes = $bytesAfter; empty = ($cntAfter -le 0); hr = $hrE } $(if ($ok) { '' } else { "shemptyrecyclebin_hr_$hrE" })
+        }
+      } catch {
+        Reply $script:curReqId $false @{ itemCount = 0; totalBytes = 0; empty = $true } $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'idle_pause' -and $parts.Count -ge 2) {
+      $script:idlePaused = ($parts[1] -eq '1')
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'workarea_baseline_get') {
@@ -3715,23 +5000,36 @@ while ($true) {
             work   = @($m.Work.L, $m.Work.T, $m.Work.R, $m.Work.B)
           }
         }
-        Say @{ workarea_baseline = @{ wasAutoHide = $origAh; monitors = $mons } }
+        $wbData = @{ wasAutoHide = $origAh; monitors = $mons }
+        Say @{ workarea_baseline = $wbData }
+        Reply $script:curReqId ($mons.Count -gt 0) $wbData $(if ($mons.Count -gt 0) { '' } else { 'no_monitors_found' })
       }
-      catch {}
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] workarea_baseline_get failed: $($_.Exception.Message)")
+        Reply $script:curReqId $false $null $_.Exception.Message
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'appbar_register' -and $parts.Count -ge 7) {
+      $abOk = $false
       try {
-        [TwoCode.Front]::RegisterAppBar([IntPtr][int64]$parts[1], [int]$parts[2], [int]$parts[3], [int]$parts[4], [int]$parts[5], [uint32]$parts[6])
+        $abOk = [TwoCode.Front]::RegisterAppBar([IntPtr][int64]$parts[1], [int]$parts[2], [int]$parts[3], [int]$parts[4], [int]$parts[5], [uint32]$parts[6])
       }
-      catch {}
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] appbar_register failed: $($_.Exception.Message)")
+      }
+      Reply $script:curReqId $abOk $null $(if ($abOk) { '' } else { 'appbar_register_failed' })
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'appbar_unregister' -and $parts.Count -ge 2) {
+      $auOk = $false
       try {
-        [TwoCode.Front]::UnregisterAppBar([IntPtr][int64]$parts[1])
+        $auOk = [TwoCode.Front]::UnregisterAppBar([IntPtr][int64]$parts[1])
       }
-      catch {}
+      catch {
+        [Console]::Error.WriteLine("[MeNotch PS] appbar_unregister failed: $($_.Exception.Message)")
+      }
+      Reply $script:curReqId $auOk $null $(if ($auOk) { '' } else { 'appbar_unregister_failed' })
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'workarea_refresh_windows') {
@@ -3762,7 +5060,9 @@ while ($true) {
       $hwndStr = $parts[1]
       $dataUrl = ''
       try { $dataUrl = [TwoCode.Front]::CaptureWindowThumbnail([IntPtr][int64]$hwndStr) } catch {}
-      Say @{ win_thumb = @{ hwnd = $hwndStr; dataUrl = $dataUrl } }
+      $wtData = @{ hwnd = $hwndStr; dataUrl = $dataUrl }
+      Say @{ win_thumb = $wtData }
+      Reply $script:curReqId ([bool]$dataUrl) $wtData $(if ($dataUrl) { '' } else { 'thumb_unavailable' })
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'dwm_preview_sync' -and $parts.Count -ge 2) {
@@ -3793,14 +5093,18 @@ while ($true) {
             })
         }
         Say @{ dwm_preview_status = $outList }
+        Reply $script:curReqId $true $outList ''
       }
       catch {
+        [Console]::Error.WriteLine("[MeNotch PS] dwm_preview_sync failed: $($_.Exception.Message)")
         Say @{ dwm_preview_status = @() }
+        Reply $script:curReqId $false @() $_.Exception.Message
       }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'dwm_preview_clear') {
       try { [TwoCode.Front]::ClearDwmPreviews() } catch {}
+      Reply $script:curReqId $true @{ cleared = $true } ''
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'jump_list' -and $parts.Count -ge 3) {
@@ -3809,64 +5113,69 @@ while ($true) {
         $jp = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[2])) | ConvertFrom-Json
         $jItems = GetAppJumpList ([string]$jp.exe) ([string]$jp.title)
         Say @{ jump_list = @{ reqId = $reqId; items = @($jItems) } }
+        Reply $script:curReqId $true @{ items = @($jItems) } ''
       }
       catch {
         Say @{ jump_list = @{ reqId = $reqId; items = @() } }
+        Reply $script:curReqId $false @{ items = @() } $_.Exception.Message
       }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'power_menu') {
-      try {
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x58, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x58, 0, 2, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
-      }
-      catch {}
+      $pmWhy = ''
+      $pmOk = [TwoCode.Front]::SendWinChord([byte[]]@(0x5B, 0x58), [ref]$pmWhy)
+      Reply $script:curReqId $pmOk @{ target = 'power-menu' } $pmWhy
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'open_widgets') {
-      try {
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x57, 0, 0, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x57, 0, 2, [UIntPtr]::Zero)
-        [TwoCode.Keys]::keybd_event(0x5B, 0, 2, [UIntPtr]::Zero)
-      }
-      catch {}
+      $owWhy = ''
+      $owOk = [TwoCode.Front]::SendWinChord([byte[]]@(0x5B, 0x57), [ref]$owWhy)
+      Reply $script:curReqId $owOk @{ target = 'widgets' } $owWhy
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'show_desktop') {
+      $sdOk = $false; $sdWhy = ''
       try {
         $sh = New-Object -ComObject Shell.Application
         $sh.ToggleDesktop()
+        $sdOk = $true
       }
-      catch {}
+      catch {
+        $sdWhy = $_.Exception.Message
+        [Console]::Error.WriteLine("[MeNotch PS] show_desktop failed: $sdWhy")
+      }
+      Reply $script:curReqId $sdOk @{ target = 'show-desktop' } $sdWhy
       $pending = $reader.ReadLineAsync(); continue
     }
-    if ($parts[0] -eq 'window_focus' -and $parts.Count -ge 2) {
-      try { [TwoCode.Front]::FocusWindow([IntPtr][int64]$parts[1]) } catch {}
-      GetRunningWindows
-      $pending = $reader.ReadLineAsync(); continue
-    }
-    if ($parts[0] -eq 'window_min' -and $parts.Count -ge 2) {
-      try { [TwoCode.Front]::MinimizeWindow([IntPtr][int64]$parts[1]) } catch {}
-      GetRunningWindows
-      $pending = $reader.ReadLineAsync(); continue
-    }
-    if ($parts[0] -eq 'window_max' -and $parts.Count -ge 2) {
-      try { [TwoCode.Front]::MaximizeWindow([IntPtr][int64]$parts[1]) } catch {}
-      GetRunningWindows
-      $pending = $reader.ReadLineAsync(); continue
-    }
-    if ($parts[0] -eq 'window_restore' -and $parts.Count -ge 2) {
-      try { [TwoCode.Front]::RestoreWindow([IntPtr][int64]$parts[1]) } catch {}
-      GetRunningWindows
-      $pending = $reader.ReadLineAsync(); continue
-    }
-    if ($parts[0] -eq 'window_close' -and $parts.Count -ge 2) {
-      try { [TwoCode.Front]::CloseWindow([IntPtr][int64]$parts[1]) } catch {}
-      GetRunningWindows
-      $pending = $reader.ReadLineAsync(); continue
+    if ($parts[0] -in @('window_focus', 'window_min', 'window_max', 'window_restore', 'window_close') -and $parts.Count -ge 2) {
+      $actMap = @{ window_focus = 'focus'; window_min = 'min'; window_max = 'max'; window_restore = 'restore'; window_close = 'close' }
+      $act = $actMap[$parts[0]]
+      $reqId = if ($parts.Count -ge 3) { $parts[2] } else { '' }
+      $wOk = $false; $wReason = ''
+      try {
+        [int64]$hwndInt = 0
+        if ([int64]::TryParse($parts[1], [ref]$hwndInt) -and $hwndInt -gt 0) {
+          $detailed = [TwoCode.Front]::ExecuteWindowActionDetailed($act, [IntPtr]$hwndInt)
+          if ($detailed -and $detailed.StartsWith('ok|')) {
+            $wOk = $true; $wReason = ''
+          } else {
+            $wOk = $false
+            $wReason = if ($detailed -and $detailed.Length -gt 4) { $detailed.Substring(4) } else { 'action_failed' }
+          }
+        } else {
+          $wReason = 'invalid_hwnd'
+        }
+      } catch {
+        $wReason = $_.Exception.Message
+        [Console]::Error.WriteLine("[MeNotch PS] $($parts[0]) failed: $wReason")
+      }
+      if ($reqId) {
+        Say @{ window_action_result = @{ reqId = $reqId; action = $act; hwnd = $parts[1]; ok = $wOk; reason = $wReason } }
+      }
+      Reply $script:curReqId $wOk @{ action = $act; hwnd = $parts[1]; ok = $wOk; reason = $wReason } $wReason
+      $pending = $reader.ReadLineAsync()
+      if (-not $pending.IsCompleted) { GetRunningWindows }
+      continue
     }
     if ($parts[0] -eq 'trim' -and $parts.Count -ge 2) { try { [TwoCode.Front]::TrimPid([uint32]$parts[1]) } catch {}; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'eco' -and $parts.Count -ge 3) { try { [TwoCode.Front]::SetEfficiencyMode([uint32]$parts[1], $parts[2] -eq '1') } catch {}; $pending = $reader.ReadLineAsync(); continue }
@@ -3891,6 +5200,16 @@ while ($true) {
       catch {}
       $pending = $reader.ReadLineAsync(); continue
     }
+    if ($parts[0] -eq 'native_acrylic' -and $parts.Count -ge 3) {
+      try {
+        $hwndVal = [IntPtr][int64]$parts[1]
+        $enableVal = ($parts[2] -eq '1')
+        $cpVal = if ($parts.Count -ge 4) { [int]$parts[3] } else { 0 }
+        $colVal = if ($parts.Count -ge 5) { [uint32][Convert]::ToUInt32($parts[4], 16) } else { [uint32]0x38201814 }
+        [TwoCode.Front]::SetNativeAcrylic($hwndVal, $enableVal, $cpVal, $colVal)
+      } catch {}
+      $pending = $reader.ReadLineAsync(); continue
+    }
     if ($parts[0] -eq 'nl_get') {
       try {
         $nlKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default`$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate"
@@ -3899,10 +5218,14 @@ while ($true) {
           $nlData = (Get-ItemProperty -LiteralPath $nlKey -Name "Data" -ErrorAction SilentlyContinue).Data
           if ($nlData -and $nlData.Length -ge 19) { $nlActive = ($nlData[18] -eq 0x15) }
         }
-        Say @{ nl_state = @{ success = $true; active = $nlActive } }
+        $nlRes = @{ success = $true; active = $nlActive }
+        Say @{ nl_state = $nlRes }
+        Reply $script:curReqId $true $nlRes ''
       }
       catch {
-        Say @{ nl_state = @{ success = $false; active = $false } }
+        $nlErr = @{ success = $false; active = $false }
+        Say @{ nl_state = $nlErr }
+        Reply $script:curReqId $false $nlErr $_.Exception.Message
       }
       $pending = $reader.ReadLineAsync(); continue
     }
@@ -3939,11 +5262,70 @@ while ($true) {
             }
           }
         }
-        Say @{ nl_state = @{ success = $nlOk; active = $nlActive } }
+        $nlRes = @{ success = $nlOk; active = $nlActive }
+        Say @{ nl_state = $nlRes }
+        Reply $script:curReqId $nlOk $nlRes $(if ($nlOk) { '' } else { 'nightlight_unavailable' })
       }
       catch {
-        Say @{ nl_state = @{ success = $false; active = $false } }
+        $nlErr = @{ success = $false; active = $false }
+        Say @{ nl_state = $nlErr }
+        Reply $script:curReqId $false $nlErr $_.Exception.Message
       }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'dark_mode_get' -or ($parts[0] -eq 'dark_mode_set' -and $parts.Count -ge 2)) {
+      try {
+        $persKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        $curApps = 1; $curSys = 1
+        if (Test-Path -LiteralPath $persKey) {
+          $props = Get-ItemProperty -LiteralPath $persKey -ErrorAction SilentlyContinue
+          if ($null -ne $props.AppsUseLightTheme) { $curApps = [int]$props.AppsUseLightTheme }
+          if ($null -ne $props.SystemUsesLightTheme) { $curSys = [int]$props.SystemUsesLightTheme }
+        }
+        $isDark = ($curApps -eq 0)
+        $dmOk = $true
+        if ($parts[0] -eq 'dark_mode_set') {
+          $req = $parts[1].ToLower().Trim()
+          $wantDark = if ($req -in @('1', 'true', 'dark', 'on')) { $true } elseif ($req -in @('0', 'false', 'light', 'off')) { $false } else { -not $isDark }
+          $lightVal = if ($wantDark) { 0 } else { 1 }
+          if (-not (Test-Path -LiteralPath $persKey)) { New-Item -Path $persKey -Force | Out-Null }
+          Set-ItemProperty -LiteralPath $persKey -Name "AppsUseLightTheme" -Value $lightVal -Type DWord -ErrorAction Stop
+          Set-ItemProperty -LiteralPath $persKey -Name "SystemUsesLightTheme" -Value $lightVal -Type DWord -ErrorAction Stop
+          $isDark = $wantDark
+          try {
+            $tmp = [IntPtr]::Zero
+            [void][TwoCode.Front]::SendMessageTimeout([IntPtr]0xFFFF, 0x001A, [IntPtr]::Zero, [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni("ImmersiveColorSet"), 2, 120, [ref]$tmp)
+          } catch {}
+        }
+        $dmRes = @{ ok = $dmOk; dark = $isDark }
+        Say @{ dark_mode = $dmRes }
+        Reply $script:curReqId $dmOk $dmRes ''
+      } catch {
+        $dmErr = @{ ok = $false; dark = $true }
+        Reply $script:curReqId $false $dmErr $_.Exception.Message
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'window_bottom' -and $parts.Count -ge 2) {
+      $wbOk = $false
+      try {
+        [int64]$wbHwnd = 0
+        if ([int64]::TryParse($parts[1], [ref]$wbHwnd) -and $wbHwnd -gt 0) {
+          # HWND_BOTTOM = 1; SWP_NOSIZE|SWP_NOMOVE|SWP_NOACTIVATE (0x0013)
+          $wbOk = [TwoCode.Front]::SetWindowPos([IntPtr]$wbHwnd, [IntPtr]1, 0, 0, 0, 0, 0x0013)
+        }
+      } catch {}
+      Reply $script:curReqId $wbOk @{ hwnd = $parts[1]; bottom = $wbOk } $(if ($wbOk) { '' } else { 'window_bottom_failed' })
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'shell_icon' -and $parts.Count -ge 2) {
+      $siUrl = ""
+      try {
+        $targetStr = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
+        $sz = if ($parts.Count -ge 3) { [int]$parts[2] } else { 96 }
+        $siUrl = [TwoCode.Front]::GetShellItemIconBase64($targetStr, $sz)
+      } catch {}
+      Reply $script:curReqId (-not [string]::IsNullOrEmpty($siUrl)) @{ iconData = $siUrl } $(if ([string]::IsNullOrEmpty($siUrl)) { 'icon_not_found' } else { '' })
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'power_get' -or ($parts[0] -eq 'power_set' -and $parts.Count -ge 2)) {
@@ -3962,10 +5344,14 @@ while ($true) {
         try { [void][TwoCode.Front]::PowerGetActualOverlayScheme([ref]$curG) } catch {}
         $sG = $curG.ToString().ToLower()
         $am = if ($sG -eq $bGuid) { "battery" } elseif ($sG -eq $pGuid) { "performance" } else { "balanced" }
-        Say @{ power_mode = @{ success = $true; mode = $am } }
+        $pmData = @{ success = $true; mode = $am }
+        Say @{ power_mode = $pmData }
+        Reply $script:curReqId $true $pmData ''
       }
       catch {
-        Say @{ power_mode = @{ success = $false; mode = "balanced" } }
+        $pmErr = @{ success = $false; mode = "balanced" }
+        Say @{ power_mode = $pmErr }
+        Reply $script:curReqId $false $pmErr $_.Exception.Message
       }
       $pending = $reader.ReadLineAsync(); continue
     }
@@ -4079,21 +5465,29 @@ while ($true) {
     }
     catch { Say @{ active = $false; error = $_.Exception.Message } }
   }
-  if ([DateTime]::UtcNow -ge $fullAt) { $fullAt = [DateTime]::UtcNow.AddMilliseconds(3000); CheckFull }
-  if ([DateTime]::UtcNow -ge $backdropAt) { $backdropAt = [DateTime]::UtcNow.AddMilliseconds(4000); CheckBackdrop }
-  if ([DateTime]::UtcNow -ge $frontAt) {
+  $isD3DGameNow = ($script:wasFull -match 'True$')
+  $skipPoll = ($script:idlePaused -eq $true)
+  if (-not $skipPoll -and [DateTime]::UtcNow -ge $fullAt) { $fullAt = [DateTime]::UtcNow.AddMilliseconds(3000); CheckFull }
+  if (-not $skipPoll -and -not $isD3DGameNow -and [DateTime]::UtcNow -ge $backdropAt) { $backdropAt = [DateTime]::UtcNow.AddMilliseconds(5000); CheckBackdrop }
+  if (-not $skipPoll -and -not $isD3DGameNow -and [DateTime]::UtcNow -ge $frontAt) {
     $frontStep = if ($lastPlaying) { 500 } else { 1500 }
     $frontAt = [DateTime]::UtcNow.AddMilliseconds($frontStep)
     CheckFront
   }
-  if ([DateTime]::UtcNow -ge $volAt) { $volAt = [DateTime]::UtcNow.AddMilliseconds(2000); CheckVolume }
-  if ([DateTime]::UtcNow -ge $notifAt) { $notifAt = [DateTime]::UtcNow.AddMilliseconds(900); CheckNotif }
+  if (-not $skipPoll -and -not $isD3DGameNow -and [DateTime]::UtcNow -ge $volAt) { $volAt = [DateTime]::UtcNow.AddMilliseconds(2500); CheckVolume }
+  if (-not $skipPoll -and -not $isD3DGameNow -and [DateTime]::UtcNow -ge $notifAt) { $notifAt = [DateTime]::UtcNow.AddMilliseconds(1500); CheckNotif }
   if ([DateTime]::UtcNow -ge $gcAt) {
-    $gcAt = [DateTime]::UtcNow.AddSeconds(90)
-    try { [System.GC]::Collect(1) } catch {}
+    $gcAt = [DateTime]::UtcNow.AddSeconds(300)
+    [TwoCode.Front]::ClearIconCache()
   }
   if ([TwoCode.Front]::ConsumeShellTaskbarRecreated()) {
     Say @{ shell_taskbar_recreated = $true }
+  }
+  if ([TwoCode.Front]::ConsumeNativeTaskbarShown()) {
+    Say @{ native_taskbar_shown = $true }
+  }
+  if ([TwoCode.Front]::ConsumeAppBarDirty()) {
+    Say @{ appbar_pos_changed = $true }
   }
   if ([TwoCode.Front]::ConsumeWinEventDirty()) {
     $nowWe = [DateTime]::UtcNow

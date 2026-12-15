@@ -391,10 +391,20 @@ contextBridge.exposeInMainWorld('notch', {
     ipcRenderer.on('volume:changed', handler);
     return () => ipcRenderer.removeListener('volume:changed', handler);
   },
+  onBackdropToneUpdated: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('notch:backdrop-tone-updated', handler);
+    return () => ipcRenderer.removeListener('notch:backdrop-tone-updated', handler);
+  },
   onGameModeChanged: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('game-mode:changed', handler);
     return () => ipcRenderer.removeListener('game-mode:changed', handler);
+  },
+  onFullscreenChanged: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('notch:fullscreen-changed', handler);
+    return () => ipcRenderer.removeListener('notch:fullscreen-changed', handler);
   },
   toggleGameMode: () => ipcRenderer.invoke('notch:toggle-game-mode'),
   getGameMode: () => ipcRenderer.invoke('notch:get-game-mode'),

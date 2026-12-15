@@ -1,0 +1,123 @@
+/* =============================================================================
+   MeNotch Adaptive Liquid Glass Design System (Shared Tokens)
+   Shared across Mac Top Menu Bar, Bottom Dock, Control Center, Notification
+   Center, Quick Preview, Subpanels, and Optional Desktop Widgets.
+   ============================================================================= */
+
+:root {
+  --glass-radius-small: 10px;
+  --glass-radius-medium: 16px;
+  --glass-radius-large: 22px;
+  --glass-radius-dock: 26px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  --text-caption: 11px;
+  --text-small: 12px;
+  --text-body: 13.5px;
+  --text-heading: 15.5px;
+
+  --animation-fast: 110ms;
+  --animation-standard: 170ms;
+  --animation-panel: 210ms;
+
+  --accent-active: #1688ff;
+  --accent-active-hover: #2c96ff;
+  --accent-active-soft: rgba(22, 136, 255, 0.22);
+
+  /* Adaptive Liquid Glass Surface Materials (Dark wallpaper default) */
+  --mac-font-sans: "Segoe UI Variable Text", "Segoe UI", "Geist", system-ui, -apple-system, sans-serif;
+  --mac-font-display: "Segoe UI Variable Display", "Segoe UI", "Geist", system-ui, -apple-system, sans-serif;
+
+  --lg-surface-bg: linear-gradient(155deg, rgba(30, 42, 68, 0.56), rgba(18, 25, 44, 0.64));
+  --lg-surface-deep-bg: linear-gradient(155deg, rgba(22, 30, 50, 0.72), rgba(14, 19, 34, 0.78));
+  --lg-tile-bg: rgba(255, 255, 255, 0.10);
+  --lg-tile-hover: rgba(255, 255, 255, 0.16);
+  --lg-tile-border: rgba(255, 255, 255, 0.16);
+  --lg-rim-border: rgba(255, 255, 255, 0.24);
+  --lg-specular: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+  --lg-shadow: 0 14px 36px rgba(0, 0, 0, 0.34), 0 2px 10px rgba(0, 0, 0, 0.20);
+  --lg-text-primary: rgba(248, 250, 255, 0.96);
+  --lg-text-secondary: rgba(214, 224, 242, 0.76);
+  --lg-text-muted: rgba(186, 200, 226, 0.60);
+  --lg-blur: blur(28px) saturate(185%);
+  --lg-slider-track: rgba(255, 255, 255, 0.22);
+  --lg-slider-fill: rgba(255, 255, 255, 0.92);
+
+  /* Dock tokens refined from Reference (1648x928) */
+  --dock-height: 70px;
+  --dock-icon-size: 46px;
+  --dock-icon-gap: 12px;
+  --dock-padding-x: 18px;
+  --dock-padding-y: 9px;
+  --dock-radius: 24px;
+  --dock-bottom-offset: 18px;
+  --running-indicator-size: 5px;
+}
+
+/* Busy / Colorful Wallpaper Adaptation: increase separation & legibility */
+body[data-backdrop-tone="busy"] {
+  --lg-surface-bg: linear-gradient(155deg, rgba(20, 27, 46, 0.70), rgba(13, 18, 32, 0.76));
+  --lg-surface-deep-bg: linear-gradient(155deg, rgba(16, 22, 38, 0.80), rgba(11, 15, 28, 0.86));
+  --lg-tile-bg: rgba(255, 255, 255, 0.12);
+  --lg-tile-hover: rgba(255, 255, 255, 0.19);
+  --lg-rim-border: rgba(255, 255, 255, 0.28);
+}
+
+/* Bright / Pearl Light Wallpaper Adaptation */
+body[data-backdrop-tone="light"],
+body.light-theme {
+  --lg-surface-bg: linear-gradient(155deg, rgba(248, 251, 255, 0.78), rgba(232, 239, 250, 0.74));
+  --lg-surface-deep-bg: linear-gradient(155deg, rgba(250, 252, 255, 0.88), rgba(236, 242, 252, 0.84));
+  --lg-tile-bg: rgba(15, 23, 42, 0.06);
+  --lg-tile-hover: rgba(15, 23, 42, 0.11);
+  --lg-tile-border: rgba(15, 23, 42, 0.11);
+  --lg-rim-border: rgba(255, 255, 255, 0.78);
+  --lg-specular: inset 0 1px 0 rgba(255, 255, 255, 0.90), inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+  --lg-shadow: 0 14px 34px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --lg-text-primary: rgba(15, 23, 42, 0.95);
+  --lg-text-secondary: rgba(30, 41, 59, 0.78);
+  --lg-text-muted: rgba(51, 65, 85, 0.64);
+  --lg-slider-track: rgba(15, 23, 42, 0.16);
+  --lg-slider-fill: #1688ff;
+}
+
+/* Reduced Transparency Fallback */
+body[data-os-transparency="off"] {
+  --lg-blur: none;
+  --lg-surface-bg: rgba(24, 29, 42, 0.96);
+  --lg-surface-deep-bg: rgba(20, 24, 36, 0.98);
+}
+
+body[data-os-transparency="off"][data-backdrop-tone="light"],
+body[data-os-transparency="off"].light-theme {
+  --lg-surface-bg: rgba(244, 247, 252, 0.97);
+  --lg-surface-deep-bg: rgba(240, 244, 250, 0.99);
+}
+
+/* High Contrast Accessibility Fallback */
+@media (forced-colors: active) {
+  :root {
+    --lg-surface-bg: Canvas;
+    --lg-surface-deep-bg: Canvas;
+    --lg-tile-bg: ButtonFace;
+    --lg-tile-border: ButtonText;
+    --lg-rim-border: Highlight;
+    --lg-text-primary: CanvasText;
+    --lg-text-secondary: CanvasText;
+    --lg-blur: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --animation-fast: 1ms;
+    --animation-standard: 1ms;
+    --animation-panel: 1ms;
+  }
+}

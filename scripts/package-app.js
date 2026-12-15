@@ -1,8 +1,32 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execSync } = require('child_process');
 const { rcedit } = require('rcedit');
 const { buildGlass } = require('./build-glass');
+
+function verifyDirSha256(srcRoot, dstRoot) {
+  const walk = (root, cur = root, out = []) => {
+    for (const ent of fs.readdirSync(cur, { withFileTypes: true })) {
+      const full = path.join(cur, ent.name);
+      if (ent.isDirectory()) walk(root, full, out);
+      else if (ent.isFile()) out.push(path.relative(root, full));
+    }
+    return out;
+  };
+  const sha = (p) => crypto.createHash('sha256').update(fs.readFileSync(p)).digest('hex');
+  const files = walk(srcRoot);
+  const bad = [];
+  for (const rel of files) {
+    const s = path.join(srcRoot, rel);
+    const d = path.join(dstRoot, rel);
+    if (!fs.existsSync(d) || sha(s) !== sha(d)) bad.push(rel);
+  }
+  if (bad.length > 0) {
+    throw new Error(`[package-app] Source->dist SHA-256 verification failed (${bad.length} files): ${bad.slice(0, 6).join(', ')}`);
+  }
+  console.log(`[package-app] SHA-256 parity verified (${files.length} src files).`);
+}
 
 const rootDir = path.resolve(__dirname, '..');
 const runtimeDir = path.join(rootDir, 'runtime');
@@ -65,7 +89,10 @@ async function packageApp() {
   fs.copyFileSync(path.join(rootDir, 'package.json'), path.join(appDir, 'package.json'));
 
   // Copy src/
-  fs.cpSync(path.join(rootDir, 'src'), path.join(appDir, 'src'), { recursive: true });
+  const srcRoot = path.join(rootDir, 'src');
+  const dstSrcRoot = path.join(appDir, 'src');
+  fs.cpSync(srcRoot, dstSrcRoot, { recursive: true });
+  verifyDirSha256(srcRoot, dstSrcRoot);
 
   // Copy node_modules/
   fs.cpSync(path.join(rootDir, 'node_modules'), path.join(appDir, 'node_modules'), { recursive: true });

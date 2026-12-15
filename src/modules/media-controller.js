@@ -35,6 +35,9 @@ class MediaSessionController extends EventEmitter {
     this.isStopping = false;
     this.restartTimer = null;
     this.pendingCommands = [];
+    this.helperReady = false;
+    this._pendingRequests = new Map();
+    this._reqSeq = 0;
   }
 
   checkGameMode(isD3D = false) {
@@ -187,7 +190,10 @@ class MediaSessionController extends EventEmitter {
       this.child.on('error', err => {
         console.warn('[MediaController] Error:', err.message);
         this.child = null;
+        this.helperReady = false;
+        this._failAllPendingRequests(err?.message || 'helper_error');
         if (!this.isStopping) {
+          this.emit('helper-crashed', { reason: err.message || 'helper-error' });
           if (this.restartTimer) clearTimeout(this.restartTimer);
           this.restartTimer = setTimeout(() => {
             if (!this.isStopping) this.start();
@@ -195,9 +201,12 @@ class MediaSessionController extends EventEmitter {
         }
       });
 
-      this.child.on('exit', () => {
+      this.child.on('exit', (code, signal) => {
         this.child = null;
+        this.helperReady = false;
+        this._failAllPendingRequests(`helper_exited:${code ?? signal ?? 'unknown'}`);
         if (!this.isStopping) {
+          this.emit('helper-crashed', { code, signal, reason: `helper-exited:${code ?? signal ?? 'unknown'}` });
           if (this.restartTimer) clearTimeout(this.restartTimer);
           this.restartTimer = setTimeout(() => {
             if (!this.isStopping) this.start();
@@ -213,11 +222,64 @@ class MediaSessionController extends EventEmitter {
     if (this.child && this.child.stdin && !this.child.stdin.destroyed && this.child.stdin.writable) {
       try {
         this.child.stdin.write(cmd + '\n');
-      } catch (e) { }
+      } catch (e) {
+        console.warn('[MediaController] stdin write failed:', e?.message || e);
+      }
     } else {
       if (!this.pendingCommands) this.pendingCommands = [];
       this.pendingCommands.push(cmd);
     }
+  }
+
+  _nextReqId(prefix = 'r') {
+    this._reqSeq = (this._reqSeq + 1) % 100000000;
+    return `${prefix}_${this._reqSeq}_${Date.now().toString(36)}`;
+  }
+
+  _failAllPendingRequests(reason = 'native_helper_unavailable') {
+    if (!this._pendingRequests || this._pendingRequests.size === 0) return;
+    for (const [reqId, entry] of this._pendingRequests.entries()) {
+      try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+      try {
+        const fbData = typeof entry.fallback === 'function' ? entry.fallback() : entry.fallback;
+        entry.resolve({ ok: false, data: fbData, reason, timedOut: false, reqId });
+      } catch {}
+    }
+    this._pendingRequests.clear();
+  }
+
+  _sendRequest(cmd, timeoutMs = 3000, fallback = null, prefix = 'req') {
+    if (!cmd) {
+      const fbData = typeof fallback === 'function' ? fallback() : fallback;
+      return Promise.resolve({ ok: false, data: fbData, reason: 'invalid_command', timedOut: false });
+    }
+    if (this.isStopping || !this.child || !this.child.stdin || this.child.stdin.destroyed || !this.child.stdin.writable) {
+      const fbData = typeof fallback === 'function' ? fallback() : fallback;
+      return Promise.resolve({ ok: false, data: fbData, reason: 'native_helper_unavailable', timedOut: false });
+    }
+    const reqId = this._nextReqId(prefix);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        const entry = this._pendingRequests.get(reqId);
+        if (!entry) return;
+        this._pendingRequests.delete(reqId);
+        const fbData = typeof fallback === 'function' ? fallback() : fallback;
+        resolve({ ok: false, data: fbData, reason: 'timeout', timedOut: true, reqId });
+      }, Math.max(200, Number(timeoutMs || 3000)));
+      if (typeof timer.unref === 'function') timer.unref();
+      this._pendingRequests.set(reqId, { resolve, timer, fallback });
+      try {
+        this.sendCommand(`r ${reqId} ${cmd}`);
+      } catch (e) {
+        const entry = this._pendingRequests.get(reqId);
+        if (entry) {
+          this._pendingRequests.delete(reqId);
+          clearTimeout(entry.timer);
+          const fbData = typeof fallback === 'function' ? fallback() : fallback;
+          resolve({ ok: false, data: fbData, reason: e?.message || 'write_failed', timedOut: false, reqId });
+        }
+      }
+    });
   }
 
   play() { this.sendCommand('play'); }
@@ -227,26 +289,113 @@ class MediaSessionController extends EventEmitter {
   previous() { this.sendCommand('previous'); }
   seek(posMs) { this.sendCommand('seek ' + Math.round(posMs)); }
   setVolume(pct) { this.sendCommand(`vol ${Math.round(pct)}`); }
+  setVolumeAsync(pct) { return this._sendRequest(`vol ${Math.round(pct)}`, 1500, { level: Math.round(pct) }, 'vol'); }
   toggleMute() { this.sendCommand(this.currentVolume.muted ? 'mute 0' : 'mute 1'); }
-  triggerStartMenu() { this.sendCommand('start_menu'); }
-  triggerSearch() { this.sendCommand(`win_chord ${0x53}`); }
-  triggerChevron() { this.sendCommand(`win_chord ${0x42}`); }
-  triggerActionCenter() { this.sendCommand('action_center'); }
-  hideTaskbar(includeSecondary = true) { this.sendCommand(`taskbar_hide ${includeSecondary ? 1 : 0}`); }
-  showTaskbar() { this.sendCommand('taskbar_show'); }
-  setDesktopWorkArea(left, top, right, bottom) {
-    this.sendCommand(`workarea_set ${Math.round(left)} ${Math.round(top)} ${Math.round(right)} ${Math.round(bottom)}`);
+  toggleMuteAsync() {
+    const nextMute = !this.currentVolume.muted;
+    return this._sendRequest(`mute ${nextMute ? 1 : 0}`, 1500, { muted: nextMute }, 'mute');
   }
-  setDesktopWorkAreas(flatCoords = []) {
-    if (Array.isArray(flatCoords) && flatCoords.length >= 4) {
-      this.sendCommand(`workarea_set_all ${flatCoords.map(n => Math.round(n)).join(' ')}`);
+  triggerStartMenu() { this.sendCommand('start_menu'); }
+  triggerStartMenuAsync() { return this._sendRequest('start_menu', 2000, { target: 'start-menu' }, 'start'); }
+  triggerSearch() { this.sendCommand(`win_chord ${0x53}`); }
+  triggerSearchAsync() { return this._sendRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search'); }
+  searchIndex(query) {
+    const q = String(query || '').trim();
+    if (q.length < 2) return Promise.resolve([]);
+    const b64 = Buffer.from(q, 'utf8').toString('base64');
+    return this._sendRequest(`search_index ${this._nextReqId('sq')} ${b64}`, 1500, [], 'sq')
+      .then((res) => (Array.isArray(res?.data) ? res.data : []));
+  }
+  triggerChevron() { this.sendCommand(`win_chord ${0x42}`); }
+  triggerChevronAsync() { return this._sendRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev'); }
+  triggerActionCenter() { this.sendCommand('action_center'); }
+  triggerActionCenterAsync() { return this._sendRequest('action_center', 2000, { target: 'action-center' }, 'ac'); }
+  hideTaskbar(includeSecondary = true, _releaseEdge = false) {
+    this.sendCommand(`taskbar_hide ${includeSecondary ? 1 : 0} 0`);
+  }
+  showTaskbar() { this.sendCommand('taskbar_show'); }
+  setTaskbarVisibility(visible, includeSecondary = true, releaseEdge = false) {
+    const cmd = visible ? 'taskbar_show' : `taskbar_hide ${includeSecondary ? 1 : 0} ${releaseEdge && includeSecondary ? 1 : 0}`;
+    return this._sendRequest(cmd, 9000, { ok: false, visible: Boolean(visible), total: 0, visibleCount: 0, reason: 'native_timeout' }, 'vis')
+      .then((res) => ({
+        ok: Boolean(res.ok && res.data?.ok !== false),
+        visible: res.data?.visible !== undefined ? Boolean(res.data.visible) : Boolean(visible),
+        total: Number(res.data?.total || 0),
+        visibleCount: Number(res.data?.visibleCount || 0),
+        primaryTotal: Number(res.data?.primaryTotal || 0),
+        primaryVisible: res.data?.primaryVisible !== undefined ? Boolean(res.data.primaryVisible) : null,
+        secondaryTotal: Number(res.data?.secondaryTotal || 0),
+        secondaryVisible: Number(res.data?.secondaryVisible || 0),
+        partial: Boolean(res.data?.partial),
+        releaseEdge: Boolean(res.data?.releaseEdge),
+        reason: res.reason || res.data?.reason || '',
+        timedOut: Boolean(res.timedOut)
+      }));
+  }
+  getNativeTaskbarVisibilityAsync(includeSecondary = true) {
+    return this._sendRequest(`taskbar_visibility_get ${includeSecondary ? 1 : 0}`, 3500, { ok: false, total: 0, visibleCount: 0, visible: true, reason: 'native_timeout' }, 'vis_get')
+      .then((res) => ({
+        ok: Boolean(res.ok && res.data?.ok !== false),
+        total: Number(res.data?.total || 0),
+        visibleCount: Number(res.data?.visibleCount || 0),
+        visible: Boolean(res.data?.visible),
+        primaryTotal: Number(res.data?.primaryTotal || 0),
+        primaryVisible: res.data?.primaryVisible !== undefined ? Boolean(res.data.primaryVisible) : null,
+        secondaryTotal: Number(res.data?.secondaryTotal || 0),
+        secondaryVisible: Number(res.data?.secondaryVisible || 0),
+        partial: Boolean(res.data?.partial),
+        reason: res.reason || res.data?.reason || ''
+      }));
+  }
+  syncAppBarsAsync(bars = []) {
+    if (!Array.isArray(bars) || bars.length === 0) {
+      return this.clearAppBarsAsync().then((res) => ({
+        ok: Boolean(res.ok),
+        data: { monitors: [] },
+        reason: res.reason || ''
+      }));
     }
+    const payload = bars.map((b) => ({
+      device: b.device,
+      edge: b.edge,
+      // AppBarSpec is a physical screen rectangle.  Do not collapse this to
+      // abstract width/height: that loses negative monitor coordinates and
+      // makes the PowerShell host receive an invalid 0x0 reservation.
+      left: Math.round(Number(b.left) || 0),
+      top: Math.round(Number(b.top) || 0),
+      right: Math.round(Number(b.right) || 0),
+      bottom: Math.round(Number(b.bottom) || 0),
+      hwnd: b.hwnd ? String(b.hwnd) : '0',
+    }));
+    const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+    return this._sendRequest(`appbar_sync ${b64}`, 6000, { monitors: [] }, 'ab_sync');
+  }
+  pruneResources() {
+    this.sendCommand('prune_resources');
+  }
+  queryRecycleBinAsync() {
+    return this._sendRequest('recycle_bin_query', 3000, { itemCount: 0, totalBytes: 0, empty: true }, 'rb_q');
+  }
+  emptyRecycleBinAsync() {
+    return this._sendRequest('recycle_bin_empty', 5000, { itemCount: 0, totalBytes: 0, empty: true }, 'rb_e');
+  }
+  clearAppBarsAsync() {
+    return this._sendRequest('appbar_clear', 2500, { removed: 0 }, 'ab_clr');
   }
   requestWorkAreaBaseline() {
     this.sendCommand('workarea_baseline_get');
   }
+  requestWorkAreaBaselineAsync() {
+    return this._sendRequest('workarea_baseline_get', 2500, () => this.workAreaBaseline || { monitors: [], origAutoHide: false }, 'wb');
+  }
   restoreDesktopWorkArea() {
-    this.sendCommand('workarea_restore');
+    this.sendCommand('appbar_clear');
+  }
+  restoreDesktopWorkAreaAsync() {
+    return this.clearAppBarsAsync();
+  }
+  setIdlePaused(paused) {
+    this.sendCommand(`idle_pause ${paused ? '1' : '0'}`);
   }
   registerAppBar(hwnd, left, top, right, bottom, edge = 3) {
     if (hwnd) this.sendCommand(`appbar_register ${hwnd} ${Math.round(left)} ${Math.round(top)} ${Math.round(right)} ${Math.round(bottom)} ${edge}`);
@@ -272,6 +421,15 @@ class MediaSessionController extends EventEmitter {
     const colHex = String(gradientColorHex || '0A101622').replace(/^0x/i, '');
     this.sendCommand(`window_glass ${hwnd} 1 ${Math.round(radius)} ${topFlush ? 1 : 0} ${colHex} ${flatRects.join(' ')}`);
   }
+  setNativeAcrylic(hwnd, enabled, cornerPref = 0, gradientColorHex = '38201814') {
+    if (!hwnd) return;
+    if (!enabled) {
+      this.sendCommand(`native_acrylic ${hwnd} 0 0 00000000`);
+      return;
+    }
+    const colHex = String(gradientColorHex || '38201814').replace(/^0x/i, '');
+    this.sendCommand(`native_acrylic ${hwnd} 1 ${Math.round(cornerPref)} ${colHex}`);
+  }
   getRunningWindows() {
     this.sendCommand('windows_get');
   }
@@ -281,17 +439,40 @@ class MediaSessionController extends EventEmitter {
   activateTrayApp(procName) {
     if (procName) this.sendCommand(`tray_activate ${procName}`);
   }
-  toggleShowDesktop() {
-    this.sendCommand('show_desktop');
+  activateTrayAppAsync(procName) {
+    if (!procName) return Promise.resolve({ ok: false, data: null, reason: 'missing_proc' });
+    return this._sendRequest(`tray_activate ${procName}`, 2000, { proc: procName }, 'tray');
   }
-  triggerTaskView() {
-    this.sendCommand('task_view');
-  }
-  openRunDialog() {
-    this.sendCommand('run_dialog');
-  }
+  toggleShowDesktop() { this.sendCommand('show_desktop'); }
+  toggleShowDesktopAsync() { return this._sendRequest('show_desktop', 2000, { target: 'show-desktop' }, 'desk'); }
+  triggerTaskView() { this.sendCommand('task_view'); }
+  triggerTaskViewAsync() { return this._sendRequest('task_view', 2000, { target: 'task-view' }, 'tv'); }
+  openRunDialog() { this.sendCommand('run_dialog'); }
+  openRunDialogAsync() { return this._sendRequest('run_dialog', 2000, { target: 'run-dialog' }, 'run'); }
   getBatteryStatus() {
-    return this._requestResponse('battery_get', 'battery-changed', 1200, { available: false, percent: 100, charging: true });
+    return this._sendRequest('battery_get', 1500, { available: false, percent: 100, charging: true }, 'bat')
+      .then((res) => res.data || { available: false, percent: 100, charging: true });
+  }
+  windowActionAsync(action, hwnd, timeoutMs = 5000) {
+    const cmdMap = {
+      focus: 'window_focus',
+      min: 'window_min',
+      max: 'window_max',
+      restore: 'window_restore',
+      close: 'window_close'
+    };
+    const cmd = cmdMap[action];
+    if (!cmd || !hwnd) {
+      return Promise.resolve({ ok: false, data: null, reason: 'invalid_window_action', fallback: null });
+    }
+    const localReqId = this._nextReqId('wa');
+    return this._sendRequest(`${cmd} ${hwnd} ${localReqId}`, timeoutMs, { hwnd: String(hwnd), action }, 'wa')
+      .then((res) => ({
+        ok: Boolean(res.ok),
+        data: { hwnd: String(hwnd), action },
+        reason: res.reason || (res.ok ? '' : 'action_failed'),
+        fallback: null
+      }));
   }
   focusWindow(hwnd) {
     if (hwnd) this.sendCommand(`window_focus ${hwnd}`);
@@ -310,27 +491,8 @@ class MediaSessionController extends EventEmitter {
   }
   getWindowThumbnail(hwnd) {
     if (!hwnd) return Promise.resolve('');
-    const key = String(hwnd);
-    return new Promise((resolve) => {
-      let done = false;
-      const onThumb = (res) => {
-        if (!done && res && String(res.hwnd) === key) {
-          done = true;
-          this.removeListener('window-thumb', onThumb);
-          clearTimeout(timer);
-          resolve(res.dataUrl || '');
-        }
-      };
-      const timer = setTimeout(() => {
-        if (!done) {
-          done = true;
-          this.removeListener('window-thumb', onThumb);
-          resolve('');
-        }
-      }, 650);
-      this.on('window-thumb', onThumb);
-      this.sendCommand(`win_thumb ${key}`);
-    });
+    return this._sendRequest(`win_thumb ${String(hwnd)}`, 900, { dataUrl: '' }, 'thumb')
+      .then((res) => String(res?.data?.dataUrl || ''));
   }
   refreshMaximizedWindows() {
     this.sendCommand('workarea_refresh_windows');
@@ -338,25 +500,58 @@ class MediaSessionController extends EventEmitter {
   setNativeTaskbarAutoHide(enable) {
     this.sendCommand(`taskbar_autohide ${enable ? 1 : 0}`);
   }
+  setNativeTaskbarAutoHideAsync(enable) {
+    return this._sendRequest(`taskbar_autohide ${enable ? 1 : 0}`, 2500, { autoHide: Boolean(enable) }, 'ah');
+  }
+  getDarkModeAsync() {
+    return this._sendRequest('dark_mode_get', 3500, { ok: false, dark: true }, 'dm_get')
+      .then((res) => res?.data || { ok: false, dark: true });
+  }
+  setDarkModeAsync(wantDark) {
+    const arg = wantDark === 'toggle' ? 'toggle' : (wantDark ? '1' : '0');
+    return this._sendRequest(`dark_mode_set ${arg}`, 3500, { ok: false, dark: Boolean(wantDark) }, 'dm_set')
+      .then((res) => res?.data || { ok: false, dark: Boolean(wantDark) });
+  }
+  sendWindowToBottom(hwnd) {
+    if (!hwnd) return Promise.resolve({ ok: false });
+    return this._sendRequest(`window_bottom ${hwnd}`, 1200, { ok: false }, 'wbot')
+      .then((res) => res?.data || { ok: false });
+  }
+  getShellIconAsync(target, sizePx = 96) {
+    const raw = String(target || '').trim();
+    if (!raw) return Promise.resolve({ ok: false, iconData: '' });
+    const b64 = Buffer.from(raw, 'utf8').toString('base64');
+    return this._sendRequest(`shell_icon ${b64} ${Math.round(sizePx)}`, 3500, { iconData: '' }, 'sico')
+      .then((res) => ({ ok: Boolean(res.ok && res.data?.iconData), iconData: res.data?.iconData || '' }));
+  }
   getNightLightStatus() {
-    return this._requestResponse('nl_get', 'nl-state', 1500, { success: false, active: false });
+    return this._sendRequest('nl_get', 1500, { success: false, active: false }, 'nl_g')
+      .then((res) => res.data || { success: false, active: false });
   }
   setNightLightStatus(stateArg = 'toggle') {
-    return this._requestResponse(`nl_set ${stateArg}`, 'nl-state', 1500, { success: false, active: false });
+    return this._sendRequest(`nl_set ${stateArg}`, 1500, { success: false, active: false }, 'nl_s')
+      .then((res) => res.data || { success: false, active: false });
   }
   getPowerPlan() {
-    return this._requestResponse('power_get', 'power-mode', 1500, { success: false, mode: 'balanced' });
+    return this._sendRequest('power_get', 1500, { success: false, mode: 'balanced' }, 'pm_g')
+      .then((res) => res.data || { success: false, mode: 'balanced' });
   }
   setPowerPlan(mode = 'balanced') {
-    return this._requestResponse(`power_set ${mode}`, 'power-mode', 1500, { success: false, mode });
+    return this._sendRequest(`power_set ${mode}`, 1500, { success: false, mode }, 'pm_s')
+      .then((res) => res.data || { success: false, mode });
   }
   trimWorkingSet(pid) { if (pid) this.sendCommand(`trim ${pid}`); }
   setEfficiencyMode(pid, enable) { if (pid !== undefined) this.sendCommand(`eco ${pid} ${enable ? 1 : 0}`); }
   getAudioDevices() { this.sendCommand('endpoints'); }
-  getAudioDevicesAsync(timeoutMs = 900) {
-    return this._requestResponse('endpoints', 'audio-devices-changed', timeoutMs, () => this.audioDevices);
+  getAudioDevicesAsync(timeoutMs = 1500) {
+    return this._sendRequest('endpoints', timeoutMs, () => this.audioDevices, 'ep')
+      .then((res) => (res.ok && res.data) ? res.data : (this.audioDevices || { defaultId: '', devices: [] }));
   }
   setAudioDevice(id) { if (id) this.sendCommand(`set_endpoint ${id}`); }
+  setAudioDeviceAsync(id) {
+    if (!id) return Promise.resolve({ ok: false, data: null, reason: 'missing_endpoint_id' });
+    return this._sendRequest(`set_endpoint ${id}`, 2000, { id }, 'ep_s');
+  }
   setDeviceVolume(flow, id, volume) {
     if (id && volume !== undefined) {
       const flowStr = flow === 'capture' ? 'capture' : 'render';
@@ -381,32 +576,25 @@ class MediaSessionController extends EventEmitter {
   }
 
   _requestResponse(cmd, eventName, timeoutMs = 4500, fallback = null) {
-    return new Promise((resolve) => {
-      let resolved = false;
-      const done = (payload) => {
-        if (resolved) return;
-        resolved = true;
-        this.removeListener(eventName, onEv);
-        clearTimeout(timer);
-        resolve(payload);
-      };
-      const onEv = (data) => done(data);
-      const timer = setTimeout(() => done(typeof fallback === 'function' ? fallback() : fallback), timeoutMs);
-      this.once(eventName, onEv);
-      this.sendCommand(cmd);
+    return this._sendRequest(cmd, timeoutMs, fallback, 'rr').then((res) => {
+      if (res.data !== null && res.data !== undefined) return res.data;
+      return typeof fallback === 'function' ? fallback() : fallback;
     });
   }
 
   getNetState() {
-    return this._requestResponse('net', 'net-changed', 1200, () => this.currentNet);
+    return this._sendRequest('net', 1500, () => this.currentNet, 'net')
+      .then((res) => (res.ok && res.data) ? res.data : this.currentNet);
   }
 
   setRadio(kind, on) {
-    return this._requestResponse(`radio ${kind} ${on ? 1 : 0}`, 'radio-changed', 2500, { kind, on: Boolean(on), ok: false });
+    return this._sendRequest(`radio ${kind} ${on ? 1 : 0}`, 3000, { kind, on: Boolean(on), ok: false }, 'rad')
+      .then((res) => res.data || { kind, on: Boolean(on), ok: false, why: res.reason });
   }
 
   scanWifiNetworks() {
-    return this._requestResponse('wifi_scan', 'wifi-list', 4500, { on: false, hasAdapter: true, networks: [] });
+    return this._sendRequest('wifi_scan', 7500, { on: false, hasAdapter: true, networks: [] }, 'wscan')
+      .then((res) => res.data || { on: false, hasAdapter: true, networks: [] });
   }
 
   connectWifi(ssidOrPayload) {
@@ -416,36 +604,41 @@ class MediaSessionController extends EventEmitter {
       : String(ssidOrPayload);
     const b64 = Buffer.from(raw, 'utf8').toString('base64');
     const ssidLabel = (typeof ssidOrPayload === 'object') ? (ssidOrPayload.ssid || '') : String(ssidOrPayload);
-    return this._requestResponse(`wifi_connect ${b64}`, 'wifi-connect', 9000, { ok: false, ssid: ssidLabel });
+    return this._sendRequest(`wifi_connect ${b64}`, 9500, { ok: false, ssid: ssidLabel }, 'wconn')
+      .then((res) => res.data || { ok: false, ssid: ssidLabel, why: res.reason });
   }
 
   disconnectWifi() {
-    return this._requestResponse('wifi_disconnect', 'wifi-connect', 3000, { ok: false, disconnected: false });
+    return this._sendRequest('wifi_disconnect', 3500, { ok: false, disconnected: false }, 'wdisc')
+      .then((res) => res.data || { ok: false, disconnected: false });
   }
 
   forgetWifi(ssid) {
     if (!ssid) return Promise.resolve({ ok: false });
     const b64 = Buffer.from(String(ssid), 'utf8').toString('base64');
-    return this._requestResponse(`wifi_forget ${b64}`, 'wifi-forget', 3000, { ok: false, ssid });
+    return this._sendRequest(`wifi_forget ${b64}`, 3500, { ok: false, ssid }, 'wfgt')
+      .then((res) => res.data || { ok: false, ssid });
   }
 
   getBluetoothDevices() {
-    return this._requestResponse('bt_list', 'bt-list', 3500, { on: false, devices: [] });
+    return this._sendRequest('bt_list', 4000, { on: false, devices: [] }, 'btl')
+      .then((res) => res.data || { on: false, devices: [] });
   }
 
   toggleBluetoothDevice(id, connect) {
     if (!id) return Promise.resolve({ ok: false, fallbackSettings: true });
     const b64 = Buffer.from(String(id), 'utf8').toString('base64');
-    return this._requestResponse(`bt_toggle_dev ${b64} ${connect ? 1 : 0}`, 'bt-toggle-dev', 5000, { ok: false, fallbackSettings: true });
+    return this._sendRequest(`bt_toggle_dev ${b64} ${connect ? 1 : 0}`, 5500, { ok: false, fallbackSettings: true }, 'btt')
+      .then((res) => res.data || { ok: false, fallbackSettings: true });
   }
 
   getBrightnessInfo() {
-    return this._requestResponse(
+    return this._sendRequest(
       'bright',
-      'brightness-info-changed',
-      1200,
-      () => this.currentBrightnessInfo || { supported: true, level: this.currentBrightness }
-    );
+      1500,
+      () => this.currentBrightnessInfo || { supported: true, level: this.currentBrightness },
+      'brg'
+    ).then((res) => res.data || this.currentBrightnessInfo || { supported: true, level: this.currentBrightness });
   }
 
   getBrightness() {
@@ -458,29 +651,41 @@ class MediaSessionController extends EventEmitter {
     this.sendCommand(`bright ${val}`);
   }
 
+  setBrightnessAsync(pct) {
+    const val = Math.max(0, Math.min(100, Math.round(pct)));
+    this.currentBrightness = val;
+    return this._sendRequest(`bright ${val}`, 1500, { level: val, supported: this.currentBrightnessInfo?.supported ?? true }, 'brs');
+  }
+
   getHotspotState() {
-    return this._requestResponse('hotspot_get', 'hotspot-state', 2000, { available: false, on: false });
+    return this._sendRequest('hotspot_get', 2500, { available: false, on: false }, 'hsg')
+      .then((res) => res.data || { available: false, on: false });
   }
 
   toggleHotspot(on) {
-    return this._requestResponse(`hotspot_set ${on ? 1 : 0}`, 'hotspot-set', 4500, { ok: false, fallbackSettings: true });
+    return this._sendRequest(`hotspot_set ${on ? 1 : 0}`, 5000, { ok: false, fallbackSettings: true }, 'hss')
+      .then((res) => res.data || { ok: false, fallbackSettings: true });
   }
 
   getVpnList() {
-    return this._requestResponse('vpn_list', 'vpn-list', 2500, { connections: [] });
+    return this._sendRequest('vpn_list', 3000, { connections: [] }, 'vpnl')
+      .then((res) => res.data || { connections: [] });
   }
 
   toggleVpn(name, connect) {
     if (!name) return Promise.resolve({ ok: false, fallbackSettings: true });
     const b64 = Buffer.from(String(name), 'utf8').toString('base64');
-    return this._requestResponse(`vpn_toggle ${b64} ${connect ? 1 : 0}`, 'vpn-toggle', 6000, { ok: false, fallbackSettings: true });
+    return this._sendRequest(`vpn_toggle ${b64} ${connect ? 1 : 0}`, 6500, { ok: false, fallbackSettings: true }, 'vpnt')
+      .then((res) => res.data || { ok: false, fallbackSettings: true });
   }
 
   triggerClipboard() { this.sendCommand(`win_chord ${0x56}`); }
   triggerEmoji() { this.sendCommand(`win_chord ${0xBE}`); }
   triggerCast() { this.sendCommand(`win_chord ${0x4B}`); }
   triggerPowerMenu() { this.sendCommand('power_menu'); }
+  triggerPowerMenuAsync() { return this._sendRequest('power_menu', 2000, { target: 'power-menu' }, 'pm'); }
   openWidgets() { this.sendCommand('open_widgets'); }
+  openWidgetsAsync() { return this._sendRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg'); }
   showDesktop() { this.sendCommand('show_desktop'); }
 
   syncDwmPreviews(slots) {
@@ -489,7 +694,8 @@ class MediaSessionController extends EventEmitter {
       return Promise.resolve([]);
     }
     const b64 = Buffer.from(JSON.stringify(slots), 'utf8').toString('base64');
-    return this._requestResponse(`dwm_preview_sync ${b64}`, 'dwm-preview-status', 450, []);
+    return this._sendRequest(`dwm_preview_sync ${b64}`, 650, [], 'dwm')
+      .then((res) => (Array.isArray(res?.data) ? res.data : []));
   }
 
   clearDwmPreviews() {
@@ -497,58 +703,19 @@ class MediaSessionController extends EventEmitter {
   }
 
   getAppJumpList(exe, title) {
-    const reqId = `jl_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const localReqId = this._nextReqId('jl');
     const b64 = Buffer.from(JSON.stringify({ exe: exe || '', title: title || '' }), 'utf8').toString('base64');
-    return new Promise((resolve) => {
-      let settled = false;
-      const cleanup = () => {
-        this.removeListener('jump-list', onMsg);
-        clearTimeout(t);
-      };
-      const onMsg = (payload) => {
-        if (payload && payload.reqId === reqId && !settled) {
-          settled = true;
-          cleanup();
-          resolve(Array.isArray(payload.items) ? payload.items : []);
-        }
-      };
-      const t = setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          cleanup();
-          resolve([]);
-        }
-      }, 1500);
-      this.on('jump-list', onMsg);
-      this.sendCommand(`jump_list ${reqId} ${b64}`);
-    });
+    return this._sendRequest(`jump_list ${localReqId} ${b64}`, 1800, { items: [] }, 'jl')
+      .then((res) => (Array.isArray(res?.data?.items) ? res.data.items : []));
   }
   getActiveNotifications(force = false) {
     const now = Date.now();
     if (!force && this._lastNotifsQueryTime && (now - this._lastNotifsQueryTime < 45000) && this.activeNotifications) {
       return Promise.resolve(this.activeNotifications);
     }
-    return new Promise((resolve) => {
-      this._lastNotifsQueryTime = now;
-      let resolved = false;
-      const onList = (list) => {
-        if (!resolved) {
-          resolved = true;
-          this.removeListener('notifications-list', onList);
-          clearTimeout(timer);
-          resolve(list);
-        }
-      };
-      const timer = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          this.removeListener('notifications-list', onList);
-          resolve(this.activeNotifications || []);
-        }
-      }, 800);
-      this.once('notifications-list', onList);
-      this.sendCommand('notifs_get');
-    });
+    this._lastNotifsQueryTime = now;
+    return this._sendRequest('notifs_get', 1200, () => ({ count: this.activeNotifications?.length || 0 }), 'notifs')
+      .then(() => this.activeNotifications || []);
   }
   clearAllNotifications() {
     this.activeNotifications = [];
@@ -565,13 +732,53 @@ class MediaSessionController extends EventEmitter {
     try {
       const data = JSON.parse(line);
 
+      if (data.reply && data.reply.reqId) {
+        const rep = data.reply;
+        const entry = this._pendingRequests.get(rep.reqId);
+        if (entry) {
+          this._pendingRequests.delete(rep.reqId);
+          try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+          try {
+            entry.resolve({
+              ok: Boolean(rep.ok),
+              data: rep.data !== undefined ? rep.data : null,
+              reason: String(rep.reason || ''),
+              timedOut: false,
+              reqId: rep.reqId
+            });
+          } catch {}
+        }
+        return;
+      }
+
       if (data.helper_ready) {
+        this.helperReady = true;
         this.emit('helper-ready');
+        return;
+      }
+
+      if (data.appbar_pos_changed) {
+        this.emit('appbar-pos-changed');
         return;
       }
 
       if (data.shell_taskbar_recreated) {
         this.emit('shell-taskbar-recreated');
+        return;
+      }
+
+      if (data.native_taskbar_shown) {
+        this.emit('native-taskbar-shown');
+        return;
+      }
+
+      if (data.taskbar_visibility) {
+        this.emit('taskbar-visibility', data.taskbar_visibility);
+        return;
+      }
+
+      if (data.window_action_result) {
+        this.emit('window-action-result', data.window_action_result);
         return;
       }
 
@@ -608,8 +815,18 @@ class MediaSessionController extends EventEmitter {
         return;
       }
 
+      if (data.notch_backdrop_tone) {
+        this.emit('notch-backdrop-tone-changed', data.notch_backdrop_tone);
+        return;
+      }
+
       if (data.wifi_forget) {
         this.emit('wifi-forget', data.wifi_forget);
+        return;
+      }
+
+      if (data.search_index_results) {
+        this.emit('search-index-results', data.search_index_results);
         return;
       }
 
@@ -811,7 +1028,9 @@ class MediaSessionController extends EventEmitter {
         this.emit('media-changed', this.currentMedia);
       }
     } catch (e) {
-      // ignore non-json log lines
+      if (typeof line === 'string' && line.trim().startsWith('{')) {
+        console.warn('[MediaController] Malformed JSON line from helper:', e?.message || e);
+      }
     }
   }
 
@@ -821,6 +1040,8 @@ class MediaSessionController extends EventEmitter {
 
   stop() {
     this.isStopping = true;
+    this.helperReady = false;
+    this._failAllPendingRequests('controller_stopped');
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -834,16 +1055,26 @@ class MediaSessionController extends EventEmitter {
           forceTimer = null;
         }
       };
-      try { ch.once('exit', cancelForce); } catch (_) { }
+      try {
+        ch.once('exit', cancelForce);
+      } catch (err) {
+        console.warn('[MediaController] stop listener failed:', err?.message || err);
+      }
       try {
         this.sendCommand('quit');
         if (ch.stdin && !ch.stdin.destroyed) {
           ch.stdin.end();
         }
-      } catch (_) { }
+      } catch (err) {
+        console.warn('[MediaController] graceful quit failed:', err?.message || err);
+      }
       forceTimer = setTimeout(() => {
         forceTimer = null;
-        try { if (!ch.killed) ch.kill(); } catch (_) { }
+        try {
+          if (!ch.killed) ch.kill();
+        } catch (err) {
+          console.warn('[MediaController] force kill failed:', err?.message || err);
+        }
       }, 1200);
       if (typeof forceTimer.unref === 'function') forceTimer.unref();
       this.child = null;

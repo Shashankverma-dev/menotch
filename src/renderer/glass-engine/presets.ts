@@ -48,6 +48,9 @@ export interface LiquidGlassSurfaceConfig {
   backdropTone?: 'dark' | 'light' | 'busy';
   backdropLuma?: number;
   backdropVariance?: number;
+  backdropSrc?: string;
+  backdropKey?: string;
+  paused?: boolean;
 }
 
 export interface LiquidGlassPresetDef {
@@ -350,5 +353,6 @@ export function resolveLiquidGlassConfig(
     backdropTone: raw?.backdropTone === 'light' || raw?.backdropTone === 'busy' ? raw.backdropTone : 'dark',
     backdropLuma: typeof raw?.backdropLuma === 'number' && Number.isFinite(raw.backdropLuma) ? clamp(raw.backdropLuma, 0, 1) : 0.25,
     backdropVariance: typeof raw?.backdropVariance === 'number' && Number.isFinite(raw.backdropVariance) ? clamp(raw.backdropVariance, 0, 1) : 0,
+    paused: Boolean(raw?.paused),
   };
 }

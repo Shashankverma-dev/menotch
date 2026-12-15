@@ -4,7 +4,8 @@
 // transition generation cancellation, and bounded native diagnostics.
 // =============================================================================
 
-const STATIC_CANVAS_MAX_HEIGHT = 660;
+const DEFAULT_BAR_HEIGHT = 48;
+const MAX_BAR_WINDOW_HEIGHT = 120;
 const MAX_DIAG_ENTRIES = 250;
 
 class TaskbarWindowController {
@@ -59,44 +60,246 @@ class TaskbarWindowController {
 
   resetDisplay(displayId) {
     this.lastZOrderByDisplay.delete(displayId);
+    this.lastZOrderByDisplay.delete(`${displayId}:bar`);
+    this.lastZOrderByDisplay.delete(`${displayId}:mac-dock`);
+    this.lastZOrderByDisplay.delete(`${displayId}:popup`);
     this.transitionGenByDisplay.delete(displayId);
   }
 
-  getCanvasHeightForDisplay(display) {
-    const h = Number(display?.bounds?.height || 1080);
-    return Math.min(STATIC_CANVAS_MAX_HEIGHT, Math.max(120, Math.round(h - 20)));
+  isMacTahoeDock(tbCfg = {}) {
+    return String(tbCfg?.style || tbCfg?.look || '').toLowerCase() === 'macos-tahoe-dock';
   }
 
-  computeStaticCanvasBounds(display, tbCfg = {}) {
+  getEffectivePosition(tbCfg = {}) {
+    if (this.isMacTahoeDock(tbCfg)) {
+      return 'top';
+    }
+    return tbCfg?.position === 'top' ? 'top' : 'bottom';
+  }
+
+  getWorkAreaReserveHeight(tbCfg = {}, opts = {}) {
+    if (this.isMacTahoeDock(tbCfg)) {
+      // macOS Tahoe menu bar: 38px floating glass bar + 6px top margin;
+      // reserves 44 DIP so maximized windows sit cleanly below with zero overlap.
+      return 44;
+    }
+    const rawH = Number(tbCfg?.barHeight !== undefined ? tbCfg.barHeight : tbCfg?.height);
+    const baseH = Math.max(36, Math.min(72, Math.round(Number.isFinite(rawH) && rawH > 0 ? rawH : DEFAULT_BAR_HEIGHT)));
+    const styleStr = String(tbCfg?.style || tbCfg?.look || 'dock').toLowerCase();
+    const isFull = (styleStr === 'full' || styleStr === 'edge-to-edge') && !opts?.nativeFallbackOverlay;
+    const outerPad = isFull ? 8 : 16;
+    return Math.min(MAX_BAR_WINDOW_HEIGHT, baseH + outerPad);
+  }
+
+  getBarHeight(tbCfg = {}, opts = {}) {
+    const reserveH = this.getWorkAreaReserveHeight(tbCfg, opts);
+    if (this.isMacTahoeDock(tbCfg)) {
+      return reserveH;
+    }
+    return reserveH;
+  }
+
+  getCanvasHeightForDisplay(display, tbCfg = {}, opts = {}) {
+    const h = Number(display?.bounds?.height || 1080);
+    return Math.min(this.getBarHeight(tbCfg, opts), Math.max(44, Math.round(h - 20)));
+  }
+
+  // Only the visible capsule and bottom margin consume desktop work area.
+  getMacDockReserveHeight(tbCfg = {}) {
+    const size = Math.max(28, Math.min(64, Number(tbCfg.macDockIconSize) || 44));
+    return Math.ceil(Math.min(84, Math.max(54, size + 22))) + 14;
+  }
+
+  getMacDockCanvasHeight(display, tbCfg = {}) {
+    const displayHeight = Number(display?.bounds?.height || 1080);
+    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 44));
+    const desired = Math.max(110, Math.min(132, Math.round(iconSize + 68)));
+    return Math.min(desired, Math.max(78, Math.round(displayHeight - 20)));
+  }
+
+  computeMacDockBounds(display, tbCfg = {}) {
+    if (!this.isMacTahoeDock(tbCfg) || !display?.bounds) return null;
+    const { x, y, width, height } = display.bounds;
+    if (![x, y, width, height].every(Number.isFinite) || width < 200 || height < 120) return null;
+    const dockHeight = this.getMacDockCanvasHeight(display, tbCfg);
+    return {
+      x: Math.round(x),
+      y: Math.round(y + height - dockHeight),
+      width: Math.round(width),
+      height: dockHeight
+    };
+  }
+
+  computeBarBounds(display, tbCfg = {}, opts = {}) {
     if (!display || !display.bounds) return null;
     const { x, y, width, height } = display.bounds;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
       return null;
     }
     if (width < 200 || height < 120) return null;
-    const isTop = tbCfg?.position === 'top';
-    const canvasHeight = this.getCanvasHeightForDisplay(display);
-    const winY = isTop ? Math.round(y) : Math.round(y + height - canvasHeight);
+    const isTop = this.getEffectivePosition(tbCfg) === 'top';
+    const barH = this.getCanvasHeightForDisplay(display, tbCfg, opts);
+
+    // Offset away from native Windows taskbar if native is kept or fallback overlay is active
+    let bottomNativeInset = Math.max(0, Math.round(Number(opts?.bottomNativeInset) || 0));
+    let topNativeInset = Math.max(0, Math.round(Number(opts?.topNativeInset) || 0));
+    if (opts?.avoidNativeWorkArea) {
+      const wa = display.workArea;
+      if (wa) {
+        const calcBottom = Math.max(0, Math.round((y + height) - (wa.y + wa.height)));
+        const calcTop = Math.max(0, Math.round(wa.y - y));
+        if (!isTop && calcBottom > 0 && calcBottom <= 140) bottomNativeInset = Math.max(bottomNativeInset, calcBottom);
+        if (isTop && calcTop > 0 && calcTop <= 140) topNativeInset = Math.max(topNativeInset, calcTop);
+      }
+      if (!isTop && bottomNativeInset === 0 && Number.isFinite(Number(opts?.fallbackBottomInset)) && opts.fallbackBottomInset > 0) {
+        bottomNativeInset = Math.min(140, Math.round(Number(opts.fallbackBottomInset)));
+      }
+      if (isTop && topNativeInset === 0 && Number.isFinite(Number(opts?.fallbackTopInset)) && opts.fallbackTopInset > 0) {
+        topNativeInset = Math.min(140, Math.round(Number(opts.fallbackTopInset)));
+      }
+    }
+
+    const winY = isTop
+      ? Math.round(y + (this.isMacTahoeDock(tbCfg) ? 0 : topNativeInset))
+      : Math.round(y + height - barH - bottomNativeInset);
     return {
       x: Math.round(x),
-      y: winY,
+      y: Math.max(Math.round(y), Math.min(Math.round(y + height - barH), winY)),
       width: Math.round(width),
-      height: canvasHeight
+      height: barH
     };
   }
 
-  validateBounds(bounds, display) {
+  computeStaticCanvasBounds(display, tbCfg = {}, opts = {}) {
+    return this.computeBarBounds(display, tbCfg, opts);
+  }
+
+  computeBarBoundsFromPhysicalRect(display, physRect, tbCfg = {}, opts = {}) {
+    if (!display || !display.bounds || !physRect) return this.computeBarBounds(display, tbCfg, opts);
+    const left = Array.isArray(physRect) ? Number(physRect[0]) : Number(physRect.left ?? physRect.x);
+    const top = Array.isArray(physRect) ? Number(physRect[1]) : Number(physRect.top ?? physRect.y);
+    const right = Array.isArray(physRect) ? Number(physRect[2]) : Number(physRect.right ?? (left + Number(physRect.width)));
+    const bottom = Array.isArray(physRect) ? Number(physRect[3]) : Number(physRect.bottom ?? (top + Number(physRect.height)));
+    if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(right) || !Number.isFinite(bottom) || right <= left || bottom <= top) {
+      return this.computeBarBounds(display, tbCfg, opts);
+    }
+    const base = this.computeBarBounds(display, tbCfg, opts);
+    if (!base) return null;
+    const isTop = this.getEffectivePosition(tbCfg) === 'top';
+    const barH = this.getCanvasHeightForDisplay(display, tbCfg, opts);
+    if (typeof opts.screenToDipRect === 'function') {
+      try {
+        const dip = opts.screenToDipRect({
+          x: Math.round(left),
+          y: Math.round(top),
+          width: Math.round(right - left),
+          height: Math.round(bottom - top)
+        });
+        if (dip && Number.isFinite(dip.y) && Number.isFinite(dip.height) && dip.height >= 24) {
+          const reservedH = Math.max(32, Math.round(dip.height));
+          const alignedY = isTop ? Math.round(dip.y) : Math.round((dip.y + reservedH) - barH);
+          return {
+            x: Math.round(Number.isFinite(dip.x) ? dip.x : base.x),
+            y: Math.max(Math.round(display.bounds.y), Math.min(Math.round(display.bounds.y + display.bounds.height - barH), alignedY)),
+            width: Math.round(dip.width > 0 ? dip.width : base.width),
+            height: barH
+          };
+        }
+      } catch (_) {}
+    }
+    return {
+      x: base.x,
+      y: Math.max(Math.round(display.bounds.y), Math.min(Math.round(display.bounds.y + display.bounds.height - barH), isTop ? Math.round(display.bounds.y) : Math.round(display.bounds.y + display.bounds.height - barH))),
+      width: base.width,
+      height: barH
+    };
+  }
+
+  computePopupBounds(display, barBounds, popupReq = {}) {
+    if (!display || !display.bounds) return null;
+    const db = display.bounds;
+    const bb = barBounds || this.computeBarBounds(display, { position: popupReq?.position || 'bottom' });
+    const isTop = (popupReq?.position === 'top') || (bb ? (bb.y <= db.y + Math.round(db.height * 0.25)) : false);
+    const padX = 8;
+    const gapY = Math.max(2, Math.min(20, Math.round(Number(popupReq?.gapY ?? 6))));
+
+    const maxW = Math.max(120, Math.round(db.width - padX * 2));
+    const reqW = Math.max(100, Math.round(Number(popupReq?.width) || 360));
+    const width = Math.min(maxW, reqW);
+
+    const barTotalH = bb ? bb.height : 64;
+    const reserveH = Number(popupReq?.dockReserveHeight) > 0
+      ? Math.min(barTotalH, Math.max(32, Math.round(Number(popupReq.dockReserveHeight))))
+      : barTotalH;
+    const barTop = bb ? (isTop ? bb.y : (bb.y + barTotalH - reserveH)) : (db.y + db.height - 64);
+    const barBottom = bb ? (isTop ? (bb.y + reserveH) : (bb.y + barTotalH)) : (db.y + 64);
+    const availAbove = Math.max(80, barTop - (db.y + 8) - gapY);
+    const availBelow = Math.max(80, (db.y + db.height - 8) - barBottom - gapY);
+    const maxH = isTop ? availBelow : availAbove;
+    const reqH = Math.max(40, Math.round(Number(popupReq?.height) || 320));
+    const height = Math.min(maxH, reqH);
+
+    let anchorCenterX = Number(popupReq?.anchorScreenX);
+    if (!Number.isFinite(anchorCenterX)) {
+      const localAnchorX = Number(popupReq?.anchorX);
+      if (Number.isFinite(localAnchorX)) {
+        anchorCenterX = (bb ? bb.x : db.x) + localAnchorX;
+      } else {
+        anchorCenterX = db.x + Math.round(db.width / 2);
+      }
+    }
+
+    const align = popupReq?.align || 'center';
+    let winX;
+    if (align === 'left') {
+      winX = Math.round(anchorCenterX);
+    } else if (align === 'right') {
+      winX = Math.round(anchorCenterX - width);
+    } else {
+      winX = Math.round(anchorCenterX - width / 2);
+    }
+    const minX = Math.round(db.x + padX);
+    const maxX = Math.round(db.x + db.width - width - padX);
+    winX = Math.max(minX, Math.min(Math.max(minX, maxX), winX));
+
+    let winY = isTop
+      ? Math.round(barBottom + gapY)
+      : Math.round(barTop - height - gapY);
+    const minY = Math.round(db.y + 4);
+    const maxY = Math.round(db.y + db.height - height - 4);
+    winY = Math.max(minY, Math.min(Math.max(minY, maxY), winY));
+
+    return { x: winX, y: winY, width, height };
+  }
+
+  validateBarBounds(bounds, display) {
     if (!bounds || !display || !display.bounds) return false;
     const { x, y, width, height } = bounds;
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
       return false;
     }
-    if (width < 200 || height < 36) return false;
+    if (width < 200 || height < 34 || height > MAX_BAR_WINDOW_HEIGHT + 24) return false;
     const db = display.bounds;
-    // Reject uninitialized (0,0) or off-monitor jumps outside display bounds
     if (Math.abs(x - db.x) > 4 || width > db.width + 8) return false;
     if (y < db.y - 4 || (y + height) > (db.y + db.height + 4)) return false;
     return true;
+  }
+
+  validatePopupBounds(bounds, display) {
+    if (!bounds || !display || !display.bounds) return false;
+    const { x, y, width, height } = bounds;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+      return false;
+    }
+    if (width < 60 || height < 32) return false;
+    const db = display.bounds;
+    if (x < db.x - 4 || (x + width) > (db.x + db.width + 4)) return false;
+    if (y < db.y - 4 || (y + height) > (db.y + db.height + 4)) return false;
+    return true;
+  }
+
+  validateBounds(bounds, display, isPopup = false) {
+    return isPopup ? this.validatePopupBounds(bounds, display) : this.validateBarBounds(bounds, display);
   }
 
   _recordDiag(entry) {
@@ -117,14 +320,16 @@ class TaskbarWindowController {
       if (!buf || buf.length < 4) return '0';
       const val = buf.length >= 8 ? buf.readBigUInt64LE(0) : BigInt(buf.readUInt32LE(0));
       return val.toString();
-    } catch (_) {
+    } catch (err) {
+      console.warn('[TaskbarWindowController] _getHwndStr failed:', err?.message || err);
       return '0';
     }
   }
 
-  commitBounds(displayId, win, nextBounds, display, eventName = 'updateBounds', moduleName = 'TaskbarManager') {
+  commitBounds(displayId, win, nextBounds, display, eventName = 'updateBounds', moduleName = 'TaskbarManager', opts = {}) {
     if (!win || win.isDestroyed() || !nextBounds) return false;
-    if (!this.validateBounds(nextBounds, display)) {
+    const isPopup = Boolean(opts?.isPopup);
+    if (!this.validateBounds(nextBounds, display, isPopup)) {
       this.counters.rejectedBoundsCount += 1;
       this._recordDiag({
         event: `${eventName}:rejected`,
@@ -143,26 +348,43 @@ class TaskbarWindowController {
     let cur = null;
     try {
       cur = win.getBounds();
-    } catch (_) {
+    } catch (err) {
+      console.warn('[TaskbarWindowController] current getBounds failed:', err?.message || err);
       return false;
     }
 
-    if (
-      cur &&
-      cur.x === nextBounds.x &&
-      cur.y === nextBounds.y &&
-      cur.width === nextBounds.width &&
-      cur.height === nextBounds.height
-    ) {
-      this.counters.skippedBoundsCount += 1;
-      return false;
-    }
+      const isFracDpi = Boolean(display && Number(display.scaleFactor || 1) % 1 !== 0);
+      const dpiTol = isFracDpi ? 1 : 0;
+      if (
+        cur &&
+        Math.abs(cur.x - nextBounds.x) <= dpiTol &&
+        Math.abs(cur.y - nextBounds.y) <= dpiTol &&
+        Math.abs(cur.width - nextBounds.width) <= dpiTol &&
+        Math.abs(cur.height - nextBounds.height) <= dpiTol
+      ) {
+        this.counters.skippedBoundsCount += 1;
+        return false;
+      }
 
-    try {
-      win.setBounds(nextBounds, false);
-      this.counters.setBoundsCount += 1;
-      let actual = null;
-      try { actual = win.getBounds(); } catch (_) { }
+      try {
+        win.setBounds(nextBounds, false);
+        this.counters.setBoundsCount += 1;
+        let actual = null;
+        try {
+          actual = win.getBounds();
+          const retryTol = Math.max(2, dpiTol + 1);
+          if (actual && (
+            Math.abs(actual.x - nextBounds.x) > retryTol ||
+            Math.abs(actual.y - nextBounds.y) > retryTol ||
+            Math.abs(actual.width - nextBounds.width) > retryTol ||
+            Math.abs(actual.height - nextBounds.height) > retryTol
+          )) {
+            win.setBounds(nextBounds, false);
+            actual = win.getBounds();
+          }
+        } catch (err) {
+          console.warn('[TaskbarWindowController] actual getBounds failed:', err?.message || err);
+        }
       this._recordDiag({
         event: eventName,
         module: moduleName,
@@ -177,16 +399,23 @@ class TaskbarWindowController {
         apiResult: true
       });
       return true;
-    } catch (_) {
+    } catch (err) {
+      console.warn('[TaskbarWindowController] commitBounds setBounds failed:', err?.message || err);
       return false;
     }
   }
 
-  commitZOrder(displayId, win, alwaysOnTop, level = 'status', eventName = 'zOrder', moduleName = 'TaskbarManager') {
+  commitPopupBounds(displayId, win, nextBounds, display, eventName = 'popupBounds', moduleName = 'TaskbarManager') {
+    return this.commitBounds(displayId, win, nextBounds, display, eventName, moduleName, { isPopup: true });
+  }
+
+  commitZOrder(displayId, win, alwaysOnTop, level = 'status', eventName = 'zOrder', moduleName = 'TaskbarManager', role = 'bar') {
     if (!win || win.isDestroyed()) return false;
+    const key = `${displayId}:${role}`;
     const sig = alwaysOnTop ? `1:${level || 'normal'}` : '0';
-    const prevSig = this.lastZOrderByDisplay.get(displayId) || null;
-    if (prevSig === sig) {
+    const prevSig = this.lastZOrderByDisplay.get(key) || null;
+    this.windowZOrder ||= new WeakMap();
+    if (prevSig === sig && this.windowZOrder.get(win) === sig) {
       this.counters.skippedZOrderCount += 1;
       return false;
     }
@@ -196,7 +425,8 @@ class TaskbarWindowController {
       } else {
         win.setAlwaysOnTop(false);
       }
-      this.lastZOrderByDisplay.set(displayId, sig);
+      this.lastZOrderByDisplay.set(key, sig);
+      this.windowZOrder.set(win, sig);
       this.counters.zOrderCount += 1;
       this._recordDiag({
         event: eventName,
@@ -208,7 +438,8 @@ class TaskbarWindowController {
         apiResult: true
       });
       return true;
-    } catch (_) {
+    } catch (err) {
+      console.warn('[TaskbarWindowController] commitZOrder failed:', err?.message || err);
       return false;
     }
   }
@@ -216,7 +447,10 @@ class TaskbarWindowController {
   commitVisibility(displayId, win, visible, eventName = 'visibility', moduleName = 'TaskbarManager') {
     if (!win || win.isDestroyed()) return false;
     let prevVis = false;
-    try { prevVis = Boolean(win.isVisible()); } catch (_) { return false; }
+    try { prevVis = Boolean(win.isVisible()); } catch (err) {
+      console.warn('[TaskbarWindowController] isVisible check failed:', err?.message || err);
+      return false;
+    }
     if (prevVis === Boolean(visible)) return false;
 
     try {
@@ -237,7 +471,8 @@ class TaskbarWindowController {
         apiResult: true
       });
       return true;
-    } catch (_) {
+    } catch (err) {
+      console.warn('[TaskbarWindowController] commitVisibility failed:', err?.message || err);
       return false;
     }
   }

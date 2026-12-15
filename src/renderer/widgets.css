@@ -1,0 +1,378 @@
+* {
+  box-sizing: border-box;
+  user-select: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  font-family: var(--mac-font-sans);
+  color: var(--lg-text-primary);
+}
+
+.dw-card {
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+  padding: 14px 16px;
+  background: var(--lg-surface-bg);
+  border: 1px solid var(--lg-rim-border);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  box-shadow: var(--lg-specular), 0 12px 28px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  cursor: grab;
+  transition: border-color var(--animation-fast) ease, background var(--animation-standard) ease;
+}
+
+.dw-card.is-dragging {
+  cursor: grabbing;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Date & Analog Clock */
+#dwClockCard {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+}
+
+.dw-clock-left {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.02;
+}
+
+.dw-day {
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--lg-text-secondary);
+}
+
+.dw-date-num {
+  font-family: var(--mac-font-display);
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--lg-text-primary);
+  margin: 2px 0;
+}
+
+.dw-month {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--lg-text-secondary);
+}
+
+.dw-clock-dial {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+body[data-backdrop-tone="light"] .dw-clock-dial {
+  background: rgba(255, 255, 255, 0.45);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+.dw-analog-svg {
+  width: 92px;
+  height: 92px;
+}
+
+.dw-dial-ring {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.18);
+  stroke-width: 1;
+}
+
+.dw-tick {
+  stroke: var(--lg-text-muted);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.dw-tick.is-major {
+  stroke: var(--lg-text-primary);
+  stroke-width: 1.7;
+}
+
+.dw-hand-hour {
+  stroke: var(--lg-text-primary);
+  stroke-width: 2.8;
+  stroke-linecap: round;
+}
+
+.dw-hand-min {
+  stroke: var(--lg-text-primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.dw-hand-sec {
+  stroke: var(--accent-active);
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.dw-hand-cap {
+  fill: #ffffff;
+}
+
+/* Weather */
+#dwWeatherCard {
+  justify-content: space-between;
+  padding: 13px 16px;
+}
+
+.dw-weather-loc {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lg-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dw-weather-mid {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.dw-weather-temp {
+  font-family: var(--mac-font-display);
+  font-size: 38px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.dw-weather-icon {
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dw-weather-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--lg-text-secondary);
+}
+
+.dw-weather-cond {
+  font-weight: 500;
+}
+
+.dw-weather-hl {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.9;
+}
+
+/* Calendar / Today */
+#dwCalendarCard {
+  gap: 8px;
+}
+
+.dw-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.dw-cal-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.dw-cal-add-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--lg-tile-border);
+  background: var(--lg-tile-bg);
+  color: var(--lg-text-primary);
+  font: 600 15px/1 var(--mac-font-sans);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dw-cal-add-btn:hover {
+  background: var(--lg-tile-hover);
+}
+
+.dw-cal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--lg-tile-bg);
+  border: 1px solid var(--lg-tile-border);
+}
+
+.dw-cal-input {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--lg-tile-border);
+  background: rgba(0, 0, 0, 0.22);
+  color: var(--lg-text-primary);
+  font: 500 12px/1.2 var(--mac-font-sans);
+  outline: none;
+  user-select: text;
+}
+
+.dw-cal-form-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+}
+
+.dw-cal-save,
+.dw-cal-cancel {
+  border: 0;
+  border-radius: 7px;
+  padding: 4px 8px;
+  font: 600 11px/1.2 var(--mac-font-sans);
+  cursor: pointer;
+}
+
+.dw-cal-save {
+  background: var(--accent-active);
+  color: #ffffff;
+}
+
+.dw-cal-cancel {
+  background: var(--lg-tile-bg);
+  color: var(--lg-text-secondary);
+}
+
+.dw-cal-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dw-cal-list::-webkit-scrollbar {
+  display: none;
+}
+
+.dw-cal-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+}
+
+.dw-cal-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.dw-cal-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.dw-cal-ev-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dw-cal-ev-time {
+  font-size: 11px;
+  color: var(--lg-text-muted);
+}
+
+.dw-cal-del {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--lg-text-muted);
+  cursor: pointer;
+  opacity: 0;
+  padding: 2px 4px;
+  font-size: 12px;
+}
+
+.dw-cal-item:hover .dw-cal-del {
+  opacity: 1;
+}
+
+.dw-cal-empty {
+  font-size: 12px;
+  color: var(--lg-text-muted);
+  margin: auto 0;
+  text-align: center;
+}
+
+/* Widget Context Menu */
+.dw-ctx-menu {
+  position: fixed;
+  z-index: 99;
+  min-width: 148px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--lg-surface-deep-bg);
+  border: 1px solid var(--lg-rim-border);
+  box-shadow: var(--lg-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.dw-ctx-menu button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--lg-text-primary);
+  text-align: left;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font: 500 12px/1.2 var(--mac-font-sans);
+  cursor: pointer;
+}
+
+.dw-ctx-menu button:hover {
+  background: var(--lg-tile-hover);
+}

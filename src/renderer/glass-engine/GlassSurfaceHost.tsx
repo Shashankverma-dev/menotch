@@ -55,41 +55,50 @@ function resolveNotchScrimBoost(resolved: LiquidGlassSurfaceConfig, role: 'taskb
     return autoDim ? 0.36 : 0.26;
   }
   if (role === 'popup') {
-    if (isLight) return bt === 'light' ? 0.88 : 0.82;
+    if (isLight) return bt === 'light' ? 0.92 : 0.88;
     if (bt === 'light') {
-      if (resolved.finish === 'clear') return 0.64;
-      if (resolved.finish === 'tinted') return 0.78;
-      return 0.78;
+      if (resolved.finish === 'clear') return 0.84;
+      if (resolved.finish === 'tinted') return 0.90;
+      return 0.90;
     }
     if (bt === 'busy') {
-      if (resolved.finish === 'clear') return 0.60;
-      if (resolved.finish === 'tinted') return 0.74;
-      return 0.74;
+      if (resolved.finish === 'clear') return 0.82;
+      if (resolved.finish === 'tinted') return 0.88;
+      return 0.88;
     }
-    if (resolved.finish === 'clear') return 0.48;
-    if (resolved.finish === 'tinted') return 0.62;
-    return 0.64;
+    if (resolved.finish === 'clear') return 0.72;
+    if (resolved.finish === 'tinted') return 0.84;
+    return 0.84;
   }
   const density = resolved.surfaceDensity || 'resting';
+  const btBoost = bt === 'light' ? 0.16 : (bt === 'busy' ? 0.10 : 0);
   if (isLight) {
-    return density === 'expanded' ? 0.84 : (density === 'banner' ? 0.80 : 0.72);
+    const base = density === 'expanded' ? 0.84 : (density === 'banner' ? 0.80 : 0.72);
+    return Math.min(0.92, base + btBoost * 0.5);
   }
   if (resolved.finish === 'clear') {
-    if (!autoDim) return density === 'expanded' ? 0.34 : 0.22;
-    return density === 'expanded' ? 0.50 : (density === 'banner' ? 0.44 : 0.30);
+    const base = !autoDim
+      ? (density === 'expanded' ? 0.34 : 0.22)
+      : (density === 'expanded' ? 0.50 : (density === 'banner' ? 0.44 : 0.30));
+    return Math.min(0.76, base + btBoost);
   }
   if (resolved.finish === 'tinted') {
-    return density === 'expanded' ? 0.78 : (density === 'banner' ? 0.70 : 0.56);
+    const base = density === 'expanded' ? 0.78 : (density === 'banner' ? 0.70 : 0.56);
+    return Math.min(0.88, base + btBoost * 0.75);
   }
   // Default: Apple Regular (Adaptive smoked obsidian translucency for effortless legibility on bright desktops)
-  if (!autoDim) return density === 'expanded' ? 0.58 : (density === 'banner' ? 0.52 : 0.44);
-  return density === 'expanded' ? 0.76 : (density === 'banner' ? 0.72 : 0.70);
+  if (!autoDim) {
+    const base = density === 'expanded' ? 0.58 : (density === 'banner' ? 0.52 : 0.44);
+    return Math.min(0.84, base + btBoost * 0.75);
+  }
+  const base = density === 'expanded' ? 0.76 : (density === 'banner' ? 0.72 : 0.70);
+  return Math.min(0.88, base + btBoost * 0.75);
 }
 
 function resolveTintTuple(resolved: LiquidGlassSurfaceConfig, role: 'taskbar' | 'notch' | 'popup'): [number, number, number, number] {
   const isLight = resolved.overLight || resolved.finish === 'pearl';
   // Balanced translucent optical glass floor: clear enough for background colors, readable over bright white
-  const darkFloor = role === 'popup' ? 0.36 : 0.24;
+  const darkFloor = role === 'popup' ? 0.56 : 0.24;
   const rgb = resolved.tintColor ? parseHexToTuple(resolved.tintColor) : null;
   if (rgb) {
     return [rgb[0], rgb[1], rgb[2], Math.min(0.86, Math.max(darkFloor, resolved.tintOpacity))];
@@ -136,7 +145,7 @@ function buildStaticBackingStyle(
     : `rgba(255, 255, 255, ${Math.min(0.34, Math.max(0.18, borderAlpha * 0.44)).toFixed(2)})`;
   const shadowAlpha = (resolved.shadowIntensity * (isLight ? 0.12 : 0.22)).toFixed(2);
   const shadowBlur = Math.round(8 + resolved.shadowIntensity * 12);
-  const bt = (role === 'taskbar' || role === 'popup') ? (resolved.backdropTone || 'dark') : 'dark';
+  const bt = resolved.backdropTone || 'dark';
   const blurBoost = bt === 'busy' ? 0.14 : (bt === 'light' ? 0.08 : 0);
   const blurPx = Math.round(6 + Math.min(0.70, resolved.blurAmount + blurBoost) * 28);
 
@@ -251,6 +260,9 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
     shaderParams.tintRgba[1],
     shaderParams.tintRgba[2],
     shaderParams.tintRgba[3],
+    shaderParams.hasBackdrop,
+    shaderParams.backdropKey,
+    shaderParams.backdropSource,
     shapeWidth,
     shapeHeight,
   ]);
@@ -274,6 +286,30 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
 }) => {
   const resolved = useMemo(() => resolveLiquidGlassConfig(config, role), [config, role]);
   const [backend, setBackend] = useState<'webgl2' | 'fallback'>('fallback');
+  const [loadedBackdrop, setLoadedBackdrop] = useState<{ img: HTMLImageElement; key: string } | null>(null);
+
+  useEffect(() => {
+    const src = resolved.backdropSrc;
+    if (!src || resolved.performanceMode) {
+      setLoadedBackdrop(null);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.decoding = 'async';
+    img.onload = () => {
+      if (!cancelled) {
+        setLoadedBackdrop({ img, key: resolved.backdropKey || src.slice(0, 64) });
+      }
+    };
+    img.onerror = () => {
+      if (!cancelled) setLoadedBackdrop(null);
+    };
+    img.src = src;
+    return () => {
+      cancelled = true;
+    };
+  }, [resolved.backdropSrc, resolved.backdropKey, resolved.performanceMode]);
 
   if (!resolved.enabled) {
     return null;
@@ -285,7 +321,9 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
     role
   );
   const shaderParams: LiquidGlassShaderParams = useMemo(() => ({
-    hasBackdrop: false,
+    hasBackdrop: Boolean(loadedBackdrop?.img),
+    backdropSource: loadedBackdrop?.img || null,
+    backdropKey: loadedBackdrop?.key || '',
     isLight: optical.isLight,
     cornerRadius: resolved.cornerRadius,
     shapeSmoothing: resolved.shapeSmoothing,
@@ -302,6 +340,8 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
     earY: resolved.earY || 0,
     scrimBoost,
   }), [
+    loadedBackdrop?.img,
+    loadedBackdrop?.key,
     optical.isLight,
     optical.blurPx,
     optical.tint[0],
@@ -352,7 +392,9 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
       <div className="mn-lg-stage">
         <GlassErrorBoundary fallback={backingEl}>
           {backingEl}
-          <WebGLSurfaceLayer shaderParams={shaderParams} onBackendChange={setBackend} />
+          {!resolved.paused && (
+            <WebGLSurfaceLayer shaderParams={shaderParams} onBackendChange={setBackend} />
+          )}
         </GlassErrorBoundary>
       </div>
     </div>

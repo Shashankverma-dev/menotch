@@ -15222,9 +15222,9 @@ void main() {
 
     vec3 glassTint = u_tint.rgb;
     float baseInterior = u_isLight == 1
-      ? clamp(u_tint.a * 0.92, 0.36, 0.78)
+      ? clamp(u_tint.a * 0.92, 0.36, 0.82)
       : clamp(u_tint.a * 0.62, 0.10, 0.56);
-    float interiorAlpha = clamp(mix(baseInterior, u_scrimBoost, step(0.01, u_scrimBoost)), 0.10, 0.88);
+    float interiorAlpha = clamp(mix(baseInterior, u_scrimBoost, step(0.01, u_scrimBoost)), 0.10, 0.92);
 
     // Subtle overhead optical skylight sheen strictly near upper curve (restrained so text contrast never washes out)
     float sheenScale = u_isLight == 1 ? 0.10 : mix(0.045, 0.024, step(0.01, u_scrimBoost));
@@ -15391,7 +15391,7 @@ void main() {
           premultipliedAlpha: true,
           antialias: true,
           powerPreference: "low-power",
-          preserveDrawingBuffer: true
+          preserveDrawingBuffer: false
         });
         if (!gl) return false;
         this.gl = gl;
@@ -15601,6 +15601,33 @@ void main() {
       gl.bindVertexArray(null);
       return true;
     }
+    releaseBackdropBuffers() {
+      const gl = this.gl;
+      if (!gl) return;
+      [this.bgFbo, this.hFbo, this.vFbo].forEach((f) => {
+        if (f) {
+          try {
+            gl.deleteFramebuffer(f.fbo);
+          } catch {
+          }
+          try {
+            gl.deleteTexture(f.tex);
+          } catch {
+          }
+        }
+      });
+      this.bgFbo = null;
+      this.hFbo = null;
+      this.vFbo = null;
+      if (this.externalBgTex) {
+        try {
+          gl.deleteTexture(this.externalBgTex);
+        } catch {
+        }
+        this.externalBgTex = null;
+      }
+      this.lastBgKey = "";
+    }
     dispose() {
       if (this.disposed) return;
       this.disposed = true;
@@ -15610,22 +15637,7 @@ void main() {
       }
       const gl = this.gl;
       if (gl) {
-        [this.bgFbo, this.hFbo, this.vFbo].forEach((f) => {
-          if (f) {
-            try {
-              gl.deleteFramebuffer(f.fbo);
-            } catch {
-            }
-            try {
-              gl.deleteTexture(f.tex);
-            } catch {
-            }
-          }
-        });
-        if (this.externalBgTex) try {
-          gl.deleteTexture(this.externalBgTex);
-        } catch {
-        }
+        this.releaseBackdropBuffers();
         if (this.fallbackTex) try {
           gl.deleteTexture(this.fallbackTex);
         } catch {
@@ -15909,7 +15921,8 @@ void main() {
       surfaceDensity: raw?.surfaceDensity === "expanded" || raw?.surfaceDensity === "banner" ? raw.surfaceDensity : "resting",
       backdropTone: raw?.backdropTone === "light" || raw?.backdropTone === "busy" ? raw.backdropTone : "dark",
       backdropLuma: typeof raw?.backdropLuma === "number" && Number.isFinite(raw.backdropLuma) ? clamp(raw.backdropLuma, 0, 1) : 0.25,
-      backdropVariance: typeof raw?.backdropVariance === "number" && Number.isFinite(raw.backdropVariance) ? clamp(raw.backdropVariance, 0, 1) : 0
+      backdropVariance: typeof raw?.backdropVariance === "number" && Number.isFinite(raw.backdropVariance) ? clamp(raw.backdropVariance, 0, 1) : 0,
+      paused: Boolean(raw?.paused)
     };
   }
 
@@ -15953,38 +15966,45 @@ void main() {
       return autoDim ? 0.36 : 0.26;
     }
     if (role === "popup") {
-      if (isLight) return bt === "light" ? 0.88 : 0.82;
+      if (isLight) return bt === "light" ? 0.92 : 0.88;
       if (bt === "light") {
-        if (resolved.finish === "clear") return 0.64;
-        if (resolved.finish === "tinted") return 0.78;
-        return 0.78;
+        if (resolved.finish === "clear") return 0.84;
+        if (resolved.finish === "tinted") return 0.9;
+        return 0.9;
       }
       if (bt === "busy") {
-        if (resolved.finish === "clear") return 0.6;
-        if (resolved.finish === "tinted") return 0.74;
-        return 0.74;
+        if (resolved.finish === "clear") return 0.82;
+        if (resolved.finish === "tinted") return 0.88;
+        return 0.88;
       }
-      if (resolved.finish === "clear") return 0.48;
-      if (resolved.finish === "tinted") return 0.62;
-      return 0.64;
+      if (resolved.finish === "clear") return 0.72;
+      if (resolved.finish === "tinted") return 0.84;
+      return 0.84;
     }
     const density = resolved.surfaceDensity || "resting";
+    const btBoost = bt === "light" ? 0.16 : bt === "busy" ? 0.1 : 0;
     if (isLight) {
-      return density === "expanded" ? 0.84 : density === "banner" ? 0.8 : 0.72;
+      const base2 = density === "expanded" ? 0.84 : density === "banner" ? 0.8 : 0.72;
+      return Math.min(0.92, base2 + btBoost * 0.5);
     }
     if (resolved.finish === "clear") {
-      if (!autoDim) return density === "expanded" ? 0.34 : 0.22;
-      return density === "expanded" ? 0.5 : density === "banner" ? 0.44 : 0.3;
+      const base2 = !autoDim ? density === "expanded" ? 0.34 : 0.22 : density === "expanded" ? 0.5 : density === "banner" ? 0.44 : 0.3;
+      return Math.min(0.76, base2 + btBoost);
     }
     if (resolved.finish === "tinted") {
-      return density === "expanded" ? 0.78 : density === "banner" ? 0.7 : 0.56;
+      const base2 = density === "expanded" ? 0.78 : density === "banner" ? 0.7 : 0.56;
+      return Math.min(0.88, base2 + btBoost * 0.75);
     }
-    if (!autoDim) return density === "expanded" ? 0.58 : density === "banner" ? 0.52 : 0.44;
-    return density === "expanded" ? 0.76 : density === "banner" ? 0.72 : 0.7;
+    if (!autoDim) {
+      const base2 = density === "expanded" ? 0.58 : density === "banner" ? 0.52 : 0.44;
+      return Math.min(0.84, base2 + btBoost * 0.75);
+    }
+    const base = density === "expanded" ? 0.76 : density === "banner" ? 0.72 : 0.7;
+    return Math.min(0.88, base + btBoost * 0.75);
   }
   function resolveTintTuple(resolved, role) {
     const isLight = resolved.overLight || resolved.finish === "pearl";
-    const darkFloor = role === "popup" ? 0.36 : 0.24;
+    const darkFloor = role === "popup" ? 0.56 : 0.24;
     const rgb = resolved.tintColor ? parseHexToTuple(resolved.tintColor) : null;
     if (rgb) {
       return [rgb[0], rgb[1], rgb[2], Math.min(0.86, Math.max(darkFloor, resolved.tintOpacity))];
@@ -16017,7 +16037,7 @@ void main() {
     const innerRim = isLight ? `rgba(255, 255, 255, ${Math.min(0.95, Math.max(0.72, borderAlpha)).toFixed(2)})` : `rgba(255, 255, 255, ${Math.min(0.34, Math.max(0.18, borderAlpha * 0.44)).toFixed(2)})`;
     const shadowAlpha = (resolved.shadowIntensity * (isLight ? 0.12 : 0.22)).toFixed(2);
     const shadowBlur = Math.round(8 + resolved.shadowIntensity * 12);
-    const bt = role === "taskbar" || role === "popup" ? resolved.backdropTone || "dark" : "dark";
+    const bt = resolved.backdropTone || "dark";
     const blurBoost = bt === "busy" ? 0.14 : bt === "light" ? 0.08 : 0;
     const blurPx = Math.round(6 + Math.min(0.7, resolved.blurAmount + blurBoost) * 28);
     return {
@@ -16115,6 +16135,9 @@ void main() {
       shaderParams.tintRgba[1],
       shaderParams.tintRgba[2],
       shaderParams.tintRgba[3],
+      shaderParams.hasBackdrop,
+      shaderParams.backdropKey,
+      shaderParams.backdropSource,
       shapeWidth,
       shapeHeight
     ]);
@@ -16129,6 +16152,29 @@ void main() {
   }) => {
     const resolved = (0, import_react.useMemo)(() => resolveLiquidGlassConfig(config, role), [config, role]);
     const [backend, setBackend] = (0, import_react.useState)("fallback");
+    const [loadedBackdrop, setLoadedBackdrop] = (0, import_react.useState)(null);
+    (0, import_react.useEffect)(() => {
+      const src = resolved.backdropSrc;
+      if (!src || resolved.performanceMode) {
+        setLoadedBackdrop(null);
+        return;
+      }
+      let cancelled = false;
+      const img = new Image();
+      img.decoding = "async";
+      img.onload = () => {
+        if (!cancelled) {
+          setLoadedBackdrop({ img, key: resolved.backdropKey || src.slice(0, 64) });
+        }
+      };
+      img.onerror = () => {
+        if (!cancelled) setLoadedBackdrop(null);
+      };
+      img.src = src;
+      return () => {
+        cancelled = true;
+      };
+    }, [resolved.backdropSrc, resolved.backdropKey, resolved.performanceMode]);
     if (!resolved.enabled) {
       return null;
     }
@@ -16138,7 +16184,9 @@ void main() {
       role
     );
     const shaderParams = (0, import_react.useMemo)(() => ({
-      hasBackdrop: false,
+      hasBackdrop: Boolean(loadedBackdrop?.img),
+      backdropSource: loadedBackdrop?.img || null,
+      backdropKey: loadedBackdrop?.key || "",
       isLight: optical.isLight,
       cornerRadius: resolved.cornerRadius,
       shapeSmoothing: resolved.shapeSmoothing,
@@ -16155,6 +16203,8 @@ void main() {
       earY: resolved.earY || 0,
       scrimBoost
     }), [
+      loadedBackdrop?.img,
+      loadedBackdrop?.key,
       optical.isLight,
       optical.blurPx,
       optical.tint[0],
@@ -16203,7 +16253,7 @@ void main() {
         },
         children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mn-lg-stage", children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(GlassErrorBoundary, { fallback: backingEl, children: [
           backingEl,
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WebGLSurfaceLayer, { shaderParams, onBackendChange: setBackend })
+          !resolved.paused && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WebGLSurfaceLayer, { shaderParams, onBackendChange: setBackend })
         ] }) })
       }
     );
@@ -16339,7 +16389,10 @@ void main() {
       r.earY || 0,
       r.autoDimming ? 1 : 0,
       r.surfaceDensity || "resting",
-      r.backdropTone || "dark"
+      r.backdropTone || "dark",
+      r.backdropKey || "",
+      r.backdropSrc ? 1 : 0,
+      r.paused ? 1 : 0
     ].join("|");
   }
   function mountSurface(mountEl, initialConfig, options = {}) {

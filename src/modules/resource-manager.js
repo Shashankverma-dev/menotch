@@ -13,8 +13,9 @@ class NotchPixelResourceManager {
 
     // NotchPixel exact timing constants
     this.SOFT_IDLE_SECONDS = 5.0;       // NotchPixel: _trimSoon latch after 5s of quiet
-    this.DEEP_IDLE_SECONDS = 120.0;     // NotchPixel: EmptyWorkingSet every 120s (2 min) of quiet
-    this.MAINTENANCE_SECONDS = 600.0;   // NotchPixel: Full GC + working set trim every 10 min
+    this.DEEP_IDLE_SECONDS = 120.0;     // NotchPixel: Gentle cache trim every 120s of quiet
+    this.MAINTENANCE_SECONDS = 600.0;   // Threshold-gated cache maintenance every 10 min
+    this.MEMORY_THRESHOLD_KB = 450 * 1024; // Only clear Chromium HTTP cache when process tree >= 450 MB working set
 
     this._quietSince = Date.now();
     this._lastTrimAt = 0;
@@ -132,15 +133,51 @@ class NotchPixelResourceManager {
     }
   }
 
-  // Safe memory cleanup: invoke V8 GC, notify renderer to release cached assets, and clear HTTP cache on deep maintenance
-  // Never calls EmptyWorkingSet which causes Windows page fault freezes
+  getMemoryReport() {
+    let totalWorkingSetKB = 0;
+    let totalPrivateKB = 0;
+    let processCount = 0;
+    const byType = {};
+    if (this.app && typeof this.app.getAppMetrics === 'function') {
+      try {
+        const metrics = this.app.getAppMetrics() || [];
+        processCount = metrics.length;
+        for (const m of metrics) {
+          const ws = Number(m?.memory?.workingSetSize || 0);
+          const priv = Number(m?.memory?.privateBytes || 0);
+          totalWorkingSetKB += ws;
+          totalPrivateKB += priv;
+          const t = String(m?.type || 'Unknown');
+          byType[t] = (byType[t] || 0) + ws;
+        }
+      } catch (_) {}
+    }
+    return {
+      processCount,
+      totalWorkingSetKB,
+      totalWorkingSetMB: Math.round((totalWorkingSetKB / 1024) * 10) / 10,
+      totalPrivateKB,
+      totalPrivateMB: Math.round((totalPrivateKB / 1024) * 10) / 10,
+      thresholdMB: Math.round(this.MEMORY_THRESHOLD_KB / 1024),
+      overThreshold: totalWorkingSetKB >= this.MEMORY_THRESHOLD_KB,
+      byType
+    };
+  }
+
+  // Event/threshold-driven memory cleanup: notify renderers & taskbar manager to prune bounded caches;
+  // only clears Chromium HTTP cache when memory exceeds threshold (no blind periodic global.gc()).
   trimAllProcesses(clearHttpCache = false) {
-    // 1. V8 garbage collection
-    if (global.gc) {
-      try { global.gc(); } catch (_) { }
+    const report = this.getMemoryReport();
+    const shouldClearHttp = Boolean(clearHttpCache) && (report.processCount === 0 || report.overThreshold);
+
+    // 1. Prune bounded taskbar & icon caches cleanly
+    if (this.taskbarManager && typeof this.taskbarManager.pruneCaches === 'function') {
+      try {
+        this.taskbarManager.pruneCaches(report.overThreshold ? 'threshold' : 'idle-trim');
+      } catch (_) {}
     }
 
-    // 2. Instruct renderer to drop unused cached canvas/DOM nodes
+    // 2. Instruct main renderer to drop unused cached canvas/DOM nodes
     const win = this.getMainWindow();
     if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
       try {
@@ -148,8 +185,8 @@ class NotchPixelResourceManager {
       } catch (_) { }
     }
 
-    // 3. Periodic Chromium HTTP/image cache flush prevents long-session RAM growth
-    if (clearHttpCache) {
+    // 3. Threshold-gated Chromium HTTP/image cache flush prevents long-session RAM spikes without thrashing
+    if (shouldClearHttp) {
       try {
         const { session } = require('electron');
         if (session && session.defaultSession && typeof session.defaultSession.clearCache === 'function') {
@@ -157,6 +194,7 @@ class NotchPixelResourceManager {
         }
       } catch (_) { }
     }
+    return report;
   }
 
   _collectAllPids() {
@@ -180,16 +218,25 @@ class NotchPixelResourceManager {
       } catch (_) { }
     }
 
-    if (this.mediaController && this.mediaController.pid) {
-      this._allPids.add(this.mediaController.pid);
+    const mcPid = this.mediaController ? (this.mediaController.pid || this.mediaController.child?.pid) : null;
+    if (mcPid) {
+      this._allPids.add(mcPid);
     }
 
-    const tbWin = this.taskbarManager ? this.taskbarManager.window : null;
-    if (tbWin && !tbWin.isDestroyed() && tbWin.webContents && !tbWin.webContents.isDestroyed()) {
-      try {
-        const tbPid = tbWin.webContents.getOSProcessId();
-        if (tbPid) this._allPids.add(tbPid);
-      } catch (_) { }
+    const collectWindowMap = (winMap) => {
+      if (!winMap || typeof winMap.values !== 'function') return;
+      for (const w of winMap.values()) {
+        if (w && !w.isDestroyed() && w.webContents && !w.webContents.isDestroyed()) {
+          try {
+            const p = w.webContents.getOSProcessId();
+            if (p) this._allPids.add(p);
+          } catch (_) {}
+        }
+      }
+    };
+    if (this.taskbarManager) {
+      collectWindowMap(this.taskbarManager.windows);
+      collectWindowMap(this.taskbarManager.popupWindows);
     }
   }
 

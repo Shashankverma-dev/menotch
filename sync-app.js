@@ -1,6 +1,40 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+
+function sha256File(filePath) {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+function collectRelFiles(rootDir, curDir = rootDir, out = []) {
+  for (const ent of fs.readdirSync(curDir, { withFileTypes: true })) {
+    const full = path.join(curDir, ent.name);
+    if (ent.isDirectory()) collectRelFiles(rootDir, full, out);
+    else if (ent.isFile()) out.push(path.relative(rootDir, full));
+  }
+  return out;
+}
+
+function verifyDirSha256(srcRoot, dstRoot, label) {
+  const relFiles = collectRelFiles(srcRoot);
+  const mismatches = [];
+  for (const rel of relFiles) {
+    const s = path.join(srcRoot, rel);
+    const d = path.join(dstRoot, rel);
+    if (!fs.existsSync(d)) {
+      mismatches.push(`missing:${rel}`);
+      continue;
+    }
+    if (sha256File(s) !== sha256File(d)) {
+      mismatches.push(`hash_mismatch:${rel}`);
+    }
+  }
+  if (mismatches.length > 0) {
+    throw new Error(`[sync-app] SHA-256 verification failed for ${label}: ${mismatches.slice(0, 8).join(', ')}`);
+  }
+  console.log(`[sync-app] SHA-256 parity verified (${relFiles.length} files) for ${label}`);
+}
 
 execFileSync(process.execPath, [path.join(__dirname, 'scripts', 'build-glass.js')], { stdio: 'inherit' });
 
@@ -12,13 +46,13 @@ const appDataDir = path.join(localAppData, 'Programs', 'MeNotch', 'resources', '
 console.log('Copying src to dist win-unpacked...');
 if (fs.existsSync(path.dirname(distDir))) {
   fs.cpSync(srcDir, distDir, { recursive: true, force: true });
-  console.log('Dist sync complete!');
+  verifyDirSha256(srcDir, distDir, 'dist/win-unpacked');
 }
 
 console.log('Copying src to LocalAppData MeNotch...');
 if (fs.existsSync(path.dirname(appDataDir))) {
   fs.cpSync(srcDir, appDataDir, { recursive: true, force: true });
-  console.log('LocalAppData sync complete!');
+  verifyDirSha256(srcDir, appDataDir, 'LocalAppData/Programs/MeNotch');
 }
 
 console.log('Sync finished successfully.');

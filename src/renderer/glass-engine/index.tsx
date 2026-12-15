@@ -47,6 +47,9 @@ function configSignature(cfg: Partial<LiquidGlassSurfaceConfig>, role: string): 
     r.autoDimming ? 1 : 0,
     r.surfaceDensity || 'resting',
     r.backdropTone || 'dark',
+    r.backdropKey || '',
+    r.backdropSrc ? 1 : 0,
+    r.paused ? 1 : 0,
   ].join('|');
 }
 

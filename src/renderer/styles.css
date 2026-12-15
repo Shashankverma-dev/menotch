@@ -478,6 +478,47 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"],
   border-radius: 0 !important;
 }
 
+/* Adaptive Liquid Glass foreground legibility over light & busy backdrops */
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass {
+  color: #f8fafc;
+}
+
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .apple-card,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .apple-card,
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .vcard,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .vcard {
+  background: rgba(15, 20, 33, 0.34) !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .notif-sender,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .notif-sender,
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .notif-msg,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .notif-msg,
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .track-title,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .track-title,
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .track-artist,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .track-artist,
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .pill-msg-part-1,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .pill-msg-part-1,
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .pill-msg-part-2,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .pill-msg-part-2 {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .track-artist,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .track-artist,
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .notif-msg,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .notif-msg {
+  color: rgba(241, 245, 249, 0.88) !important;
+}
+
+body[data-backdrop-tone="light"] .notch-container.has-rdev-glass .notch-dock,
+body[data-backdrop-tone="busy"] .notch-container.has-rdev-glass .notch-dock {
+  border-top-color: rgba(255, 255, 255, 0.14) !important;
+}
+
 .notch-container.has-rdev-glass.style-island #notchGlassHost {
   overflow: hidden;
   border-radius: inherit !important;

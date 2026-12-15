@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MeNotch Desktop Widget</title>
+  <link rel="stylesheet" href="glass-tokens.css">
+  <link rel="stylesheet" href="widgets.css">
+</head>
+<body class="widget-body" data-backdrop-tone="dark">
+  <div class="dw-card hidden" id="dwClockCard" data-kind="clock" role="region" aria-label="Date and Analog Clock">
+    <div class="dw-clock-left">
+      <div class="dw-day" id="dwClockDay">Tue</div>
+      <div class="dw-date-num" id="dwClockNum">15</div>
+      <div class="dw-month" id="dwClockMonth">Dec</div>
+    </div>
+    <div class="dw-clock-dial" aria-hidden="true">
+      <svg class="dw-analog-svg" id="dwAnalogSvg" viewBox="0 0 100 100">
+        <circle cx="50" cy="50" r="45" class="dw-dial-ring"/>
+        <g id="dwDialTicks"></g>
+        <line id="dwHandHour" x1="50" y1="50" x2="50" y2="26" class="dw-hand-hour"/>
+        <line id="dwHandMin" x1="50" y1="50" x2="50" y2="18" class="dw-hand-min"/>
+        <line id="dwHandSec" x1="50" y1="54" x2="50" y2="14" class="dw-hand-sec"/>
+        <circle cx="50" cy="50" r="2.6" class="dw-hand-cap"/>
+      </svg>
+    </div>
+  </div>
+
+  <div class="dw-card hidden" id="dwWeatherCard" data-kind="weather" role="region" aria-label="Local Weather">
+    <div class="dw-weather-loc">
+      <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>
+      <span id="dwWeatherLocText">Locating…</span>
+    </div>
+    <div class="dw-weather-mid">
+      <div class="dw-weather-temp" id="dwWeatherTemp">--°</div>
+      <div class="dw-weather-icon" id="dwWeatherIcon" aria-hidden="true"></div>
+    </div>
+    <div class="dw-weather-foot">
+      <span class="dw-weather-cond" id="dwWeatherCond">Loading weather</span>
+      <span class="dw-weather-hl" id="dwWeatherHL"></span>
+    </div>
+  </div>
+
+  <div class="dw-card hidden" id="dwCalendarCard" data-kind="calendar" role="region" aria-label="Today Agenda">
+    <div class="dw-cal-head">
+      <div class="dw-cal-title-wrap">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="3"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+        <span class="dw-cal-heading">Today</span>
+      </div>
+      <button type="button" class="dw-cal-add-btn" id="dwCalAddBtn" title="Add event" aria-label="Add agenda item">+</button>
+    </div>
+    <form class="dw-cal-form hidden" id="dwCalForm">
+      <input type="text" class="dw-cal-input" id="dwCalInputTitle" placeholder="Event title" maxlength="48" autocomplete="off" />
+      <div class="dw-cal-form-row">
+        <input type="time" class="dw-cal-input is-time" id="dwCalInputTime" value="18:00" />
+        <button type="submit" class="dw-cal-save">Add</button>
+        <button type="button" class="dw-cal-cancel" id="dwCalCancelBtn">Cancel</button>
+      </div>
+    </form>
+    <div class="dw-cal-list" id="dwCalList">
+      <div class="dw-cal-empty">No upcoming events today</div>
+    </div>
+  </div>
+
+  <div class="dw-ctx-menu hidden" id="dwCtxMenu" role="menu">
+    <button type="button" id="dwCtxHide">Hide this widget</button>
+    <button type="button" id="dwCtxReset">Reset positions</button>
+    <button type="button" id="dwCtxSettings">Widget settings…</button>
+  </div>
+
+  <script src="widgets.js"></script>
+</body>
+</html>

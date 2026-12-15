@@ -809,6 +809,9 @@ document.addEventListener('DOMContentLoaded', async () => {
           return;
         }
         lastAnimFrames++;
+        if (lastAnimFrames === 1 && (now - transitionState.startTs) > 35) {
+          transitionState.startTs = now;
+        }
         const rawT = Math.min(1, Math.max(0, (now - transitionState.startTs) / transitionState.durationMs));
         // Smooth, controlled cubic ease-out (zero overshoot bounce)
         const eased = 1 - Math.pow(1 - rawT, 3);
@@ -1382,6 +1385,22 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  let liveNotchBackdropTone = { tone: 'dark', luma: 0.25, variance: 0 };
+  if (window.notch?.onBackdropToneUpdated) {
+    window.notch.onBackdropToneUpdated((bt) => {
+      if (!bt || typeof bt.tone !== 'string') return;
+      const next = {
+        tone: bt.tone === 'light' || bt.tone === 'busy' ? bt.tone : 'dark',
+        luma: Number.isFinite(Number(bt.luma)) ? Number(bt.luma) : 0.25,
+        variance: Number.isFinite(Number(bt.variance)) ? Number(bt.variance) : 0
+      };
+      if (next.tone === liveNotchBackdropTone.tone && Math.abs(next.luma - liveNotchBackdropTone.luma) < 0.05) return;
+      liveNotchBackdropTone = next;
+      if (document.body) document.body.dataset.backdropTone = next.tone;
+      if (activeSettings) syncNotchGlassEngine(activeSettings);
+    });
+  }
+
   let lastNotchGlassSig = '';
   function syncNotchGlassEngine(settings) {
     const api = window.MeNotchGlass;
@@ -1400,7 +1419,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     const isBannerActive = Boolean(!isExpanded && currentNotchMode && currentNotchMode !== 'resting' && currentNotchMode !== 'pet');
     const surfaceDensity = isExpanded ? 'expanded' : (isBannerActive ? 'banner' : 'resting');
     const autoDimming = nlg.autoDimming !== false;
-    const sig = JSON.stringify({ glassActive, effectiveCr, isIslandStyle, isTopFlush, earX, earY, isExpanded, surfaceDensity, autoDimming, nlg });
+    const sig = JSON.stringify({
+      glassActive, effectiveCr, isIslandStyle, isTopFlush, earX, earY, isExpanded,
+      surfaceDensity, autoDimming, nlg,
+      backdropTone: liveNotchBackdropTone.tone,
+      backdropLuma: Math.round(liveNotchBackdropTone.luma * 20) / 20
+    });
     if (sig === lastNotchGlassSig) return;
     lastNotchGlassSig = sig;
 
@@ -1417,7 +1441,10 @@ document.addEventListener('DOMContentLoaded', async () => {
       earX,
       earY,
       autoDimming,
-      surfaceDensity
+      surfaceDensity,
+      backdropTone: liveNotchBackdropTone.tone,
+      backdropLuma: liveNotchBackdropTone.luma,
+      backdropVariance: liveNotchBackdropTone.variance
     };
     if (!notchGlassHandle && glassActive) {
       notchGlassHandle = api.mountSurface(notchGlassHostEl, effectiveCfg, { role: 'notch' });

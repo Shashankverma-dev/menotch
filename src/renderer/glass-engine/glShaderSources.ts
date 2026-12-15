@@ -525,9 +525,9 @@ void main() {
 
     vec3 glassTint = u_tint.rgb;
     float baseInterior = u_isLight == 1
-      ? clamp(u_tint.a * 0.92, 0.36, 0.78)
+      ? clamp(u_tint.a * 0.92, 0.36, 0.82)
       : clamp(u_tint.a * 0.62, 0.10, 0.56);
-    float interiorAlpha = clamp(mix(baseInterior, u_scrimBoost, step(0.01, u_scrimBoost)), 0.10, 0.88);
+    float interiorAlpha = clamp(mix(baseInterior, u_scrimBoost, step(0.01, u_scrimBoost)), 0.10, 0.92);
 
     // Subtle overhead optical skylight sheen strictly near upper curve (restrained so text contrast never washes out)
     float sheenScale = u_isLight == 1 ? 0.10 : mix(0.045, 0.024, step(0.01, u_scrimBoost));

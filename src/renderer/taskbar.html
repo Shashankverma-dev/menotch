@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>MeNotch Custom Taskbar Dock</title>
   <link rel="stylesheet" href="bundles/glass-host.css">
+  <link rel="stylesheet" href="glass-tokens.css">
   <link rel="stylesheet" href="taskbar.css">
 </head>
 <body class="taskbar-body">
@@ -79,6 +80,24 @@
           </svg>
         </button>
 
+        <!-- Tahoe top-menu actions: visually menu-like, with real shell actions. -->
+        <nav class="tb-tahoe-menu" id="tbTahoeMenu" aria-label="MeNotch menu bar">
+          <button class="tb-tahoe-menu-item tb-tahoe-menu-brand" id="tbTahoeMenuApp" type="button">
+            <svg class="tb-tahoe-brand-mark" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2.2" fill="currentColor" opacity="0.95"/>
+              <rect x="13" y="2.5" width="8.5" height="8.5" rx="2.2" fill="currentColor" opacity="0.82"/>
+              <rect x="2.5" y="13" width="8.5" height="8.5" rx="2.2" fill="currentColor" opacity="0.82"/>
+              <rect x="13" y="13" width="8.5" height="8.5" rx="2.2" fill="currentColor" opacity="0.95"/>
+            </svg>
+            <span>MeNotch</span>
+          </button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuFile" type="button">File</button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuEdit" type="button">Edit</button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuView" type="button">View</button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuWindow" type="button">Window</button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuHelp" type="button">Help</button>
+        </nav>
+
         <!-- Widgets Button (Win + W) -->
         <button class="tb-item tb-widgets-btn hidden" id="tbBtnWidgets" data-tooltip="Widgets" data-shortcut="Win + W" aria-label="Windows Widgets">
           <svg class="tb-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
@@ -126,11 +145,63 @@
           </svg>
           <span class="tb-overflow-count" id="tbOverflowCount">0</span>
         </button>
+        <div class="tb-mac-separator hidden" id="tbMacRecentSep" aria-hidden="true"></div>
+        <div class="tb-mac-recent-apps hidden" id="tbRecentApps" role="toolbar" aria-label="Recent applications"></div>
+        <div class="tb-mac-separator hidden" id="tbMacTrashSep" aria-hidden="true"></div>
+        <button class="tb-app-btn tb-mac-trash-btn hidden" id="tbBtnTrash" data-tooltip="Recycle Bin" aria-label="Recycle Bin">
+          <div class="tb-app-visual">
+            <div class="tb-app-icon" id="tbTrashIconWrap">
+              <svg width="26" height="26" viewBox="0 0 32 32" fill="none">
+                <rect x="7" y="9" width="18" height="19" rx="4" fill="rgba(226,232,240,0.22)" stroke="rgba(255,255,255,0.65)" stroke-width="1.5"/>
+                <path d="M5.5 9H26.5" stroke="rgba(255,255,255,0.85)" stroke-width="1.8" stroke-linecap="round"/>
+                <path d="M12.5 9V6.5C12.5 5.67 13.17 5 14 5H18C18.83 5 19.5 5.67 19.5 6.5V9" stroke="rgba(255,255,255,0.85)" stroke-width="1.5"/>
+                <line x1="12" y1="13.5" x2="12" y2="23.5" stroke="rgba(255,255,255,0.55)" stroke-width="1.4" stroke-linecap="round"/>
+                <line x1="16" y1="13.5" x2="16" y2="23.5" stroke="rgba(255,255,255,0.55)" stroke-width="1.4" stroke-linecap="round"/>
+                <line x1="20" y1="13.5" x2="20" y2="23.5" stroke="rgba(255,255,255,0.55)" stroke-width="1.4" stroke-linecap="round"/>
+              </svg>
+            </div>
+            <div class="tb-app-badge hidden" id="tbTrashCountBadge">0</div>
+          </div>
+          <div class="tb-app-indicator"></div>
+        </button>
       </div>
       </div>
 
       <!-- Divider between Apps and Widgets/Tray (Hidden in .look-islands) -->
       <div class="tb-divider" id="tbDividerTray"></div>
+
+      <!-- =====================================================================
+           MERGED CENTER ACTIVITY BAY (Replaces standalone hanging notch in Mac Mode)
+           ===================================================================== -->
+      <div class="tb-mac-activity-bay hidden" id="tbMacActivityBay" role="region" aria-label="Now Playing and Live Activity">
+        <button type="button" class="tb-mac-act-trigger" id="tbMacActTrigger" title="Open Activity Details">
+          <div class="tb-mac-act-art-wrap" id="tbMacActArtWrap">
+            <img class="tb-mac-act-art hidden" id="tbMacActArtImg" src="" alt="" />
+            <span class="tb-mac-act-art-fallback" id="tbMacActArtFallback">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+            </span>
+          </div>
+          <div class="tb-mac-act-text">
+            <span class="tb-mac-act-title" id="tbMacActTitle"></span>
+            <span class="tb-mac-act-sub" id="tbMacActSub"></span>
+          </div>
+          <div class="tb-mac-act-progress hidden" id="tbMacActProgressWrap"><div class="tb-mac-act-progress-fill" id="tbMacActProgressFill"></div></div>
+          <div class="tb-mac-act-wave" id="tbMacActWave" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+        </button>
+        <div class="tb-mac-act-controls" id="tbMacActControls">
+          <button type="button" class="tb-mac-act-ctrl" id="tbMacActPrev" title="Previous track" aria-label="Previous track">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="4" y="5" width="2.4" height="14" rx="1"/></svg>
+          </button>
+          <button type="button" class="tb-mac-act-ctrl is-play" id="tbMacActPlay" title="Play / Pause" aria-label="Play or Pause">
+            <svg id="tbMacActPlaySvg" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          </button>
+          <button type="button" class="tb-mac-act-ctrl" id="tbMacActNext" title="Next track" aria-label="Next track">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="17.6" y="5" width="2.4" height="14" rx="1"/></svg>
+          </button>
+        </div>
+      </div>
 
       <!-- =====================================================================
            ISLAND 3: Live Widgets & System Tray (Right Island)
@@ -190,6 +261,13 @@
 
         <!-- System Tray Group -->
         <div class="taskbar-group taskbar-tray-group" id="taskbarTrayGroup">
+          <!-- Mac-Mode Quick Search & Window Switcher Controls -->
+          <button type="button" class="tb-tray-btn tb-mac-tray-btn hidden" id="tbBtnMacSearch" data-tooltip="Search (Spotlight)" aria-label="Search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+          </button>
+          <button type="button" class="tb-tray-btn tb-mac-tray-btn hidden" id="tbBtnMacTaskView" data-tooltip="Window Management (Win + Tab)" aria-label="Windows and Desktops">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="11" height="14" rx="2.5"/><rect x="10" y="5" width="11" height="14" rx="2.5" opacity="0.6"/></svg>
+          </button>
           <!-- Overflow Chevron (Ref 2 & 4: ^) -->
           <button class="tb-tray-btn tb-chevron-btn" id="tbBtnChevron" data-tooltip="Show hidden icons">
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
@@ -243,11 +321,26 @@
             </svg>
           </div>
 
+          <!-- Mac Bluetooth Quick Trigger (Hidden outside Mac Mode) -->
+          <button type="button" class="tb-tray-btn tb-mac-bt-btn hidden" id="tbBtnMacBt" data-tooltip="Bluetooth" aria-label="Bluetooth">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
+          </button>
+
           <!-- Speaker Volume (Ref 1, 2, 4) -->
           <button class="tb-tray-btn tb-volume-btn" id="tbBtnVolume" data-tooltip="Speakers: 70%">
             <svg id="tbVolumeSvg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
               <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            </svg>
+          </button>
+
+          <!-- Mac Style Control Center Toggle (Hidden outside Mac Mode) -->
+          <button type="button" class="tb-tray-btn tb-mac-cc-btn hidden" id="tbBtnMacControlCenter" data-tooltip="Control Center" aria-label="Control Center">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <rect x="2.5" y="4" width="19" height="7" rx="3.5"/>
+              <circle cx="8" cy="7.5" r="2" fill="currentColor" stroke="none"/>
+              <rect x="2.5" y="13" width="19" height="7" rx="3.5"/>
+              <circle cx="16" cy="16.5" r="2" fill="currentColor" stroke="none"/>
             </svg>
           </button>
 
@@ -306,6 +399,9 @@
     </div>
   </div>
 
+  <!-- macOS-style top menu. Content is populated only when an actual action is available. -->
+  <div class="tb-mac-menu hidden" id="tbMacMenu" role="menu" aria-label="MeNotch menu"></div>
+
   <!-- System Tray Item Context Menu -->
   <div class="tb-context-menu hidden" id="tbTrayContextMenu">
     <div class="tb-ctx-header" id="tbTrayCtxTitle">Tray App</div>
@@ -322,6 +418,20 @@
     <button class="tb-ctx-item tb-ctx-close" id="tbTrayCtxQuit">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       <span style="color:#ef4444;">Quit tray app</span>
+    </button>
+  </div>
+
+  <!-- Recycle Bin (Trash) Context Menu -->
+  <div class="tb-context-menu hidden" id="tbTrashContextMenu">
+    <div class="tb-ctx-header" id="tbTrashCtxTitle">Recycle Bin</div>
+    <div class="tb-ctx-divider"></div>
+    <button class="tb-ctx-item" id="tbTrashCtxOpen">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+      <span>Open Recycle Bin</span>
+    </button>
+    <button class="tb-ctx-item tb-ctx-close" id="tbTrashCtxEmpty">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ef4444" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+      <span style="color:#ef4444;">Empty Recycle Bin</span>
     </button>
   </div>
 
@@ -385,6 +495,14 @@
         <span class="tb-style-desc">Full-width edge-to-edge dark acrylic bar</span>
       </div>
       <div class="tb-style-check hidden" id="tbStyleCheckWin11">✓</div>
+    </button>
+    <button class="tb-style-card" id="tbStyleMacTahoeDock" data-theme="liquid-glass" data-style="macos-tahoe-dock">
+      <div class="tb-style-preview tb-style-preview-liquid"></div>
+      <div class="tb-style-card-info">
+        <span class="tb-style-name">macOS Tahoe Desktop</span>
+        <span class="tb-style-desc">Slim top menu bar with a separate bottom app Dock</span>
+      </div>
+      <div class="tb-style-check hidden" id="tbStyleCheckMacTahoe">✓</div>
     </button>
     <div class="tb-ctx-separator"></div>
     <button class="tb-ctx-item" id="tbStyleOpenSettings">
@@ -688,6 +806,33 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
           </div>
           <span class="tb-cc-mini-label">Location</span>
+        </button>
+
+        <div class="tb-qs-card tb-cc-mini-tile tb-mac-only-tile" id="tbQsDarkModeCard">
+          <button class="tb-qs-card-toggle tb-cc-mini-btn" id="tbQsDarkModeToggle" title="Toggle Windows Dark Mode">
+            <div class="tb-qs-card-icon">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" opacity="0.75"/></svg>
+            </div>
+            <span class="tb-cc-mini-label">Dark Mode</span>
+            <span class="tb-qs-card-status tb-cc-mini-status" id="tbQsDarkModeStatus">On</span>
+          </button>
+        </div>
+
+        <div class="tb-qs-card tb-cc-mini-tile tb-mac-only-tile" id="tbQsBatterySaverCard">
+          <button class="tb-qs-card-toggle tb-cc-mini-btn" id="tbQsBatterySaverToggle" title="Toggle Battery Saver Power Mode">
+            <div class="tb-qs-card-icon">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/><path d="M8 12h4" stroke-width="2.2"/></svg>
+            </div>
+            <span class="tb-cc-mini-label">Battery Saver</span>
+            <span class="tb-qs-card-status tb-cc-mini-status" id="tbQsBatterySaverStatus">Off</span>
+          </button>
+        </div>
+
+        <button type="button" class="tb-qs-util-btn tb-cc-mini-btn tb-mac-only-tile" id="tbQsMacTileSettings" title="Open Windows Settings">
+          <div class="tb-qs-card-icon">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          </div>
+          <span class="tb-cc-mini-label">Settings</span>
         </button>
       </div>
 
@@ -1032,10 +1177,64 @@
     </div>
   </div>
 
+  <!-- Integrated Taskbar Search Flyout -->
+  <div class="tb-search-flyout hidden" id="tbSearchFlyout" role="dialog" aria-label="Taskbar Search">
+    <div class="tb-search-input-row">
+      <svg class="tb-search-glyph" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7.5"/>
+        <line x1="16.5" y1="16.5" x2="21" y2="21"/>
+      </svg>
+      <input type="text" class="tb-search-input" id="tbSearchInput" placeholder="Search apps, files, and Windows settings..." autocomplete="off" spellcheck="false" />
+      <button class="tb-search-clear hidden" id="tbSearchClear" type="button" title="Clear search" aria-label="Clear search">
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3.5" y1="3.5" x2="12.5" y2="12.5"/><line x1="12.5" y1="3.5" x2="3.5" y2="12.5"/></svg>
+      </button>
+    </div>
+    <div class="tb-search-tabs" id="tbSearchTabs">
+      <button class="tb-search-tab active" data-cat="all" type="button">All</button>
+      <button class="tb-search-tab" data-cat="apps" type="button">Apps</button>
+      <button class="tb-search-tab" data-cat="files" type="button">Files</button>
+      <button class="tb-search-tab" data-cat="settings" type="button">Settings</button>
+    </div>
+    <div class="tb-search-results" id="tbSearchResults" role="listbox"></div>
+    <div class="tb-search-footer">
+      <span>Enter to open · ↑↓ to navigate · Esc to close</span>
+    </div>
+  </div>
+
   <!-- Fluent Acrylic Quick Tooltip -->
   <div class="tb-fluent-tooltip hidden" id="tbTooltip" role="tooltip">
     <span class="tb-tooltip-label" id="tbTooltipLabel">Start</span>
     <span class="tb-tooltip-kbd hidden" id="tbTooltipKbd">Win</span>
+  </div>
+
+  <!-- Anchored Mac Expanded Activity Flyout (Opened from Top Bar Integrated Center) -->
+  <div class="tb-mac-activity-flyout hidden" id="tbMacActivityFlyout" role="dialog" aria-label="Activity and Media Details">
+    <div class="mn-lg-mount" id="tbMacActivityGlassHost"></div>
+    <div class="tb-mac-af-media" id="tbMacAfMedia">
+      <div class="tb-mac-af-art" id="tbMacAfArtBox">
+        <img class="tb-mac-af-art-img hidden" id="tbMacAfArtImg" src="" alt="" />
+        <svg class="tb-mac-af-art-fb" id="tbMacAfArtFb" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+      </div>
+      <div class="tb-mac-af-info">
+        <div class="tb-mac-af-title" id="tbMacAfTitle">No active media</div>
+        <div class="tb-mac-af-artist" id="tbMacAfArtist">Windows Media Session</div>
+      </div>
+      <div class="tb-mac-af-btns">
+        <button type="button" class="tb-cc-media-btn" id="tbMacAfPrev" title="Previous track"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5" stroke="currentColor" stroke-width="2.2"/></svg></button>
+        <button type="button" class="tb-cc-media-btn is-play" id="tbMacAfPlay" title="Play / Pause"><svg id="tbMacAfPlaySvg" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg></button>
+        <button type="button" class="tb-cc-media-btn" id="tbMacAfNext" title="Next track"><svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19" stroke="currentColor" stroke-width="2.2"/></svg></button>
+      </div>
+    </div>
+    <div class="tb-mac-af-seek-row">
+      <span class="tb-cc-media-time" id="tbMacAfCur">0:00</span>
+      <input type="range" class="tb-cc-media-seek" id="tbMacAfSeek" min="0" max="100" value="0" />
+      <span class="tb-cc-media-time" id="tbMacAfDur">0:00</span>
+    </div>
+    <div class="tb-mac-af-extra hidden" id="tbMacAfExtra"></div>
+    <div class="tb-mac-af-actions">
+      <button type="button" class="tb-qs-more-btn" id="tbMacAfOpenNotif">Notifications</button>
+      <button type="button" class="tb-qs-more-btn" id="tbMacAfOpenSettings">MeNotch Settings</button>
+    </div>
   </div>
 
   <script src="bundles/glass-runtime.js"></script>

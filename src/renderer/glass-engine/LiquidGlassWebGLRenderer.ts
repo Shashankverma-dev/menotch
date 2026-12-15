@@ -185,7 +185,7 @@ export class LiquidGlassWebGLRenderer {
         premultipliedAlpha: true,
         antialias: true,
         powerPreference: 'low-power',
-        preserveDrawingBuffer: true,
+        preserveDrawingBuffer: false,
       });
       if (!gl) return false;
       this.gl = gl;
@@ -432,6 +432,25 @@ export class LiquidGlassWebGLRenderer {
     return true;
   }
 
+  public releaseBackdropBuffers(): void {
+    const gl = this.gl;
+    if (!gl) return;
+    [this.bgFbo, this.hFbo, this.vFbo].forEach((f) => {
+      if (f) {
+        try { gl.deleteFramebuffer(f.fbo); } catch {}
+        try { gl.deleteTexture(f.tex); } catch {}
+      }
+    });
+    this.bgFbo = null;
+    this.hFbo = null;
+    this.vFbo = null;
+    if (this.externalBgTex) {
+      try { gl.deleteTexture(this.externalBgTex); } catch {}
+      this.externalBgTex = null;
+    }
+    this.lastBgKey = '';
+  }
+
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -442,13 +461,7 @@ export class LiquidGlassWebGLRenderer {
     }
     const gl = this.gl;
     if (gl) {
-      [this.bgFbo, this.hFbo, this.vFbo].forEach((f) => {
-        if (f) {
-          try { gl.deleteFramebuffer(f.fbo); } catch {}
-          try { gl.deleteTexture(f.tex); } catch {}
-        }
-      });
-      if (this.externalBgTex) try { gl.deleteTexture(this.externalBgTex); } catch {}
+      this.releaseBackdropBuffers();
       if (this.fallbackTex) try { gl.deleteTexture(this.fallbackTex); } catch {}
       [this.mainProg, this.bgProg, this.hBlurProg, this.vBlurProg].forEach((p) => {
         if (p) try { gl.deleteProgram(p.program); } catch {}

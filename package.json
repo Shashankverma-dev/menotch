@@ -9,7 +9,7 @@
     "build:glass": "node scripts/build-glass.js",
     "package": "node scripts/package-app.js",
     "build:installer": "node scripts/build-installer.js",
-    "test": "node scripts/test_recovery_regression.js"
+    "test:native-taskbar": "node scripts/test-native-taskbar-visibility-contract.js"
   },
   "keywords": [
     "dynamic-island",

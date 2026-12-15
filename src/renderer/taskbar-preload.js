@@ -73,6 +73,13 @@ contextBridge.exposeInMainWorld('taskbar', {
   openNotifications: () => ipcRenderer.invoke('taskbar:open-notifications'),
   toggleShowDesktop: () => ipcRenderer.invoke('taskbar:toggle-show-desktop'),
   openTaskManager: () => ipcRenderer.invoke('taskbar:open-task-manager'),
+  getRecycleBin: () => ipcRenderer.invoke('taskbar:get-recycle-bin'),
+  emptyRecycleBin: () => ipcRenderer.invoke('taskbar:empty-recycle-bin'),
+  onRecycleBinUpdated: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:recycle-bin-updated', handler);
+    return () => ipcRenderer.removeListener('taskbar:recycle-bin-updated', handler);
+  },
 
   onWindowsUpdated: (callback) => {
     const handler = (_event, data) => callback(data);
@@ -143,7 +150,26 @@ contextBridge.exposeInMainWorld('taskbar', {
   pauseStopwatch: () => ipcRenderer.invoke('timer:stopwatch-pause'),
   resetStopwatch: () => ipcRenderer.invoke('timer:stopwatch-reset'),
 
-  // Mouse Pass-Through Control, Dock Geometry & Hover Feedback
+  // Mouse Pass-Through Control, Dock Geometry, Separate Bounded Popup Window & Hover Feedback
+  openPopup: (popupReq) => ipcRenderer.invoke('taskbar:open-popup', popupReq),
+  resizePopup: (sizeReq) => ipcRenderer.invoke('taskbar:resize-popup', sizeReq),
+  closePopup: (opts) => ipcRenderer.invoke('taskbar:close-popup', opts),
+  notifyPopupHover: (hovered) => ipcRenderer.send('taskbar:popup-hover', Boolean(hovered)),
+  onPopupCommand: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:popup-command', handler);
+    return () => ipcRenderer.removeListener('taskbar:popup-command', handler);
+  },
+  onPopupStateChanged: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:popup-state-changed', handler);
+    return () => ipcRenderer.removeListener('taskbar:popup-state-changed', handler);
+  },
+  onWorkAreaStatus: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:workarea-status', handler);
+    return () => ipcRenderer.removeListener('taskbar:workarea-status', handler);
+  },
   setIgnoreMouse: (ignore) => ipcRenderer.send('taskbar:set-ignore-mouse', ignore),
   notifyHover: (hovered) => ipcRenderer.send('taskbar:hover-state', hovered),
   expandCanvas: (height, opts) => ipcRenderer.send('taskbar:expand-canvas', height, opts),
@@ -174,6 +200,43 @@ contextBridge.exposeInMainWorld('taskbar', {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('taskbar:notifications-updated', handler);
     return () => ipcRenderer.removeListener('taskbar:notifications-updated', handler);
+  },
+  getDarkMode: () => ipcRenderer.invoke('taskbar:get-dark-mode'),
+  setDarkMode: (wantDark) => ipcRenderer.invoke('taskbar:set-dark-mode', wantDark),
+  getPowerMode: () => ipcRenderer.invoke('taskbar:get-power-mode'),
+  setPowerMode: (mode) => ipcRenderer.invoke('taskbar:set-power-mode', mode),
+  onDarkModeUpdated: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:dark-mode-updated', handler);
+    return () => ipcRenderer.removeListener('taskbar:dark-mode-updated', handler);
+  },
+  getActivityState: () => ipcRenderer.invoke('taskbar:get-activity-state'),
+  onActivityUpdated: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:activity-updated', handler);
+    return () => ipcRenderer.removeListener('taskbar:activity-updated', handler);
+  },
+  getCalendarEvents: () => ipcRenderer.invoke('taskbar:get-calendar-events'),
+  addCalendarEvent: (payload) => ipcRenderer.invoke('taskbar:add-calendar-event', payload),
+  deleteCalendarEvent: (id) => ipcRenderer.invoke('taskbar:delete-calendar-event', id),
+  getShellIcon: (target, sizePx = 96) => ipcRenderer.invoke('taskbar:get-shell-icon', target, sizePx),
+  getGlassCapabilities: () => ipcRenderer.invoke('taskbar:get-glass-capabilities'),
+  getWallpaperBackdrop: () => ipcRenderer.invoke('taskbar:get-wallpaper-backdrop'),
+  notifyPopupHovered: (hovered) => ipcRenderer.send('taskbar:notify-popup-hovered', Boolean(hovered)),
+  onNativeAcrylicState: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:native-acrylic-state', handler);
+    return () => ipcRenderer.removeListener('taskbar:native-acrylic-state', handler);
+  },
+  onWallpaperBackdrop: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:wallpaper-backdrop', handler);
+    return () => ipcRenderer.removeListener('taskbar:wallpaper-backdrop', handler);
+  },
+  onMacActivityPopupHover: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:mac-activity-popup-hover', handler);
+    return () => ipcRenderer.removeListener('taskbar:mac-activity-popup-hover', handler);
   },
 
   // Auto-Hide & Reveal State Push Listener
@@ -209,5 +272,24 @@ contextBridge.exposeInMainWorld('taskbar', {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('system:power-resumed', handler);
     return () => ipcRenderer.removeListener('system:power-resumed', handler);
-  }
+  },
+  onNativeFallback: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:native-fallback', handler);
+    return () => ipcRenderer.removeListener('taskbar:native-fallback', handler);
+  },
+  onVisibilityState: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:visibility-state', handler);
+    return () => ipcRenderer.removeListener('taskbar:visibility-state', handler);
+  },
+  onTrimCaches: (callback) => {
+    const handler = (_event, reason) => callback(reason);
+    ipcRenderer.on('taskbar:trim-caches', handler);
+    return () => ipcRenderer.removeListener('taskbar:trim-caches', handler);
+  },
+
+  // Integrated Taskbar Search
+  searchQuery: (payload) => ipcRenderer.invoke('taskbar:search-query', payload),
+  openSearchResult: (item) => ipcRenderer.invoke('taskbar:open-search-result', item)
 });

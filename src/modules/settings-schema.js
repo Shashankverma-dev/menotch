@@ -133,10 +133,41 @@ function createDefaultSettings() {
       alignment: 'center',
       nativeTaskbar: 'hide',
       style: 'dock',
+      macDockPreviousStyle: 'dock',
+      macDockEnabled: false,
+      macDockPosition: 'top',
+      macDockAlignment: 'center',
+      macDockIconSize: 44,
+      macDockIconSpacing: 6,
+      macDockMagnificationEnabled: true,
+      macDockMagnificationScale: 1.42,
+      macDockMagnificationRadius: 125,
+      macDockSpringStrength: 0.65,
+      macDockAnimationSpeed: 160,
+      macDockRunningIndicatorEnabled: true,
+      macDockRecentAppsEnabled: true,
+      macDockTrashEnabled: true,
+      macDockGlassMode: 'adaptive',
+      macDockTintColor: '',
+      macDockOpacity: 68,
+      macDockPerformanceMode: false,
+      desktopWidgets: {
+        enabled: false,
+        showClock: true,
+        showWeather: true,
+        showCalendar: true,
+        monitor: 'primary',
+        positions: {
+          clock: null,
+          weather: null,
+          calendar: null
+        }
+      },
       autoHide: false,
       allDisplays: true,
       workAreaMode: 'reserved',
       multiDisplayFilter: 'all',
+      searchMode: 'integrated',
       revealSensitivity: 4,
       hideDelay: 400,
       hoverPreviewDelayMs: 250,
@@ -415,22 +446,89 @@ function normalizeSettings(raw, currentBase = null) {
         ? (src.general.autostart === true)
         : false
     },
-    customTaskbar: {
-      ...baseTb,
-      ...rawTb,
-      enabled: rawTb.enabled !== undefined ? Boolean(rawTb.enabled) : (baseTb.enabled !== false),
-      nativeTaskbar: ['hide', 'auto-hide', 'keep'].includes(rawTb.nativeTaskbar) ? rawTb.nativeTaskbar : (baseTb.nativeTaskbar || 'hide'),
-      workAreaMode: ['reserved', 'full-screen', 'overlay'].includes(rawTb.workAreaMode) ? rawTb.workAreaMode : (baseTb.workAreaMode || 'reserved'),
-      barHeight: clamp(rawTb.barHeight ?? baseTb.barHeight ?? 48, 38, 64),
-      barWidth: rawTb.barWidth > 0 ? clamp(rawTb.barWidth, 520, 1800) : 0,
-      iconSize: iconSz,
-      iconSizePx: iconSz,
-      iconGap: clamp(rawTb.iconGap ?? baseTb.iconGap ?? 6, 2, 16),
-      cornerRadiusPx: cornerPx,
-      liquidGlass: normalizedTbGlass,
-      widgets: { ...(baseTb.widgets || {}), ...(rawTb.widgets || {}) },
-      pinnedApps: Array.isArray(rawTb.pinnedApps) ? rawTb.pinnedApps : (baseTb.pinnedApps || [])
-    }
+    customTaskbar: (() => {
+      const tbStyleRaw = String(rawTb.style ?? baseTb.style ?? 'dock').toLowerCase();
+      const validStyles = ['islands', 'dock', 'full', 'floating', 'connected', 'edge-to-edge', 'macos-tahoe-dock'];
+      let resolvedTbStyle = validStyles.includes(tbStyleRaw) ? tbStyleRaw : 'dock';
+      let macEnabled = rawTb.macDockEnabled !== undefined ? Boolean(rawTb.macDockEnabled) : (resolvedTbStyle === 'macos-tahoe-dock');
+      if (rawTb.style !== undefined) {
+        macEnabled = resolvedTbStyle === 'macos-tahoe-dock';
+      } else if (rawTb.macDockEnabled !== undefined) {
+        resolvedTbStyle = macEnabled ? 'macos-tahoe-dock' : (rawTb.macDockPreviousStyle || 'dock');
+      }
+      const prevStyle = ['islands', 'dock', 'full'].includes(rawTb.macDockPreviousStyle)
+        ? rawTb.macDockPreviousStyle
+        : (resolvedTbStyle !== 'macos-tahoe-dock' && ['islands', 'dock', 'full'].includes(resolvedTbStyle) ? resolvedTbStyle : (baseTb.macDockPreviousStyle || 'dock'));
+      // Tahoe desktop mode owns a reserved top menu bar plus an overlay Dock. Keeping this normalized avoids a
+      // stale saved "bottom" value placing a macOS-looking bar above Windows'
+      // taskbar after an upgrade.
+      const macPos = 'top';
+      const macAlign = rawTb.macDockAlignment === 'left' ? 'left' : 'center';
+      const macGlassMode = ['clear', 'tinted', 'adaptive'].includes(rawTb.macDockGlassMode) ? rawTb.macDockGlassMode : 'adaptive';
+      return {
+        ...baseTb,
+        ...rawTb,
+        enabled: rawTb.enabled !== undefined ? Boolean(rawTb.enabled) : (baseTb.enabled !== false),
+        style: resolvedTbStyle,
+        macDockEnabled: macEnabled,
+        macDockPreviousStyle: prevStyle,
+        macDockPosition: macPos,
+        macDockAlignment: macAlign,
+        macDockIconSize: clamp(rawTb.macDockIconSize ?? baseTb.macDockIconSize ?? 44, 28, 64),
+        macDockIconSpacing: clamp(rawTb.macDockIconSpacing ?? baseTb.macDockIconSpacing ?? 6, 2, 18),
+        macDockMagnificationEnabled: rawTb.macDockMagnificationEnabled !== undefined ? Boolean(rawTb.macDockMagnificationEnabled) : (baseTb.macDockMagnificationEnabled !== false),
+        macDockMagnificationScale: clamp(rawTb.macDockMagnificationScale ?? baseTb.macDockMagnificationScale ?? 1.42, 1.0, 1.75),
+        macDockMagnificationRadius: clamp(rawTb.macDockMagnificationRadius ?? baseTb.macDockMagnificationRadius ?? 125, 60, 240),
+        macDockSpringStrength: clamp(rawTb.macDockSpringStrength ?? baseTb.macDockSpringStrength ?? 0.65, 0.2, 1.0),
+        macDockAnimationSpeed: clamp(rawTb.macDockAnimationSpeed ?? baseTb.macDockAnimationSpeed ?? 160, 80, 360),
+        macDockRunningIndicatorEnabled: rawTb.macDockRunningIndicatorEnabled !== undefined ? Boolean(rawTb.macDockRunningIndicatorEnabled) : (baseTb.macDockRunningIndicatorEnabled !== false),
+        macDockRecentAppsEnabled: rawTb.macDockRecentAppsEnabled !== undefined ? Boolean(rawTb.macDockRecentAppsEnabled) : (baseTb.macDockRecentAppsEnabled !== false),
+        macDockTrashEnabled: rawTb.macDockTrashEnabled !== undefined ? Boolean(rawTb.macDockTrashEnabled) : (baseTb.macDockTrashEnabled !== false),
+        macDockGlassMode: macGlassMode,
+        macDockTintColor: typeof rawTb.macDockTintColor === 'string' ? rawTb.macDockTintColor.trim() : (baseTb.macDockTintColor || ''),
+        macDockOpacity: clamp(rawTb.macDockOpacity ?? baseTb.macDockOpacity ?? 68, 35, 95),
+        macDockPerformanceMode: Boolean(rawTb.macDockPerformanceMode),
+        desktopWidgets: (() => {
+          const baseDw = baseTb.desktopWidgets || {};
+          const rawDw = (rawTb.desktopWidgets && typeof rawTb.desktopWidgets === 'object') ? rawTb.desktopWidgets : {};
+          const basePos = baseDw.positions || {};
+          const rawPos = (rawDw.positions && typeof rawDw.positions === 'object') ? rawDw.positions : {};
+          const normPos = (p) => (p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)))
+            ? { x: Math.round(Number(p.x)), y: Math.round(Number(p.y)) }
+            : null;
+          return {
+            enabled: rawDw.enabled !== undefined ? Boolean(rawDw.enabled) : Boolean(baseDw.enabled),
+            showClock: rawDw.showClock !== undefined ? Boolean(rawDw.showClock) : (baseDw.showClock !== false),
+            showWeather: rawDw.showWeather !== undefined ? Boolean(rawDw.showWeather) : (baseDw.showWeather !== false),
+            showCalendar: rawDw.showCalendar !== undefined ? Boolean(rawDw.showCalendar) : (baseDw.showCalendar !== false),
+            monitor: typeof rawDw.monitor === 'string' && rawDw.monitor.trim() ? rawDw.monitor.trim() : (baseDw.monitor || 'primary'),
+            positions: {
+              clock: normPos(rawPos.clock ?? basePos.clock),
+              weather: normPos(rawPos.weather ?? basePos.weather),
+              calendar: normPos(rawPos.calendar ?? basePos.calendar)
+            }
+          };
+        })(),
+        nativeTaskbar: resolvedTbStyle === 'macos-tahoe-dock'
+          ? 'hide'
+          : (['hide', 'auto-hide', 'keep'].includes(rawTb.nativeTaskbar) ? rawTb.nativeTaskbar : (baseTb.nativeTaskbar || 'hide')),
+        // A Tahoe top menu bar must always reserve its thin top edge; allowing
+        // full-screen/overlay here lets normal application title bars render
+        // underneath it.
+        workAreaMode: resolvedTbStyle === 'macos-tahoe-dock'
+          ? 'reserved'
+          : (['reserved', 'full-screen', 'overlay'].includes(rawTb.workAreaMode) ? rawTb.workAreaMode : (baseTb.workAreaMode || 'reserved')),
+        barHeight: clamp(rawTb.barHeight ?? baseTb.barHeight ?? 48, 38, 64),
+        barWidth: rawTb.barWidth > 0 ? clamp(rawTb.barWidth, 520, 1800) : 0,
+        iconSize: iconSz,
+        iconSizePx: iconSz,
+        iconGap: clamp(rawTb.iconGap ?? baseTb.iconGap ?? 6, 2, 16),
+        cornerRadiusPx: cornerPx,
+        liquidGlass: normalizedTbGlass,
+        widgets: { ...(baseTb.widgets || {}), ...(rawTb.widgets || {}) },
+        pinnedApps: Array.isArray(rawTb.pinnedApps) ? rawTb.pinnedApps : (baseTb.pinnedApps || [])
+      };
+    })()
   };
 
   if (merged.surface) {
