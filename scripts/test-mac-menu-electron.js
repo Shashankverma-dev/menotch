@@ -29,7 +29,8 @@ for (const name of ['scan-wifi','get-bt-devices','get-net-state','get-brightness
   'get-brightness','get-volume','close-popup','get-nightlight','get-hotspot',
   'get-vpn-list','get-battery-status','get-recycle-bin','get-dark-mode','set-dark-mode',
   'get-power-mode','set-power-mode','get-activity-state','get-calendar-events',
-  'add-calendar-event','delete-calendar-event','get-shell-icon']) {
+  'add-calendar-event','delete-calendar-event','get-shell-icon','get-glass-capabilities',
+  'get-wallpaper-backdrop']) {
   ipcMain.handle('taskbar:'+name,()=>({ok:true,data:[]}));
 }
 ipcMain.handle('taskbar:open-popup',(_,req)=>{

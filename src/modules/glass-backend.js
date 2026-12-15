@@ -1,8 +1,10 @@
 // =============================================================================
-// MeNotch: Unified Capability-Driven Native Glass & Wallpaper Backdrop Backend
-// Coordinates Backend A (Win32 SWCA AccentState=4 + DWMWA_WINDOW_CORNER_PREFERENCE),
+// MeNotch: Acknowledged Capability-Driven Native Glass & Material Coordinator
+// State machine per HWND:
+//   UNINITIALIZED -> PROBING -> APPLYING -> ACTIVE | FAILED -> FALLBACK_ACTIVE
+// Coordinates Backend A (Win32 SWCA AccentState=4 + DWMWA_BORDER_COLOR=NONE + DWMWCP),
 // Backend B (Wallpaper-backed WebGL2 Snell/Fresnel Optical Shader for Pill Dock),
-// and Backend C (Safe CSS/Solid Fallback under RDP, High Contrast, or OS Transparency Off).
+// and Backend C (Safe CSS/Solid Fallback under failures, RDP, High Contrast, or OS Off).
 // =============================================================================
 const fs = require('fs');
 const os = require('os');
@@ -18,15 +20,58 @@ function parseWinBuild() {
 class GlassBackend {
   constructor(options = {}) {
     this.mediaController = options.mediaController || null;
-    this.appliedSigs = new Map(); // hwnd -> sig
-    this.wallpaperCache = {
-      path: '',
-      mtimeMs: 0,
-      img: null,
-      width: 0,
-      height: 0
-    };
-    this.cropCache = new Map(); // key -> { dataUrl, key }
+    // hwnd -> { state, generation, sig, backend, lastError, appliedCornerPreference, appliedMaterial }
+    this.windowStates = new Map();
+    this.wallpaperCache = { path: '', mtimeMs: 0, img: null, width: 0, height: 0 };
+    this.cropCache = new Map();
+    this._onHelperInvalidated = (reason) => this.invalidateAll(`helper:${reason}`);
+    if (this.mediaController && typeof this.mediaController.on === 'function') {
+      this.mediaController.on('native-glass-invalidated', this._onHelperInvalidated);
+    }
+  }
+
+  _getOrCreateState(hwnd) {
+    const key = String(hwnd);
+    let st = this.windowStates.get(key);
+    if (!st) {
+      st = {
+        state: 'UNINITIALIZED',
+        generation: 0,
+        sig: '',
+        backend: 'css-fallback',
+        lastError: '',
+        appliedCornerPreference: 0,
+        appliedMaterial: 'none'
+      };
+      this.windowStates.set(key, st);
+    }
+    return st;
+  }
+
+  getWindowMaterialState(hwnd) {
+    if (!hwnd) return null;
+    const st = this.windowStates.get(String(hwnd));
+    return st ? { ...st } : null;
+  }
+
+  invalidateWindow(hwnd, reason = 'window_changed') {
+    if (!hwnd) return;
+    const st = this.windowStates.get(String(hwnd));
+    if (st) {
+      st.generation += 1;
+      st.sig = '';
+      st.state = 'UNINITIALIZED';
+      st.lastError = reason;
+    }
+  }
+
+  invalidateAll(reason = 'global_invalidation') {
+    for (const st of this.windowStates.values()) {
+      st.generation += 1;
+      st.sig = '';
+      st.state = 'UNINITIALIZED';
+      st.lastError = reason;
+    }
   }
 
   probeCapabilities(tbCfg = {}) {
@@ -40,6 +85,7 @@ class GlassBackend {
     const perfMode = Boolean(tbCfg?.macDockPerformanceMode || tbCfg?.liquidGlass?.performanceMode);
     const nativeOptOut = process.env.MENOTCH_NATIVE_ACRYLIC === '0';
     const isMacStyle = String(tbCfg?.style || tbCfg?.look || '').toLowerCase() === 'macos-tahoe-dock';
+    const helperReady = Boolean(this.mediaController?.helperReady);
 
     const nativeAcrylicAvailable = Boolean(
       isMacStyle &&
@@ -59,12 +105,12 @@ class GlassBackend {
       highContrast,
       isRemoteSession,
       perfMode,
+      helperReady,
       nativeAcrylicAvailable,
       activeBackend: nativeAcrylicAvailable ? 'native-swca-hybrid' : 'css-fallback'
     };
   }
 
-  // Win32 COLORREF (0xAABBGGRR) tailored by backdrop tone and glass mode
   resolveAbgrTint(role, tbCfg = {}, backdropTone = null) {
     const tone = String(backdropTone?.tone || 'dark');
     const glassMode = String(tbCfg?.macDockGlassMode || 'adaptive');
@@ -80,35 +126,139 @@ class GlassBackend {
     return role === 'bar' ? '34221812' : '46241812';
   }
 
-  applyWindowBackdrop(win, hwnd, role, tbCfg = {}, backdropTone = null) {
-    if (!hwnd || !this.mediaController || typeof this.mediaController.setNativeAcrylic !== 'function') {
-      return { active: false, backend: 'css-fallback' };
+  _notifyRenderer(win, payload) {
+    if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) {
+      try {
+        win.webContents.send('taskbar:native-acrylic-state', payload);
+      } catch (err) {
+        console.warn('[GlassBackend] notifyRenderer failed:', err?.message || err);
+      }
     }
-    const caps = this.probeCapabilities(tbCfg);
-    // Only apply native Win32 Acrylic + DWM corner clip on full-width Mac top bar & tight Mac popups
-    const shouldEnable = Boolean(caps.nativeAcrylicAvailable && (role === 'bar' || role === 'popup'));
-    if (!shouldEnable) {
-      if (this.appliedSigs.get(hwnd) !== 'off') {
-        this.appliedSigs.set(hwnd, 'off');
-        this.mediaController.setNativeAcrylic(hwnd, false, 0, '00000000');
-      }
-      if (win && !win.isDestroyed()) {
-        try { win.webContents.send('taskbar:native-acrylic-state', { active: false, role, backend: 'css-fallback' }); } catch {}
-      }
-      return { active: false, backend: 'css-fallback', capabilities: caps };
+  }
+
+  async applyWindowBackdrop(win, hwnd, role, tbCfg = {}, backdropTone = null) {
+    if (!hwnd || !this.mediaController || typeof this.mediaController.setNativeAcrylicAsync !== 'function') {
+      this._notifyRenderer(win, { active: false, state: 'FALLBACK_ACTIVE', role, backend: 'css-fallback', reason: 'helper_missing' });
+      return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: false, nativeError: 'helper_missing' };
     }
 
-    const cornerPref = role === 'bar' ? 1 : (caps.supportsDwmRoundCorners ? 2 : 0); // 1=DONOTROUND, 2=ROUND
+    const rec = this._getOrCreateState(hwnd);
+    rec.state = 'PROBING';
+    const caps = this.probeCapabilities(tbCfg);
+    const shouldEnable = Boolean(caps.nativeAcrylicAvailable && (role === 'bar' || role === 'popup'));
+
+    if (!shouldEnable) {
+      if (rec.sig === 'off' && (rec.state === 'FALLBACK_ACTIVE' || rec.backend === 'css-fallback')) {
+        this._notifyRenderer(win, { active: false, state: 'FALLBACK_ACTIVE', role, backend: 'css-fallback', generation: rec.generation });
+        return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: true, capabilities: caps };
+      }
+      const gen = ++rec.generation;
+      rec.state = 'APPLYING';
+      rec.backend = 'css-fallback';
+      rec.appliedMaterial = 'none';
+      const offRes = await this.mediaController.setNativeAcrylicAsync(hwnd, false, 0, '00000000', gen, 1500);
+      if (gen !== rec.generation) {
+        return { active: false, state: rec.state, stale: true, generation: gen };
+      }
+      rec.sig = 'off';
+      rec.state = 'FALLBACK_ACTIVE';
+      rec.backend = 'css-fallback';
+      rec.lastError = offRes?.nativeError || '';
+      rec.appliedCornerPreference = 0;
+      rec.appliedMaterial = 'none';
+      this._notifyRenderer(win, { active: false, state: 'FALLBACK_ACTIVE', role, backend: 'css-fallback', generation: gen });
+      return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: Boolean(offRes?.success), capabilities: caps };
+    }
+
+    const cornerPref = role === 'bar' ? 1 : (caps.supportsDwmRoundCorners ? 2 : 0);
     const abgrHex = this.resolveAbgrTint(role, tbCfg, backdropTone);
     const sig = `1|${cornerPref}|${abgrHex}`;
-    if (this.appliedSigs.get(hwnd) !== sig) {
-      this.appliedSigs.set(hwnd, sig);
-      this.mediaController.setNativeAcrylic(hwnd, true, cornerPref, abgrHex);
+
+    if (rec.state === 'ACTIVE' || rec.backend === 'native-swca-hybrid') {
+      // Wait: rec.state was temporarily 'PROBING' above, compare prior active state stored via sig & backend
+      if (rec.sig === sig && rec.backend === 'native-swca-hybrid' && !rec.lastError) {
+        rec.state = 'ACTIVE';
+        this._notifyRenderer(win, {
+          active: true,
+          state: 'ACTIVE',
+          role,
+          backend: 'native-swca-hybrid',
+          generation: rec.generation,
+          abgrHex,
+          appliedCornerPreference: rec.appliedCornerPreference
+        });
+        return {
+          active: true,
+          state: 'ACTIVE',
+          backend: 'native-swca-hybrid',
+          cornerPref,
+          abgrHex,
+          generation: rec.generation,
+          cached: true
+        };
+      }
     }
-    if (win && !win.isDestroyed()) {
-      try { win.webContents.send('taskbar:native-acrylic-state', { active: true, role, backend: 'native-swca-hybrid', abgrHex }); } catch {}
+
+    const gen = ++rec.generation;
+    rec.state = 'APPLYING';
+    const ack = await this.mediaController.setNativeAcrylicAsync(hwnd, true, cornerPref, abgrHex, gen, 2000);
+    if (gen !== rec.generation) {
+      return { active: rec.backend === 'native-swca-hybrid', state: rec.state, stale: true, generation: gen };
     }
-    return { active: true, backend: 'native-swca-hybrid', cornerPref, abgrHex };
+
+    if (ack && ack.success) {
+      rec.state = 'ACTIVE';
+      rec.sig = sig;
+      rec.backend = 'native-swca-hybrid';
+      rec.lastError = '';
+      rec.appliedCornerPreference = ack.appliedCornerPreference;
+      rec.appliedMaterial = ack.appliedMaterial;
+      this._notifyRenderer(win, {
+        active: true,
+        state: 'ACTIVE',
+        role,
+        backend: 'native-swca-hybrid',
+        requestId: ack.requestId,
+        generation: gen,
+        cornerPref: ack.appliedCornerPreference,
+        abgrHex
+      });
+      return {
+        active: true,
+        state: 'ACTIVE',
+        backend: 'native-swca-hybrid',
+        cornerPref: ack.appliedCornerPreference,
+        abgrHex,
+        requestId: ack.requestId,
+        generation: gen,
+        success: true
+      };
+    }
+
+    rec.state = 'FAILED';
+    rec.sig = '';
+    rec.backend = 'css-fallback';
+    rec.lastError = ack?.nativeError || 'native_acrylic_ack_failed';
+    rec.appliedCornerPreference = 0;
+    rec.appliedMaterial = 'none';
+    console.warn(`[GlassBackend] Native acrylic failed hwnd=${hwnd} gen=${gen}: ${rec.lastError}`);
+    rec.state = 'FALLBACK_ACTIVE';
+    this._notifyRenderer(win, {
+      active: false,
+      state: 'FALLBACK_ACTIVE',
+      role,
+      backend: 'css-fallback',
+      generation: gen,
+      nativeError: rec.lastError
+    });
+    return {
+      active: false,
+      state: 'FALLBACK_ACTIVE',
+      backend: 'css-fallback',
+      generation: gen,
+      success: false,
+      nativeError: rec.lastError
+    };
   }
 
   resolveWallpaperFileAsync() {
@@ -164,7 +314,6 @@ class GlassBackend {
     if (this.cropCache.has(key)) return this.cropCache.get(key);
 
     try {
-      // Simulate Windows "Fill" (cover) wallpaper scaling onto the target display bounds
       const scale = Math.max(db.width / wp.width, db.height / wp.height);
       const visW = db.width / scale;
       const visH = db.height / scale;
@@ -193,7 +342,10 @@ class GlassBackend {
   }
 
   dispose() {
-    this.appliedSigs.clear();
+    if (this.mediaController && typeof this.mediaController.off === 'function' && this._onHelperInvalidated) {
+      this.mediaController.off('native-glass-invalidated', this._onHelperInvalidated);
+    }
+    this.windowStates.clear();
     this.cropCache.clear();
     this.wallpaperCache = { path: '', mtimeMs: 0, img: null, width: 0, height: 0 };
   }

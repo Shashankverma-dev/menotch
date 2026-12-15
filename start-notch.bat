@@ -12,11 +12,10 @@ cd /d "%~dp0"
 set "ELECTRON_RUN_AS_NODE="
 set "ELECTRON_NO_ASAR="
 
-:: 2. Terminate previous instances & orphan background daemons safely (never self-terminate)
-echo [*] Terminating previous instances...
-taskkill /F /IM MeNotch.exe >nul 2>&1
-taskkill /F /IM electron.exe >nul 2>&1
-powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -notlike '*Get-CimInstance*' -and ($_.CommandLine -like '*media-session.ps1*' -or $_.CommandLine -like '*notification-watch.ps1*') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400" >nul 2>&1
+:: 2. Terminate only previous MeNotch instances cleanly (never kill unrelated electron.exe IDEs/apps)
+echo [*] Terminating previous MeNotch instances...
+set "MENOTCH_ROOT=%~dp0"
+powershell -NoProfile -Command "$root = ($env:MENOTCH_ROOT -replace '\\$',''); Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -notlike '*Get-CimInstance*' -and ( ($_.Name -ieq 'MeNotch.exe') -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) -or ($_.CommandLine -like '*media-session.ps1*') -or ($_.CommandLine -like '*notification-watch.ps1*') ) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; Start-Sleep -Milliseconds 400" >nul 2>&1
 
 :: 3. Build React glass bundle & sync src/ into installed/dist bundles if present
 echo [*] Building ^& syncing latest source files...

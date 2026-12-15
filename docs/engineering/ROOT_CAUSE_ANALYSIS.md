@@ -1,25 +1,17 @@
-# Root-Cause Analysis (MeNotch Mac Style Mode & Stabilization)
+# Root-Cause Analysis (MeNotch Source-Code Recovery & Windows 11 Stabilization)
 
-1. **Synthetic Glass vs Native Windows Blur**:
-   - *Cause*: `setWindowGlass` fell back to pure procedural WebGL/CSS overlays (`hasBackdrop: false`), while direct Electron `backgroundMaterial: 'acrylic'` on `focusable: false` shell windows renders solid `#9CA3AF` gray on Windows 11 Build `26300`.
-   - *Fix*: Implemented `[TwoCode.Front]::SetNativeAcrylic` (`WCA_ACCENT_POLICY = 19`, `AccentState = 4`, `DWMWA_WINDOW_CORNER_PREFERENCE = 33`) in `src/modules/media-session.ps1` + `GlassBackend` (`src/modules/glass-backend.js`) for Top Bar and Popups, plus `WallpaperBackdropProvider` feeding `LiquidGlassWebGLRenderer` for the rounded bottom Dock capsule.
-2. **Duplicate `DeleteObject` P/Invoke Collision (`src/modules/media-session.ps1`)**:
-   - *Cause*: Duplicate `[DllImport("gdi32.dll")] DeleteObject` declaration aborted PowerShell `Add-Type` compilation (`native_handle` helper exit).
-   - *Fix*: Removed duplicate declaration; PowerShell helper now compiles with zero stderr (`PS AST OK`).
-3. **`getDisplayIdForWin` Typo in New IPCs (`src/modules/taskbar-manager.js`)**:
-   - *Cause*: `taskbar:get-wallpaper-backdrop` and `taskbar:notify-popup-hovered` called `this.getDisplayIdForWin(...)` instead of `this.getDisplayIdForWindow(...)`.
-   - *Fix*: Replaced both calls; caught immediately during live Electron verification.
-4. **Expanded Notch Flyout Dimmed Foreground (`src/renderer/taskbar.css`)**:
-   - *Cause*: `.tb-mac-activity-flyout > :not(.mn-lg-mount)` was missing from the `z-index: 2` promotion selector rule, allowing positioned `.mn-lg-mount` to paint over `#tbMacActivityFlyout` text and buttons.
-   - *Fix*: Added `.tb-mac-activity-flyout > :not(.mn-lg-mount)` (`z-index: 2`), pulled `getGlassCapabilities` on popup startup to skip redundant DOM glass overlays under native Acrylic, and synced `syncMacActivityFlyoutContent` to fall back to `liveActivityState.media`.
-5. **Control Center Bluetooth Subpanel Dead Space & Footer Clip (`src/renderer/taskbar.js`)**:
-   - *Cause*: `popupResizeCount >= 4` never reset on subview switches (`setQsSubView`), locking Bluetooth (`qsBtView`) at `588px` after Wi-Fi + Back; and `padMargin: 0` clipped ~4px off `All Settings`.
-   - *Fix*: Reset `popupResizeCount = 0; lastPopupFitSig = '';` in `setQsSubView`, and set `padMargin = 8` for `isNativeMac`.
-6. **Light Tone Control Center Dark Container Bleed (`src/renderer/taskbar.css`, `src/modules/glass-backend.js`)**:
-   - *Cause*: `.tb-qs-sliders` and `.tb-cc-controls-section` kept dark Win11 card fills and `.tb-qs-card-label` / `.tb-qs-settings-btn` missed `--lg-text-primary` rules.
-   - *Fix*: Cleared container fills inside `#qsMainView`, unified foreground variables, and tuned `light` ABGR SWCA tint (`62EFF4FA` / `8AF2F6FC`).
-7. **Visible Idle Notch & Left Widgets Deviation**:
-   - *Cause*: `#tbMacActivityBay` displayed pill chrome and `desktopWidgets.enabled` defaulted `true`.
-   - *Fix*: Stripped idle `#tbMacActivityBay` border/fill/placeholder artwork (`rgba(0,0,0,0)` / `0px`) and defaulted `desktopWidgets.enabled: false` (`settings-schema.js`).
-8. **Orange Horizontal Line Investigation**:
-   - *Cause*: Repository scan confirmed `#f59e0b`/`#fb923c` only exist in scoped media fallback art, NightLight icon tint, classic Edge Light, and Settings swatches — earlier full-screen capture reflected the user's wallpaper horizon streak.
+1. **Acknowledged Win32 Native Glass State Machine & Border Accent Fix (`src/modules/media-session.ps1`, `src/modules/media-controller.js`, `src/modules/glass-backend.js`)**:
+   - *Cause*: Fire-and-forget SWCA native acrylic calls (`setNativeAcrylic`) assumed success immediately, lacked per-HWND state tracking/generation guards across helper restarts, and left Windows 11's 1px DWM accent border visible.
+   - *Fix*: Added `SetNativeAcrylicEx` (`DwmSetWindowAttribute(hWnd, 34, 0xFFFFFFFE)` border suppression + SWCA return-value validation), `InvalidateNativeAcrylicCache`, structured JSON `Reply` acknowledgments (`setNativeAcrylicAsync`), and explicit `GlassBackend` transitions (`UNINITIALIZED -> PROBING -> APPLYING -> ACTIVE | FAILED -> FALLBACK_ACTIVE`). Invalid HWND requests are rejected cleanly (`success: false`), and helper readiness invalidates stale caches automatically.
+2. **Staged Popup Lifecycle & Tooltip Double-Box Elimination (`src/modules/taskbar-manager.js`, `src/renderer/taskbar.js`, `src/renderer/taskbar.css`)**:
+   - *Cause*: Showing popups before content & material updates caused blank/clipped frames; `openPopup` aborted `revealSequence` whenever `resizePopup` replaced `st.popupAnchorReq` by object reference; `tooltip` popups inherited rectangular SWCA Acrylic (`native-swca-hybrid`); `onFrontWindowUpdated` dismissed freshly opened popups when `currentFrontHwnd === null`; and first lazy popup creation stalled Chromium under initial `backgroundThrottling: true`.
+   - *Fix*: Added `POPUP_SPECS` (`tooltip: { requiresAcrylic: false }`), monotonic `popupId` staleness checks in `revealSequence`, `CONTENT_READY + MATERIAL_READY` readiness gate (with `550ms` disable wait when stripping SWCA for tooltips), `data-popup-kind="tooltip"` flush styling, `currentFrontHwnd !== null` guard in `onFrontWindowUpdated`, and primary popup pre-warming.
+3. **Theme Separation & Adaptive Surface Contrast (`src/renderer/glass-tokens.css`, `src/renderer/taskbar.css`, `src/renderer/taskbar.js`)**:
+   - *Cause*: Dynamic desktop luminance (`backdropTone === 'light'`) toggled `body.light-theme`, corrupting user-configured Dark mode across UI surfaces; hard-coded `#e2e8f0`/`#f8fafc` rules in Control Center tiles and Wi-Fi/BT subpanels turned invisible over bright glass; and regenerated `#tbTahoeMenu button` rules dropped `appearance: none; border: 0; background: transparent;`.
+   - *Fix*: Separated explicit `data-app-theme` (`body.light-theme` controlled strictly by user preference) from dynamic `data-surface-tone` (`320ms` hysteresis), unified dark/light CSS tokens onto `--lg-text-primary` / `--lg-text-secondary` / `--lg-tile-bg` across Quick Settings tiles and Wi-Fi/BT subpanels, and restored flat borderless `#tbTahoeMenu button` chrome without upper-bar `border-bottom` lines.
+4. **Transparent Desktop WebGL2 Dock Rendering & Paused-Context Reuse (`src/renderer/glass-engine/presets.ts`, `GlassSurfaceHost.tsx`)**:
+   - *Cause*: Passing cropped wallpaper bitmaps (`backdropSrc`) into `LiquidGlassWebGLRenderer` forced `u_hasBackdrop == 1` (`alpha = 1.0` opaque slab hiding live windows underneath and washing white on bright wallpapers), while unmounting `WebGLSurfaceLayer` on hide forced shader recompilation on every Dock peek.
+   - *Fix*: Preserved `u_hasBackdrop == 0` live-alpha optical edge refraction + LCH Fresnel + solar glare on desktop overlays (`presets.ts`) and kept `WebGLSurfaceLayer` mounted across `paused` transitions (`GlassSurfaceHost.tsx`), skipping draws when hidden.
+5. **Integrated Notch Hover Continuity & Safe Workspace Cleanup (`src/renderer/taskbar.js`, `src/renderer/taskbar.html`, `src/main.js`, `start-notch.bat`, `scripts/run.js`)**:
+   - *Cause*: Hover continuity lost `macNotchHoverState` across bar/popup transitions, expanded flyout lacked quick access to core Notch tools (`Timer`, `Notes`, `Shelf`, `Clipboard`), and startup scripts ran blanket `taskkill /F /IM electron.exe`.
+   - *Fix*: Wired `OPEN_REQUESTED -> OPENING -> EXPANDED` confirmation via `popupStateChanged`, added `#tbMacAfToolsStrip` tabs invoking `global.openNotchTab`, gated role-specific init in `taskbar.js`, and scoped process cleanup to `u:\notch`.

@@ -26,10 +26,14 @@ if (fs.existsSync(distAppDir)) {
   }
 }
 
-// Clean up any stale instances or orphan PowerShell daemons before launch
+// Clean up any stale workspace-owned MeNotch instances before launch (never touch unrelated apps)
 try {
-  const { execSync } = require('child_process');
-  execSync('taskkill /F /IM MeNotch.exe 2>nul', { stdio: 'ignore' });
+  const { execFileSync } = require('child_process');
+  const escapedRoot = rootDir.replace(/'/g, "''");
+  execFileSync('powershell', [
+    '-NoProfile', '-Command',
+    `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -notlike '*Get-CimInstance*' -and (($_.Name -ieq 'MeNotch.exe') -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('${escapedRoot}', [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`
+  ], { stdio: 'ignore' });
 } catch (_) {}
 
 // Sanitize environment: force remove any node subshell overrides

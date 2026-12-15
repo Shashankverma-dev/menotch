@@ -223,6 +223,8 @@ contextBridge.exposeInMainWorld('taskbar', {
   getGlassCapabilities: () => ipcRenderer.invoke('taskbar:get-glass-capabilities'),
   getWallpaperBackdrop: () => ipcRenderer.invoke('taskbar:get-wallpaper-backdrop'),
   notifyPopupHovered: (hovered) => ipcRenderer.send('taskbar:notify-popup-hovered', Boolean(hovered)),
+  notifyPopupContentReady: (payload) => ipcRenderer.send('taskbar:popup-content-ready', payload),
+  openMainNotch: (tab) => ipcRenderer.invoke('taskbar:open-main-notch', tab),
   onNativeAcrylicState: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('taskbar:native-acrylic-state', handler);

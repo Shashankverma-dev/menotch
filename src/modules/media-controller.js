@@ -192,6 +192,7 @@ class MediaSessionController extends EventEmitter {
         this.child = null;
         this.helperReady = false;
         this._failAllPendingRequests(err?.message || 'helper_error');
+        this.emit('native-glass-invalidated', 'helper_error');
         if (!this.isStopping) {
           this.emit('helper-crashed', { reason: err.message || 'helper-error' });
           if (this.restartTimer) clearTimeout(this.restartTimer);
@@ -205,6 +206,7 @@ class MediaSessionController extends EventEmitter {
         this.child = null;
         this.helperReady = false;
         this._failAllPendingRequests(`helper_exited:${code ?? signal ?? 'unknown'}`);
+        this.emit('native-glass-invalidated', 'helper_exit');
         if (!this.isStopping) {
           this.emit('helper-crashed', { code, signal, reason: `helper-exited:${code ?? signal ?? 'unknown'}` });
           if (this.restartTimer) clearTimeout(this.restartTimer);
@@ -421,14 +423,51 @@ class MediaSessionController extends EventEmitter {
     const colHex = String(gradientColorHex || '0A101622').replace(/^0x/i, '');
     this.sendCommand(`window_glass ${hwnd} 1 ${Math.round(radius)} ${topFlush ? 1 : 0} ${colHex} ${flatRects.join(' ')}`);
   }
-  setNativeAcrylic(hwnd, enabled, cornerPref = 0, gradientColorHex = '38201814') {
-    if (!hwnd) return;
-    if (!enabled) {
-      this.sendCommand(`native_acrylic ${hwnd} 0 0 00000000`);
-      return;
+  setNativeAcrylic(hwnd, enabled, cornerPref = 0, gradientColorHex = '38201814', generation = 0) {
+    this.setNativeAcrylicAsync(hwnd, enabled, cornerPref, gradientColorHex, generation).catch(() => {});
+  }
+  setNativeAcrylicAsync(hwnd, enabled, cornerPref = 0, gradientColorHex = '38201814', generation = 0, timeoutMs = 2000) {
+    if (!hwnd) {
+      return Promise.resolve({
+        requestId: '',
+        windowHandle: 0,
+        generation: Number(generation) || 0,
+        success: false,
+        backend: 'css-fallback',
+        nativeError: 'missing_hwnd',
+        appliedCornerPreference: 0,
+        appliedMaterial: 'none'
+      });
     }
-    const colHex = String(gradientColorHex || '38201814').replace(/^0x/i, '');
-    this.sendCommand(`native_acrylic ${hwnd} 1 ${Math.round(cornerPref)} ${colHex}`);
+    const en = enabled ? 1 : 0;
+    const cp = enabled ? Math.round(Number(cornerPref) || 0) : 0;
+    const colHex = enabled ? String(gradientColorHex || '38201814').replace(/^0x/i, '') : '00000000';
+    const gen = Math.max(0, Math.round(Number(generation) || 0));
+    const fallback = {
+      requestId: '',
+      windowHandle: Number(hwnd) || 0,
+      generation: gen,
+      success: false,
+      backend: 'css-fallback',
+      nativeError: 'native_helper_unavailable',
+      appliedCornerPreference: cp,
+      appliedMaterial: 'none'
+    };
+    return this._sendRequest(`native_acrylic ${hwnd} ${en} ${cp} ${colHex} ${gen}`, timeoutMs, fallback, 'acrylic')
+      .then((res) => {
+        const d = (res && res.data && typeof res.data === 'object') ? res.data : fallback;
+        const ok = Boolean(res?.ok && d.success !== false);
+        return {
+          requestId: String(d.requestId || res?.reqId || ''),
+          windowHandle: Number(d.windowHandle ?? hwnd) || 0,
+          generation: Number(d.generation ?? gen) || 0,
+          success: ok,
+          backend: ok ? String(d.backend || 'native-swca-hybrid') : 'css-fallback',
+          nativeError: ok ? '' : String(d.nativeError || res?.reason || 'native_acrylic_failed'),
+          appliedCornerPreference: Number(d.appliedCornerPreference ?? cp) || 0,
+          appliedMaterial: String(d.appliedMaterial || (ok ? 'ACCENT_ENABLE_ACRYLICBLURBEHIND' : 'none'))
+        };
+      });
   }
   getRunningWindows() {
     this.sendCommand('windows_get');
@@ -753,6 +792,7 @@ class MediaSessionController extends EventEmitter {
 
       if (data.helper_ready) {
         this.helperReady = true;
+        this.emit('native-glass-invalidated', 'helper_ready');
         this.emit('helper-ready');
         return;
       }

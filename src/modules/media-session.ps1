@@ -1854,18 +1854,36 @@ namespace TwoCode {
 
     private static Dictionary<IntPtr, string> _nativeAcrylicCache = new Dictionary<IntPtr, string>();
 
+    public static void InvalidateNativeAcrylicCache(IntPtr hWnd) {
+      if (hWnd == IntPtr.Zero) { _nativeAcrylicCache.Clear(); return; }
+      _nativeAcrylicCache.Remove(hWnd);
+    }
+
     public static void SetNativeAcrylic(IntPtr hWnd, bool enable, int cornerPref, uint gradientColor) {
-      if (hWnd == IntPtr.Zero) return;
+      SetNativeAcrylicEx(hWnd, enable, cornerPref, gradientColor, 0L);
+    }
+
+    public static string SetNativeAcrylicEx(IntPtr hWnd, bool enable, int cornerPref, uint gradientColor, long generation) {
+      if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) {
+        return "ERR|invalid_hwnd|0|none";
+      }
+      int cp = enable ? Math.Max(0, Math.Min(3, cornerPref)) : 0;
+      string matName = enable ? "ACCENT_ENABLE_ACRYLICBLURBEHIND" : "DISABLED";
       try {
-        string sig = (enable ? "1" : "0") + "|" + cornerPref + "|" + gradientColor;
+        string sig = (enable ? "1" : "0") + "|" + cp + "|" + gradientColor;
         string prev;
-        if (_nativeAcrylicCache.TryGetValue(hWnd, out prev) && prev == sig) return;
-        _nativeAcrylicCache[hWnd] = sig;
+        if (_nativeAcrylicCache.TryGetValue(hWnd, out prev) && prev == sig) {
+          return "OK|" + cp + "|" + matName + "|cached";
+        }
 
         // Clear any leftover GDI region so DWM hardware rounded corners & Acrylic clip cleanly without jagged edges
         SetWindowRgn(hWnd, IntPtr.Zero, false);
-        int cp = enable ? Math.Max(0, Math.Min(3, cornerPref)) : 0;
         try { DwmSetWindowAttribute(hWnd, 33, ref cp, 4); } catch {}
+        // Suppress Windows 11 native 1px window border accent/stroke (DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = 0xFFFFFFFE)
+        if (Environment.OSVersion.Version.Build >= 22000) {
+          int borderNone = unchecked((int)0xFFFFFFFE);
+          try { DwmSetWindowAttribute(hWnd, 34, ref borderNone, 4); } catch {}
+        }
 
         ACCENT_POLICY policy = new ACCENT_POLICY {
           AccentState = enable ? 4 : 0, // ACCENT_ENABLE_ACRYLICBLURBEHIND
@@ -1875,14 +1893,22 @@ namespace TwoCode {
         };
         int sz = Marshal.SizeOf(policy);
         IntPtr ptr = Marshal.AllocHGlobal(sz);
+        int swcaRes = 0;
         try {
           Marshal.StructureToPtr(policy, ptr, false);
           WINCOMPATTRDATA data = new WINCOMPATTRDATA { Attribute = 19, Data = ptr, SizeOfData = sz };
-          SetWindowCompositionAttribute(hWnd, ref data);
+          swcaRes = SetWindowCompositionAttribute(hWnd, ref data);
         } finally {
           Marshal.FreeHGlobal(ptr);
         }
-      } catch {}
+        if (swcaRes == 0) {
+          return "ERR|swca_returned_zero|" + cp + "|css-fallback";
+        }
+        _nativeAcrylicCache[hWnd] = sig;
+        return "OK|" + cp + "|" + matName + "|applied";
+      } catch (Exception ex) {
+        return "ERR|" + ex.Message.Replace('|', '_') + "|" + cp + "|css-fallback";
+      }
     }
 
     [DllImport("user32.dll", EntryPoint = "GetClassLongPtr")]
@@ -5201,13 +5227,39 @@ while ($true) {
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'native_acrylic' -and $parts.Count -ge 3) {
+      $hwndNum = [int64]0
+      $genVal = [int64]0
+      $cpVal = 0
+      $ok = $false
+      $errStr = ''
+      $matApplied = 'none'
       try {
-        $hwndVal = [IntPtr][int64]$parts[1]
+        $hwndNum = [int64]$parts[1]
+        $hwndVal = [IntPtr]$hwndNum
         $enableVal = ($parts[2] -eq '1')
         $cpVal = if ($parts.Count -ge 4) { [int]$parts[3] } else { 0 }
         $colVal = if ($parts.Count -ge 5) { [uint32][Convert]::ToUInt32($parts[4], 16) } else { [uint32]0x38201814 }
-        [TwoCode.Front]::SetNativeAcrylic($hwndVal, $enableVal, $cpVal, $colVal)
-      } catch {}
+        $genVal = if ($parts.Count -ge 6) { [int64]$parts[5] } else { [int64]0 }
+        $resStr = [TwoCode.Front]::SetNativeAcrylicEx($hwndVal, $enableVal, $cpVal, $colVal, $genVal)
+        $seg = $resStr.Split('|')
+        $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'OK')
+        if (-not $ok) { $errStr = if ($seg.Length -ge 2) { $seg[1] } else { 'native_acrylic_failed' } }
+        $cpVal = if ($seg.Length -ge 2 -and $ok) { [int]$seg[1] } elseif ($seg.Length -ge 3) { [int]$seg[2] } else { $cpVal }
+        $matApplied = if ($ok -and $seg.Length -ge 3) { $seg[2] } elseif ($seg.Length -ge 4) { $seg[3] } else { 'none' }
+      } catch {
+        $ok = $false
+        $errStr = $_.Exception.Message
+      }
+      Reply $script:curReqId $ok @{
+        requestId = $script:curReqId
+        windowHandle = $hwndNum
+        generation = $genVal
+        success = $ok
+        backend = $(if ($ok) { 'native-swca-hybrid' } else { 'css-fallback' })
+        nativeError = $errStr
+        appliedCornerPreference = $cpVal
+        appliedMaterial = $matApplied
+      } $errStr
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'nl_get') {

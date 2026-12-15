@@ -1827,12 +1827,14 @@
         subView: String(opts.payload?.subView || 'main')
       };
     }
+    const padX = opts.asTooltip ? 0 : 16;
+    const padY = opts.asTooltip ? 0 : 16;
     return window.taskbar?.openPopup?.({
       kind,
       ownerKey: String(opts.ownerKey || kind),
       anchorScreenX: computeAnchorScreenX(anchorElOrPt),
-      width: Math.max(110, Math.round((Number(opts.width) || 360) + 16)),
-      height: Math.max(44, Math.round((Number(opts.height) || 320) + 16)),
+      width: Math.max(opts.asTooltip ? 60 : 110, Math.round((Number(opts.width) || 360) + padX)),
+      height: Math.max(28, Math.round((Number(opts.height) || 320) + padY)),
       align: opts.align || 'center',
       gapY: Number.isFinite(opts.gapY) ? opts.gapY : 6,
       focusable: Boolean(opts.focusable),
@@ -1858,10 +1860,11 @@
         el.offsetHeight || 0,
         innerQs ? ((innerQs.scrollHeight || 0) + 22) : 0
       );
+      const isTooltip = Boolean(command?.asTooltip || el === tooltipEl);
       const isNativeMac = Boolean(document.body?.dataset?.nativeAcrylic === 'on' && document.body?.classList?.contains('mac-desktop-enabled'));
-      const padMargin = isNativeMac ? 8 : 12;
+      const padMargin = isTooltip ? 0 : (isNativeMac ? 4 : 12);
       const measuredW = widthOverride ? Math.round(widthOverride + padMargin) : command.width;
-      const measuredH = Math.max(44, Math.ceil(rawContentH + padMargin));
+      const measuredH = Math.max(isTooltip ? 28 : 44, Math.ceil(rawContentH + padMargin));
       const curW = Math.round(window.innerWidth || 0);
       const curH = Math.round(window.innerHeight || 0);
       if (curW > 0 && curH > 0 && Math.abs(measuredW - curW) <= 2 && Math.abs(measuredH - curH) <= 2) {
@@ -4139,7 +4142,7 @@
     if (IS_POPUP_ROLE) return;
     if (macNotchLeaveTimer) { clearTimeout(macNotchLeaveTimer); macNotchLeaveTimer = null; }
     if (!macNotchOpenedByHover) return;
-    if (macNotchHoverState !== 'EXPANDED' && macNotchHoverState !== 'EXPANDING') return;
+    if (!['EXPANDED', 'EXPANDING', 'OPEN_REQUESTED', 'OPENING'].includes(macNotchHoverState)) return;
     macNotchHoverState = 'COLLAPSE_PENDING';
     const delay = isMacReducedMotion() ? 100 : (graceMs || 220);
     macNotchLeaveTimer = setTimeout(() => {
@@ -4160,10 +4163,12 @@
     macNotchHoverState = 'IDLE';
     macNotchOpenedByHover = false;
     if (macActivityFlyout) macActivityFlyout.classList.add('hidden');
-    if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'mac-activity') {
-      window.taskbar?.closePopup?.();
-    } else if (IS_POPUP_ROLE) {
-      notifyPopupClosedIfNeeded();
+    if (suppressRemoteCloseDepth === 0) {
+      if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'mac-activity') {
+        window.taskbar?.closePopup?.();
+      } else if (IS_POPUP_ROLE) {
+        notifyPopupClosedIfNeeded();
+      }
     }
   }
 
@@ -4175,22 +4180,32 @@
         return;
       }
       macNotchOpenedByHover = Boolean(opts.fromHover);
-      macNotchHoverState = 'EXPANDING';
-      requestRemotePopup('mac-activity', anchorEl || macActivityBay, {
+      macNotchHoverState = 'OPEN_REQUESTED';
+      const openPromise = requestRemotePopup('mac-activity', anchorEl || macActivityBay, {
         ownerKey: 'mac-activity',
-        width: 356,
-        height: 224,
+        width: 364,
+        height: 238,
         align: 'center',
         gapY: 6
       });
-      macNotchHoverState = 'EXPANDED';
+      macNotchHoverState = 'OPENING';
+      if (openPromise && typeof openPromise.then === 'function') {
+        openPromise.then((res) => {
+          if (!res?.ok && macNotchHoverState === 'OPENING') {
+            macNotchHoverState = 'IDLE';
+            macNotchOpenedByHover = false;
+          }
+        }).catch(() => {
+          if (macNotchHoverState === 'OPENING') macNotchHoverState = 'IDLE';
+        });
+      }
       return;
     }
     ensurePopupGlass('activity');
     closeOtherFlyouts(macActivityFlyout);
     macActivityFlyout.classList.remove('hidden');
     syncMacActivityFlyoutContent();
-    positionFlyout(macActivityFlyout, anchorEl, { width: 356, align: 'center', gap: 6, margin: 10 });
+    positionFlyout(macActivityFlyout, anchorEl, { width: 364, align: 'center', gap: 6, margin: 10 });
     openFlyoutCanvas(macActivityFlyout);
   }
 
@@ -4256,6 +4271,14 @@
   document.getElementById('tbMacAfNext')?.addEventListener('click', (e) => { e.stopPropagation(); window.taskbar?.mediaNext?.(); });
   document.getElementById('tbMacAfOpenNotif')?.addEventListener('click', (e) => { e.stopPropagation(); showNotifCalendar(null); });
   document.getElementById('tbMacAfOpenSettings')?.addEventListener('click', (e) => { e.stopPropagation(); hideMacActivityFlyout(); window.taskbar?.openSettings?.(); });
+  document.getElementById('tbMacAfToolsStrip')?.querySelectorAll('[data-notch-tab]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const tab = btn.getAttribute('data-notch-tab') || 'home';
+      hideMacActivityFlyout();
+      window.taskbar?.openMainNotch?.(tab);
+    });
+  });
   document.getElementById('tbMacAfSeek')?.addEventListener('change', (e) => {
     const val = Math.max(0, Math.min(100, Number(e.target.value) || 0));
     if (lastMediaDurationMs > 0) window.taskbar?.mediaSeek?.(Math.round((val / 100) * lastMediaDurationMs));
@@ -6328,6 +6351,7 @@
   }
 
   let liveBackdropTone = { tone: 'dark', luma: 0.25, variance: 0 };
+  let surfaceToneHysteresisTimer = null;
   if (window.taskbar?.onBackdropToneUpdated) {
     window.taskbar.onBackdropToneUpdated((bt) => {
       if (!bt || typeof bt.tone !== 'string') return;
@@ -6336,10 +6360,17 @@
         luma: Number.isFinite(Number(bt.luma)) ? Number(bt.luma) : 0.25,
         variance: Number.isFinite(Number(bt.variance)) ? Number(bt.variance) : 0,
       };
-      if (next.tone === liveBackdropTone.tone && Math.abs(next.luma - liveBackdropTone.luma) < 0.05) return;
-      liveBackdropTone = next;
-      if (document.body) document.body.dataset.backdropTone = next.tone;
-      if (activeSettings) syncTaskbarGlassEngine(activeSettings);
+      if (next.tone === liveBackdropTone.tone && Math.abs(next.luma - liveBackdropTone.luma) < 0.06) return;
+      if (surfaceToneHysteresisTimer) clearTimeout(surfaceToneHysteresisTimer);
+      surfaceToneHysteresisTimer = setTimeout(() => {
+        surfaceToneHysteresisTimer = null;
+        liveBackdropTone = next;
+        if (document.body) {
+          document.body.dataset.surfaceTone = next.tone;
+          document.body.dataset.backdropTone = next.tone;
+        }
+        if (activeSettings) syncTaskbarGlassEngine(activeSettings);
+      }, next.tone === liveBackdropTone.tone ? 80 : 320);
     });
   }
 
@@ -6551,17 +6582,24 @@
     });
     if (document.body) {
       document.body.classList.toggle('has-rdev-glass', glassActive);
-      const resolvedLg = api.resolveConfig({ ...lgRaw, enabled: glassActive }, 'taskbar');
-      const useDarkInk = Boolean(glassActive && (resolvedLg.overLight || resolvedLg.finish === 'pearl'));
-      document.body.classList.toggle('light-theme', useDarkInk || (!isMacTahoe && (cfg?.theme === 'pastel-dock' || cfg?.theme === 'pastel-light')));
+      // Explicit user application theme must NEVER be overwritten by dynamic window-behind-dock backdrop luminance
+      const userThemePref = String(cfg?.theme || 'liquid-glass');
+      const finishPref = String(cfg?.liquidGlass?.finish || 'adaptive');
+      const explicitLightTheme = (userThemePref === 'pastel-dock' || userThemePref === 'pastel-light' || (userThemePref === 'liquid-glass' && finishPref === 'pearl'));
+      document.body.dataset.appTheme = explicitLightTheme ? 'light' : 'dark';
+      document.body.classList.toggle('light-theme', explicitLightTheme);
     }
   }
 
-  // 14. Initialization & Listeners
-  updateClock();
-  initBattery();
-  syncNetState();
-  renderAppStrip();
+  // 14. Role-Scoped Initialization & Listeners
+  if (!IS_MAC_DOCK_ROLE) {
+    updateClock();
+    initBattery();
+    syncNetState();
+  }
+  if (!IS_POPUP_ROLE) {
+    renderAppStrip();
+  }
 
   // Mouse pass-through & hover notify with Popup & Flyout Guards
   let isMouseOverAnyPopup = false;
@@ -6783,7 +6821,8 @@
     notifCalFlyout,
     appOverflowFlyout,
     iconPickerModal,
-    searchFlyout
+    searchFlyout,
+    macActivityFlyout
   ];
   allFlyoutElements.forEach(p => {
     if (!p) return;
@@ -6853,10 +6892,12 @@
       popupCommand = cmd.action === 'open' ? cmd : null;
       document.body.classList.toggle('preview-from-dock', cmd.anchorSurface === 'mac-dock');
       if (cmd.action === 'close') {
+        delete document.body.dataset.popupKind;
         hideAllPopups({ skipRemoteClose: true });
         return;
       }
       if (cmd.action !== 'open') return;
+      document.body.dataset.popupKind = String(cmd.kind || '');
       hideAllPopups({ skipRemoteClose: true });
       const pl = cmd.payload || {};
       switch (cmd.kind) {
@@ -6918,6 +6959,11 @@
         default:
           break;
       }
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => window.taskbar?.notifyPopupContentReady?.({ popupId: cmd.popupId, kind: cmd.kind }));
+      } else {
+        window.taskbar?.notifyPopupContentReady?.({ popupId: cmd.popupId, kind: cmd.kind });
+      }
     });
   }
 
@@ -6931,6 +6977,16 @@
         kind: String(st?.kind || ''),
         ownerKey: String(st?.ownerKey || '')
       };
+      if (!IS_MAC_DOCK_ROLE) {
+        if (barRemotePopupState.open && barRemotePopupState.kind === 'mac-activity') {
+          if (macNotchHoverState === 'OPEN_REQUESTED' || macNotchHoverState === 'OPENING' || macNotchHoverState === 'EXPANDING') {
+            macNotchHoverState = 'EXPANDED';
+          }
+        } else if (macNotchHoverState === 'EXPANDED' || macNotchHoverState === 'OPEN_REQUESTED' || macNotchHoverState === 'OPENING' || macNotchHoverState === 'CLOSE_PENDING') {
+          macNotchHoverState = 'IDLE';
+          macNotchOpenedByHover = false;
+        }
+      }
       if (barRemotePopupState.open) tooltipRemoteActive = false;
       for (const item of tahoeMenu?.querySelectorAll('button') || []) {
         const key = item.id.slice('tbTahoeMenu'.length).toLowerCase();
@@ -6992,7 +7048,7 @@
       const isSelfFocus = frontProc === 'menotch' || frontProc === 'electron';
       const isWifiAuthTyping = Boolean(pendingWifiAuthNet) || Boolean(qsWifiAuthBox && !qsWifiAuthBox.classList.contains('hidden'));
       const inGrace = (Date.now() - lastControlActionAt) < 250;
-      if (IS_POPUP_ROLE && nextHwnd && !isSelfFocus && !isWifiAuthTyping && String(nextHwnd) !== String(currentFrontHwnd) && !inGrace && !isMouseOverAnyPopup && isAnyLocalPopupOpen()) {
+      if (IS_POPUP_ROLE && currentFrontHwnd !== null && nextHwnd && !isSelfFocus && !isWifiAuthTyping && String(nextHwnd) !== String(currentFrontHwnd) && !inGrace && !isMouseOverAnyPopup && isAnyLocalPopupOpen()) {
         hideAllPopups();
       }
       if (!isSelfFocus) {

@@ -6,20 +6,21 @@ Measured post-final-edit in live multi-monitor Electron (`3` active displays: `1
 
 | Metric | Observed Value |
 | --- | --- |
-| Settled Idle CPU % (`app.getAppMetrics()` sum) | **`0%`** (`0.00%`) |
-| Electron Process Count (3×Bar + 3×Dock + Popup + Main/GPU/Net/Utility) | `10` processes |
-| Total Process-Tree Working Set (unpacked test host, 3 monitors active) | `1074.6 MB` |
-| Total Process-Tree Private Bytes (`app.getAppMetrics()`) | `654.6 MB` |
-| Active WebGL2 Surface Count | `3` Dock pills (`551×73` canvas per monitor); Top Bar & Popups offloaded to DWM `SetNativeAcrylic` (`0` GPU shader passes at rest) |
+| Settled Idle CPU % (`app.getAppMetrics()` sum) | **`0%`** |
+| Electron Process Count (`verify_master_final.js` multi-monitor session) | `10` processes |
+| Total Process-Tree Working Set (clean default Mac Style profile, 3 monitors) | `1102.7 MB` |
+| Total Process-Tree Private Bytes (`app.getAppMetrics()`) | `719.5 MB` |
+| Idle Native Window Controller Mutation Deltas (`3s` settled sample) | `setBoundsDelta: 0`, `showDelta: 0`, `hideDelta: 0`, `zOrderDelta: 0` |
+| Active WebGL2 Dock Canvas (`primaryDock`) | `439×73` canvas (`data-lg-backend="webgl2"`), demand-driven redraw only |
 
-## 2. Production Binary Launch Sample (`task-20623`)
+## 2. Production Binary Launch Sample (`task-21313`)
 
 - Packaged `U:\notch\dist\win-unpacked\MeNotch.exe` (`180,929,024` bytes):
-  - `LAUNCH_ALIVE = True`
-  - Child + Electron process tree (`Win32_Process` including PowerShell helper): `11` processes, `1148.6 MB` working set at 8s cold start across all active monitors.
+  - `Win32_Process` live launch sample (`7s` post-start, existing user `%APPDATA%` profile): `30` processes, `2461.6 MB` working set, `855.9 MB` private bytes (includes user-enabled workspace state).
+  - Clean exit & `--restore-taskbar` verified `3/3` native Windows taskbars (`Shell_TrayWnd` + 2 `Shell_SecondaryTrayWnd`) visible (`vis=True`).
 
 ## 3. Optimization Highlights
 
-- Offloading Top Bar & Popups from WebGL2/CSS blur to hardware DWM `SWCA AccentState=4` eliminates idle Chromium `backdrop-filter` shader passes on full-width `1920px`/`1536px`/`1080px` bars.
-- `GlassBackend.appliedSigs` and PowerShell `_nativeAcrylicCache` prevent duplicate DWM / SWCA composition updates across hover, quick-preview, and display-sync events.
-- `desktopWidgets.enabled: false` removes 3 idle Chromium `BrowserWindow` renderers from default Mac Style Mode startup.
+- Offloading Top Bar & Popups from Chromium CSS/WebGL blurs to DWM `SWCA AccentState=4` keeps idle CPU at `0%` across 3 monitors with `0` idle `setBounds`/`show`/`hide`/`zOrder` calls.
+- Keeping `WebGLSurfaceLayer` mounted across Dock `paused` state transitions avoids tearing down and recompiling 4 GLSL shaders on every hide/reveal peek.
+- Gating clock/battery/network/app-strip work in `taskbar.js` by window role (`IS_MAC_DOCK_ROLE` / `IS_POPUP_ROLE`) eliminates redundant DOM updates in dedicated surface renderers.

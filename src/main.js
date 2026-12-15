@@ -1465,6 +1465,10 @@ function expandWindow(isExplicit = true) {
 
 global.openSettingsWindow = openSettingsWindow;
 global.expandNotchWindow = expandWindow;
+global.openNotchTab = (tab) => {
+  expandWindow(true);
+  if (tab) sendToRenderer('notch:open-tab', tab);
+};
 
 function finalizeCollapsedBounds(expectedEpoch) {
   if (expectedEpoch !== transitionEpoch || isExpanded) return;

@@ -10,6 +10,26 @@ const TaskbarWindowController = require('./taskbar-window-controller');
 const GlassBackend = require('./glass-backend');
 const { normalizeSettings } = require('./settings-schema');
 
+const POPUP_SPECS = {
+  'quick-settings': { width: 384, height: 500, cornerRadius: 10, requiresAcrylic: true },
+  'notif-calendar': { width: 356, height: 420, cornerRadius: 10, requiresAcrylic: true },
+  'mac-activity': { width: 364, height: 220, cornerRadius: 10, requiresAcrylic: true },
+  'hover-preview': { width: 304, height: 234, cornerRadius: 12, requiresAcrylic: true },
+  'tooltip': { width: 160, height: 32, cornerRadius: 8, requiresAcrylic: false },
+  'mac-menu': { width: 236, height: 220, cornerRadius: 10, requiresAcrylic: true },
+  'context-menu': { width: 236, height: 280, cornerRadius: 10, requiresAcrylic: true },
+  'tray-context-menu': { width: 210, height: 140, cornerRadius: 10, requiresAcrylic: true },
+  'trash-context-menu': { width: 210, height: 140, cornerRadius: 10, requiresAcrylic: true },
+  'taskbar-context-menu': { width: 236, height: 180, cornerRadius: 10, requiresAcrylic: true },
+  'winx-menu': { width: 236, height: 280, cornerRadius: 10, requiresAcrylic: true },
+  'search': { width: 440, height: 460, cornerRadius: 12, requiresAcrylic: true },
+  'style-picker': { width: 340, height: 360, cornerRadius: 12, requiresAcrylic: true },
+  'icon-picker': { width: 380, height: 320, cornerRadius: 12, requiresAcrylic: true },
+  'window-flyout': { width: 280, height: 220, cornerRadius: 10, requiresAcrylic: true },
+  'system-tray': { width: 220, height: 140, cornerRadius: 10, requiresAcrylic: true },
+  'app-overflow': { width: 320, height: 260, cornerRadius: 10, requiresAcrylic: true }
+};
+
 // Cache for native Windows Shell extracted executable icons (bounded LRU)
 const MAX_ICON_CACHE = 150;
 const iconCache = new Map();
@@ -1544,6 +1564,10 @@ class TaskbarManager {
     }
     for (const timer of this.hideTimers.values()) clearTimeout(timer);
     this.hideTimers.clear();
+    if (this._popupPrewarmTimer) {
+      clearTimeout(this._popupPrewarmTimer);
+      this._popupPrewarmTimer = null;
+    }
     if (this._popupIdleTimers) {
       for (const timer of this._popupIdleTimers.values()) clearTimeout(timer);
       this._popupIdleTimers.clear();
@@ -1638,6 +1662,10 @@ class TaskbarManager {
     }
     for (const timer of this.hideTimers.values()) clearTimeout(timer);
     this.hideTimers.clear();
+    if (this._popupPrewarmTimer) {
+      clearTimeout(this._popupPrewarmTimer);
+      this._popupPrewarmTimer = null;
+    }
     if (this._popupIdleTimers) {
       for (const timer of this._popupIdleTimers.values()) clearTimeout(timer);
       this._popupIdleTimers.clear();
@@ -1811,7 +1839,7 @@ class TaskbarManager {
         preload: path.join(__dirname, '../renderer/taskbar-preload.js'),
         contextIsolation: true,
         nodeIntegration: false,
-        backgroundThrottling: true
+        backgroundThrottling: false
       }
     });
 
@@ -1832,6 +1860,7 @@ class TaskbarManager {
       if (this.cachedWindows) pWin.webContents.send('taskbar:windows-updated', this.cachedWindows);
       if (this.cachedTrayApps) pWin.webContents.send('taskbar:tray-apps-updated', this.cachedTrayApps);
       if (this.cachedActivityState) pWin.webContents.send('taskbar:activity-updated', this.cachedActivityState);
+      if (this.cachedFrontWindow) pWin.webContents.send('taskbar:front-window-updated', this.cachedFrontWindow);
       if (this.cachedDarkMode) pWin.webContents.send('taskbar:dark-mode-updated', this.cachedDarkMode);
       if (this.cachedBackdropTone) {
         pWin.webContents.send('taskbar:backdrop-tone-updated', this.resolveBackdropToneForDisplay(pWin, liveDisplay, this.cachedBackdropTone));
@@ -1843,6 +1872,9 @@ class TaskbarManager {
         });
       }
       this.applyDisplayGlass(dId);
+      if (!this.openPopupDisplays.has(dId) && !pWin.isVisible()) {
+        try { pWin.webContents.setBackgroundThrottling(true); } catch { }
+      }
     });
 
     pWin.on('blur', () => {
@@ -2203,6 +2235,21 @@ class TaskbarManager {
     }
     this.syncMacTopSurfaceSafety(displays, tbCfg, 'create-windows');
     this.syncMacDockWindows(displays, htmlPath, tbCfg);
+    if (this._popupPrewarmTimer) {
+      clearTimeout(this._popupPrewarmTimer);
+      this._popupPrewarmTimer = null;
+    }
+    if (tbCfg.enabled && primaryDisplay && !this.popupWindows.has(primaryDisplay.id)) {
+      this._popupPrewarmTimer = setTimeout(() => {
+        this._popupPrewarmTimer = null;
+        if (!this.settings?.customTaskbar?.enabled) return;
+        const pDisp = screen.getPrimaryDisplay();
+        if (pDisp && this.windows.has(pDisp.id) && !this.popupWindows.has(pDisp.id)) {
+          this._createPopupWindowForDisplay(pDisp, htmlPath, this.settings.customTaskbar || {});
+        }
+      }, 600);
+      if (typeof this._popupPrewarmTimer.unref === 'function') this._popupPrewarmTimer.unref();
+    }
   }
 
   setWinBoundsIfChanged(win, nextBounds, eventName = 'setWinBoundsIfChanged') {
@@ -2303,8 +2350,8 @@ class TaskbarManager {
     } catch { }
   }
 
-  applyDisplayGlass(displayId) {
-    if (!this.mediaController) return;
+  async applyDisplayGlass(displayId) {
+    if (!this.mediaController) return { active: false };
     const win = this.windows.get(displayId);
     const hwnd = this.getHwndString(win);
     const tbCfg = this.settings.customTaskbar || {};
@@ -2314,28 +2361,34 @@ class TaskbarManager {
       : (this.cachedBackdropTone || { tone: 'dark', luma: 0.25 });
 
     if (this.isMacTahoeDesktop(tbCfg) && tbCfg.enabled && this.glassBackend) {
+      let barRes = { active: false };
+      let popupRes = { active: false };
       if (hwnd) {
-        this.glassBackend.applyWindowBackdrop(win, hwnd, 'bar', tbCfg, resolvedTone);
+        barRes = await this.glassBackend.applyWindowBackdrop(win, hwnd, 'bar', tbCfg, resolvedTone);
       }
       const pWin = this.popupWindows.get(displayId);
       if (pWin && !pWin.isDestroyed()) {
         const pHwnd = this.getHwndString(pWin);
+        const st = this.displayMap.get(displayId);
+        const pKind = String(st?.popupKind || '');
+        const pSpec = POPUP_SPECS[pKind] || { requiresAcrylic: true };
+        const roleForPopup = pSpec.requiresAcrylic === false ? 'off' : 'popup';
         if (pHwnd) {
           const pTone = display ? this.resolveBackdropToneForDisplay(pWin, display, this.cachedBackdropTone || resolvedTone) : resolvedTone;
-          const pRes = this.glassBackend.applyWindowBackdrop(pWin, pHwnd, 'popup', tbCfg, pTone);
-          try { pWin.setHasShadow(Boolean(pRes?.active)); } catch { }
+          popupRes = await this.glassBackend.applyWindowBackdrop(pWin, pHwnd, roleForPopup, tbCfg, pTone);
+          try { pWin.setHasShadow(Boolean(popupRes?.active && roleForPopup === 'popup')); } catch { }
         }
       }
-      return;
+      return { bar: barRes, popup: popupRes, active: Boolean(barRes?.active || popupRes?.active) };
     }
 
     if (this.glassBackend && hwnd) {
-      this.glassBackend.applyWindowBackdrop(win, hwnd, 'off', tbCfg, resolvedTone);
+      await this.glassBackend.applyWindowBackdrop(win, hwnd, 'off', tbCfg, resolvedTone);
     }
     const pWin = this.popupWindows.get(displayId);
     if (this.glassBackend && pWin && !pWin.isDestroyed()) {
       const pHwnd = this.getHwndString(pWin);
-      if (pHwnd) this.glassBackend.applyWindowBackdrop(pWin, pHwnd, 'off', tbCfg, resolvedTone);
+      if (pHwnd) await this.glassBackend.applyWindowBackdrop(pWin, pHwnd, 'off', tbCfg, resolvedTone);
       try { pWin.setHasShadow(false); } catch { }
     }
 
@@ -2394,8 +2447,32 @@ class TaskbarManager {
     this.mediaController.setWindowGlass(hwnd, true, scaledRects, radiusPx, false, colHex);
   }
 
+  _waitPopupContentReady(popupId, timeoutMs = 110) {
+    if (!this._pendingPopupContentResolvers) this._pendingPopupContentResolvers = new Map();
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this._pendingPopupContentResolvers.delete(popupId);
+        resolve({ ready: true, timedOut: true });
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      this._pendingPopupContentResolvers.set(popupId, () => {
+        clearTimeout(timer);
+        this._pendingPopupContentResolvers.delete(popupId);
+        resolve({ ready: true, timedOut: false });
+      });
+    });
+  }
+
   openPopup(displayId, popupReq = {}) {
-    popupReq = { ...popupReq, popupId: ++this.popupSequence };
+    const popupId = ++this.popupSequence;
+    const reqKind = String(popupReq.kind || 'flyout');
+    const spec = POPUP_SPECS[reqKind] || { width: 360, height: 320, cornerRadius: 10, requiresAcrylic: true };
+    popupReq = {
+      ...popupReq,
+      popupId,
+      width: Number(popupReq.width) > 0 ? Number(popupReq.width) : spec.width,
+      height: Number(popupReq.height) > 0 ? Number(popupReq.height) : spec.height
+    };
     const tbCfg = this.settings.customTaskbar || {};
     const display = screen.getAllDisplays().find(d => d.id === displayId);
     const barWin = this.windows.get(displayId);
@@ -2433,10 +2510,11 @@ class TaskbarManager {
 
     this.hoverPreviewDisplays.delete(displayId);
     this.hoverPreviewBounds.delete(displayId);
+    st.popupPhase = 'PREPARING';
     st.popupAnchorReq = { ...popupReq };
     st.popupBounds = nextPopBounds;
-    st.popupKind = String(popupReq.kind || 'flyout');
-    st.popupOwnerKey = String(popupReq.ownerKey || popupReq.kind || '');
+    st.popupKind = reqKind;
+    st.popupOwnerKey = String(popupReq.ownerKey || reqKind);
     const asTooltip = Boolean(popupReq.asTooltip);
     st.popupOpen = !asTooltip;
     if (!asTooltip) {
@@ -2446,27 +2524,18 @@ class TaskbarManager {
       this.revealTaskbar(displayId);
     }
 
-    this.windowController.commitPopupBounds(displayId, pWin, nextPopBounds, display, 'openPopup:pre', 'TaskbarManager');
+    // 1. BOUNDS_COMMITTED while window stays hidden / staged
+    this.windowController.commitPopupBounds(displayId, pWin, nextPopBounds, display, 'openPopup:staged', 'TaskbarManager');
+    st.popupPhase = 'BOUNDS_COMMITTED';
     this.setWinIgnoreMouse(pWin, displayId, asTooltip, 'popup');
     const zLevel = (popupReq.asModal || popupReq.focusable || st.popupKind === 'search' || st.popupKind === 'wifi-pw')
       ? 'modal-panel'
       : 'pop-up-menu';
-    this.windowController.commitVisibility(displayId, pWin, true, 'openPopup');
-    this.windowController.commitPopupBounds(displayId, pWin, nextPopBounds, display, 'openPopup:post', 'TaskbarManager');
-    this.windowController.commitZOrder(displayId, pWin, true, zLevel, 'openPopup', 'TaskbarManager', 'popup');
-    this.applyDisplayGlass(displayId);
 
-    if (popupReq.focusable && !asTooltip) {
-      try {
-        pWin.setFocusable(true);
-        pWin.focus();
-      } catch { }
-    } else {
-      try { pWin.setFocusable(false); } catch { }
-    }
-
-    const sendPayload = () => {
-      if (st.popupAnchorReq !== pendingAnchor || this.popupWindows.get(displayId) !== pWin) return;
+    const revealSequence = async () => {
+      if (!st.popupAnchorReq || st.popupAnchorReq.popupId !== popupId || this.popupWindows.get(displayId) !== pWin || st.popupPhase === 'CLOSING' || st.popupPhase === 'CLOSED') {
+        return;
+      }
       if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
         if (this.cachedBackdropTone) {
           pWin.webContents.send('taskbar:backdrop-tone-updated', this.resolveBackdropToneForDisplay(pWin, display, this.cachedBackdropTone));
@@ -2480,29 +2549,64 @@ class TaskbarManager {
           barBounds: anchorBounds
         });
       }
+
+      // 2. Wait for CONTENT_READY + MATERIAL_READY before showing window (eliminates blank/unclipped flashes)
+      const matTimeoutMs = spec.requiresAcrylic === false ? 550 : 180;
+      const [contentAck, matAck] = await Promise.all([
+        this._waitPopupContentReady(popupId, 110),
+        Promise.race([
+          this.applyDisplayGlass(displayId),
+          new Promise((r) => setTimeout(() => r({ timedOut: true }), matTimeoutMs))
+        ])
+      ]);
+      if (!st.popupAnchorReq || st.popupAnchorReq.popupId !== popupId || this.popupWindows.get(displayId) !== pWin || st.popupPhase === 'CLOSING' || st.popupPhase === 'CLOSED') {
+        return;
+      }
+      st.popupPhase = (matAck && matAck.active) || !spec.requiresAcrylic ? 'MATERIAL_READY' : 'CONTENT_READY';
+      this.windowController.commitPopupBounds(displayId, pWin, nextPopBounds, display, 'openPopup:reveal', 'TaskbarManager');
+      this.windowController.commitVisibility(displayId, pWin, true, 'openPopup');
+      this.windowController.commitZOrder(displayId, pWin, true, zLevel, 'openPopup', 'TaskbarManager', 'popup');
+      st.popupPhase = 'VISIBLE';
+
+      if (popupReq.focusable && !asTooltip) {
+        try {
+          pWin.setFocusable(true);
+          pWin.focus();
+        } catch { }
+      } else {
+        try { pWin.setFocusable(false); } catch { }
+      }
+
       if (barWin && !barWin.isDestroyed() && barWin.webContents && !barWin.webContents.isDestroyed()) {
         barWin.webContents.send('taskbar:popup-state-changed', {
           open: !asTooltip,
           kind: st.popupKind,
-          ownerKey: st.popupOwnerKey
+          ownerKey: st.popupOwnerKey,
+          popupId
         });
       }
       if (macDockWin && !macDockWin.isDestroyed() && macDockWin.webContents && !macDockWin.webContents.isDestroyed()) {
         macDockWin.webContents.send('taskbar:popup-state-changed', {
           open: !asTooltip,
           kind: st.popupKind,
-          ownerKey: st.popupOwnerKey
+          ownerKey: st.popupOwnerKey,
+          popupId
         });
       }
     };
 
-    const pendingAnchor = st.popupAnchorReq;
     if (this.popupReadyDisplays.has(displayId) || !pWin.webContents.isLoadingMainFrame()) {
-      sendPayload();
+      revealSequence().catch((err) => {
+        console.error('[TaskbarManager] revealSequence error:', err?.stack || err);
+      });
     } else {
-      pWin.webContents.once('did-finish-load', () => sendPayload());
+      pWin.webContents.once('did-finish-load', () => {
+        revealSequence().catch((err) => {
+          console.error('[TaskbarManager] revealSequence(did-finish-load) error:', err?.stack || err);
+        });
+      });
     }
-    return { ok: true, bounds: nextPopBounds };
+    return { ok: true, bounds: nextPopBounds, popupId };
   }
 
   resizePopup(displayId, sizeReq = {}) {
@@ -2548,6 +2652,7 @@ class TaskbarManager {
     if (st?.popupHover) this.hoveredDisplays.delete(displayId);
     this.openPopupDisplays.delete(displayId);
     if (st) {
+      st.popupPhase = 'CLOSING';
       st.popupOpen = false;
       st.popupKind = '';
       st.popupOwnerKey = '';
@@ -2555,6 +2660,7 @@ class TaskbarManager {
       st.popupAnchorReq = null;
     }
     if (!wasOpen && !opts?.force) {
+      if (st) st.popupPhase = 'CLOSED';
       return { ok: true, alreadyClosed: true };
     }
     if (this.dwmPreviewOwnerDisplayId === displayId) {
@@ -2592,6 +2698,7 @@ class TaskbarManager {
         this._popupIdleTimers.set(displayId, idleT);
       }
     }
+    if (st) st.popupPhase = 'CLOSED';
     this.pruneCaches('popup-close');
     if (barWin && !barWin.isDestroyed() && barWin.webContents && !barWin.webContents.isDestroyed()) {
       barWin.webContents.send('taskbar:popup-state-changed', { open: false, kind: '', ownerKey: '' });
@@ -3852,6 +3959,7 @@ Add-Type -TypeDefinition $c -Language CSharp
       });
 
       bindMc('front-window', (front) => {
+        this.cachedFrontWindow = front;
         this.broadcast('taskbar:front-window-updated', front);
         const hwndStr = front && front.hwnd ? String(front.hwnd) : '';
         const alreadyKnown = hwndStr && Array.isArray(this.cachedWindows) && this.cachedWindows.some(w => String(w.hwnd) === hwndStr);
@@ -5058,6 +5166,13 @@ Add-Type -TypeDefinition $c -Language CSharp
       }
       return this.actionResult(false, null, 'notch_window_unavailable');
     });
+    ipcMain.handle('taskbar:open-main-notch', (_event, tab) => {
+      if (typeof global.openNotchTab === 'function') {
+        global.openNotchTab(tab || '');
+        return this.actionResult(true, { tab: tab || 'home' });
+      }
+      return this.actionResult(false, null, 'notch_window_unavailable');
+    });
     ipcMain.handle('taskbar:open-settings', () => {
       if (typeof global.openSettingsWindow === 'function') {
         global.openSettingsWindow('taskbar');
@@ -5428,6 +5543,12 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (barWin && !barWin.isDestroyed() && !barWin.webContents.isDestroyed()) {
         barWin.webContents.send('taskbar:mac-activity-popup-hover', { hovered: Boolean(hovered) });
       }
+    });
+    ipcMain.on('taskbar:popup-content-ready', (_event, payload = {}) => {
+      const pid = payload?.popupId;
+      if (!pid || !this._pendingPopupContentResolvers) return;
+      const fn = this._pendingPopupContentResolvers.get(pid);
+      if (typeof fn === 'function') fn();
     });
     ipcMain.handle('taskbar:clear-notifications', () => {
       if (!this.mediaController?.clearAllNotifications) {

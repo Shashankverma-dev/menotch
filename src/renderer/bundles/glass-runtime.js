@@ -16052,6 +16052,7 @@ void main() {
   }
   var WebGLSurfaceLayer = ({
     shaderParams,
+    paused = false,
     shapeWidth,
     shapeHeight,
     onBackendChange
@@ -16060,7 +16061,10 @@ void main() {
     const rendererRef = (0, import_react.useRef)(null);
     const paramsRef = (0, import_react.useRef)(shaderParams);
     paramsRef.current = shaderParams;
+    const pausedRef = (0, import_react.useRef)(paused);
+    pausedRef.current = paused;
     const drawNow = () => {
+      if (pausedRef.current) return;
       const canvas = canvasRef.current;
       const renderer = rendererRef.current;
       if (!canvas || !renderer || !renderer.isReady()) return;
@@ -16115,8 +16119,9 @@ void main() {
       };
     }, [shaderParams.performanceMode, shaderParams.hasBackdrop]);
     (0, import_react.useEffect)(() => {
-      drawNow();
+      if (!paused) drawNow();
     }, [
+      paused,
       shaderParams.isLight,
       shaderParams.cornerRadius,
       shaderParams.shapeSmoothing,
@@ -16253,7 +16258,7 @@ void main() {
         },
         children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { className: "mn-lg-stage", children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(GlassErrorBoundary, { fallback: backingEl, children: [
           backingEl,
-          !resolved.paused && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WebGLSurfaceLayer, { shaderParams, onBackendChange: setBackend })
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)(WebGLSurfaceLayer, { shaderParams, paused: resolved.paused, onBackendChange: setBackend })
         ] }) })
       }
     );

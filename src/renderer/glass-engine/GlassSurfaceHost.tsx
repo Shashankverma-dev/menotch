@@ -162,6 +162,7 @@ function buildStaticBackingStyle(
 
 interface WebGLSurfaceLayerProps {
   shaderParams: LiquidGlassShaderParams;
+  paused?: boolean;
   shapeWidth?: number;
   shapeHeight?: number;
   onBackendChange?: (backend: 'webgl2' | 'fallback') => void;
@@ -169,6 +170,7 @@ interface WebGLSurfaceLayerProps {
 
 const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
   shaderParams,
+  paused = false,
   shapeWidth,
   shapeHeight,
   onBackendChange,
@@ -177,8 +179,11 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
   const rendererRef = useRef<LiquidGlassWebGLRenderer | null>(null);
   const paramsRef = useRef<LiquidGlassShaderParams>(shaderParams);
   paramsRef.current = shaderParams;
+  const pausedRef = useRef<boolean>(paused);
+  pausedRef.current = paused;
 
   const drawNow = () => {
+    if (pausedRef.current) return;
     const canvas = canvasRef.current;
     const renderer = rendererRef.current;
     if (!canvas || !renderer || !renderer.isReady()) return;
@@ -240,8 +245,9 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
   }, [shaderParams.performanceMode, shaderParams.hasBackdrop]);
 
   useEffect(() => {
-    drawNow();
+    if (!paused) drawNow();
   }, [
+    paused,
     shaderParams.isLight,
     shaderParams.cornerRadius,
     shaderParams.shapeSmoothing,
@@ -392,9 +398,7 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
       <div className="mn-lg-stage">
         <GlassErrorBoundary fallback={backingEl}>
           {backingEl}
-          {!resolved.paused && (
-            <WebGLSurfaceLayer shaderParams={shaderParams} onBackendChange={setBackend} />
-          )}
+          <WebGLSurfaceLayer shaderParams={shaderParams} paused={resolved.paused} onBackendChange={setBackend} />
         </GlassErrorBoundary>
       </div>
     </div>

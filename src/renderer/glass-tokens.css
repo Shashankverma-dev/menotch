@@ -69,7 +69,8 @@ body[data-backdrop-tone="busy"] {
   --lg-rim-border: rgba(255, 255, 255, 0.28);
 }
 
-/* Bright / Pearl Light Wallpaper Adaptation */
+/* Bright / Pearl Surface Backdrop Adaptation (Local surface tokens only — never flips global app theme) */
+body[data-surface-tone="light"],
 body[data-backdrop-tone="light"],
 body.light-theme {
   --lg-surface-bg: linear-gradient(155deg, rgba(248, 251, 255, 0.78), rgba(232, 239, 250, 0.74));
@@ -94,6 +95,7 @@ body[data-os-transparency="off"] {
   --lg-surface-deep-bg: rgba(20, 24, 36, 0.98);
 }
 
+body[data-os-transparency="off"][data-surface-tone="light"],
 body[data-os-transparency="off"][data-backdrop-tone="light"],
 body[data-os-transparency="off"].light-theme {
   --lg-surface-bg: rgba(244, 247, 252, 0.97);
