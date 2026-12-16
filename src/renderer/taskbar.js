@@ -4146,10 +4146,10 @@
     if (!macNotchOpenedByHover) return;
     if (!['EXPANDED', 'EXPANDING', 'OPEN_REQUESTED', 'OPENING'].includes(macNotchHoverState)) return;
     macNotchHoverState = 'COLLAPSE_PENDING';
-    const delay = isMacReducedMotion() ? 100 : (graceMs || 220);
+    const delay = isMacReducedMotion() ? 100 : (graceMs || 280);
     macNotchLeaveTimer = setTimeout(() => {
       macNotchLeaveTimer = null;
-      if (macNotchFlyoutHovered) {
+      if (macNotchFlyoutHovered || barRemotePopupHovered || macActivityBay?.matches(':hover')) {
         macNotchHoverState = 'EXPANDED';
         return;
       }
@@ -4690,16 +4690,18 @@
   // 7d. Quick Settings Flyout Controller (Windows 11 Action Center)
   function toggleQuickSettings(anchorEl, subView = 'main') {
     if (!quickSettingsFlyout) return;
+    const wantedView = subView || 'main';
     if (!IS_POPUP_ROLE) {
-      if (barRemotePopupState.open && barRemotePopupState.kind === 'quick-settings') {
+      const curView = barRemotePopupState.subView || 'main';
+      if (barRemotePopupState.open && barRemotePopupState.kind === 'quick-settings' && curView === wantedView) {
         hideQuickSettings();
       } else {
-        showQuickSettings(anchorEl, subView);
+        showQuickSettings(anchorEl, wantedView);
       }
       return;
     }
     if (quickSettingsFlyout.classList.contains('hidden')) {
-      showQuickSettings(anchorEl, subView);
+      showQuickSettings(anchorEl, wantedView);
     } else {
       hideQuickSettings();
     }
@@ -5324,6 +5326,7 @@
     closeOtherFlyouts(quickSettingsFlyout);
     ensurePopupGlass('qs');
     setQsSubView(subView || 'main');
+    handleMediaUpdate(latestMediaPayload);
     quickSettingsFlyout.scrollTop = 0;
     const activeQsView = quickSettingsFlyout.querySelector('.tb-qs-view:not(.hidden)');
     if (activeQsView) activeQsView.scrollTop = 0;
@@ -6584,16 +6587,17 @@
       }
       container.classList.toggle('has-rdev-glass', glassActive);
     }
+    const applyDockDimensions = !(isMacTahoe && !IS_MAC_DOCK_ROLE);
     const barHVal = isMacTahoe
       ? `${Math.min(76, Math.max(54, Math.max(28, Math.min(64, Number(cfg?.macDockIconSize) || 42)) + 26))}px`
       : (cfg?.barHeight ? `${Math.max(38, Math.min(64, Number(cfg.barHeight)))}px` : '');
     if (tbDockMainClusterEl) {
-      tbDockMainClusterEl.style.borderRadius = (isDock) ? `${cr}px` : '';
-      tbDockMainClusterEl.style.height = (isDock && barHVal) ? barHVal : '';
+      tbDockMainClusterEl.style.borderRadius = (applyDockDimensions && isDock) ? `${cr}px` : '';
+      tbDockMainClusterEl.style.height = (applyDockDimensions && isDock && barHVal) ? barHVal : '';
     }
     [islandStart, islandApps, islandTray].forEach((isl) => {
       if (!isl) return;
-      const pillOwned = isIslands || (isDock && isl === islandTray);
+      const pillOwned = applyDockDimensions && (isIslands || (isDock && isl === islandTray));
       isl.style.borderRadius = pillOwned ? `${cr}px` : '';
       isl.style.height = (pillOwned && barHVal) ? barHVal : '';
     });
@@ -6869,13 +6873,13 @@
 
   if (IS_POPUP_ROLE && typeof ResizeObserver !== 'undefined') {
     const popupResizeMap = [
-      [quickSettingsFlyout, getQsTargetWidth()],
-      [qsMainView, getQsTargetWidth()],
-      [qsWifiView, getQsTargetWidth()],
-      [qsBtView, getQsTargetWidth()],
-      [qsAudioView, getQsTargetWidth()],
-      [qsVpnView, getQsTargetWidth()],
-      [qsA11yView, getQsTargetWidth()],
+      [quickSettingsFlyout, () => getQsTargetWidth()],
+      [qsMainView, () => getQsTargetWidth()],
+      [qsWifiView, () => getQsTargetWidth()],
+      [qsBtView, () => getQsTargetWidth()],
+      [qsAudioView, () => getQsTargetWidth()],
+      [qsVpnView, () => getQsTargetWidth()],
+      [qsA11yView, () => getQsTargetWidth()],
       [notifCalFlyout, 344],
       [macActivityFlyout, 356],
       [searchFlyout, 440],
@@ -6892,7 +6896,8 @@
           ? quickSettingsFlyout
           : entry.target;
         if (flyoutEl && !flyoutEl.classList.contains('hidden')) {
-          schedulePopupResize(flyoutEl, pair[1]);
+          const targetW = typeof pair[1] === 'function' ? pair[1]() : pair[1];
+          schedulePopupResize(flyoutEl, targetW);
         }
       }
     });
@@ -6992,11 +6997,15 @@
       barRemotePopupState = {
         open: Boolean(st?.open),
         kind: String(st?.kind || ''),
-        ownerKey: String(st?.ownerKey || '')
+        ownerKey: String(st?.ownerKey || ''),
+        subView: Boolean(st?.open) ? String(st?.subView || barRemotePopupState.subView || '') : ''
       };
       if (!IS_MAC_DOCK_ROLE) {
         if (barRemotePopupState.open && barRemotePopupState.kind === 'mac-activity') {
-          if (macNotchHoverState === 'OPEN_REQUESTED' || macNotchHoverState === 'OPENING' || macNotchHoverState === 'EXPANDING') {
+          if (barRemotePopupHovered) {
+            if (macNotchLeaveTimer) { clearTimeout(macNotchLeaveTimer); macNotchLeaveTimer = null; }
+            macNotchHoverState = 'EXPANDED';
+          } else if (macNotchHoverState === 'OPEN_REQUESTED' || macNotchHoverState === 'OPENING' || macNotchHoverState === 'EXPANDING') {
             macNotchHoverState = 'EXPANDED';
           }
         } else if (['EXPANDED', 'OPEN_REQUESTED', 'OPENING', 'COLLAPSE_PENDING', 'COLLAPSING'].includes(macNotchHoverState)) {
@@ -7260,7 +7269,7 @@
       }
     });
   }
-  if (window.taskbar?.getNotifications) {
+  if (!IS_MAC_DOCK_ROLE && window.taskbar?.getNotifications) {
     window.taskbar.getNotifications().then((list) => {
       cachedNotifs = Array.isArray(list) ? list : [];
       renderNotifBadge();
@@ -7291,20 +7300,22 @@
   if (window.taskbar?.getSettings) {
     window.taskbar.getSettings().then(applySettings).catch((err) => { console.warn('[Taskbar] getSettings failed:', err?.message || err); });
   }
-  if (window.taskbar?.getVolume) {
+  if (!IS_MAC_DOCK_ROLE && window.taskbar?.getVolume) {
     window.taskbar.getVolume().then(syncVolumeState).catch((err) => { console.warn('[Taskbar] getVolume failed:', err?.message || err); });
   }
-  if (window.taskbar?.getNightLight) {
+  if (!IS_MAC_DOCK_ROLE && window.taskbar?.getNightLight) {
     window.taskbar.getNightLight().then((res) => syncNightLightState(res?.active)).catch((err) => { console.warn('[Taskbar] getNightLight failed:', err?.message || err); });
   }
-  scheduleWeatherSync(true);
-  if (window.taskbar?.getWindows) {
+  if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE) {
+    scheduleWeatherSync(true);
+  }
+  if (!IS_POPUP_ROLE && window.taskbar?.getWindows) {
     window.taskbar.getWindows().then((windows) => {
       rawWindowsList = Array.isArray(windows) ? windows : [];
       renderAppStrip();
     }).catch((err) => { console.warn('[Taskbar UI] init getWindows failed:', err?.message || err); });
   }
-  if (window.taskbar?.getTrayApps) {
+  if (!IS_MAC_DOCK_ROLE && window.taskbar?.getTrayApps) {
     window.taskbar.getTrayApps().then((trayApps) => {
       rawTrayList = Array.isArray(trayApps) ? trayApps : [];
       renderPromotedTrayApps();

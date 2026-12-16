@@ -5639,7 +5639,7 @@ Add-Type -TypeDefinition $c -Language CSharp
     ipcMain.on('taskbar:notify-popup-hovered', (event, hovered) => {
       const pWin = BrowserWindow.fromWebContents(event.sender);
       const dId = this.getDisplayIdForWindow(pWin);
-      if (!dId) return;
+      if (dId === null || dId === undefined) return;
       const barWin = this.windows.get(dId);
       if (barWin && !barWin.isDestroyed() && !barWin.webContents.isDestroyed()) {
         barWin.webContents.send('taskbar:mac-activity-popup-hover', { hovered: Boolean(hovered) });

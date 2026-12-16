@@ -112,11 +112,12 @@ function resolveTintTuple(resolved: LiquidGlassSurfaceConfig, role: 'taskbar' | 
       : [0.06, 0.13, 0.25, Math.min(0.60, Math.max(darkFloor, resolved.tintOpacity))];
   }
   if (resolved.finish === 'clear') {
-    return [0.04, 0.06, 0.10, Math.min(0.46, Math.max(0.10, resolved.tintOpacity))];
+    const clearFloor = role === 'popup' ? 0.34 : 0.12;
+    return [0.04, 0.06, 0.10, Math.min(0.56, Math.max(clearFloor, resolved.tintOpacity))];
   }
   return role === 'notch'
     ? [0.04, 0.055, 0.09, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))]
-    : [0.06, 0.09, 0.16, Math.min(0.56, Math.max(darkFloor, resolved.tintOpacity))];
+    : [0.06, 0.09, 0.16, Math.min(role === 'popup' ? 0.72 : 0.56, Math.max(darkFloor, resolved.tintOpacity))];
 }
 
 function tupleToRgba(t: [number, number, number, number], alphaScale = 1): string {

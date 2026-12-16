@@ -123,26 +123,26 @@ class GlassBackend {
     const glassMode = String(tbCfg?.macDockGlassMode || tbCfg?.liquidGlass?.finish || 'adaptive');
     // Only use bright pearl acrylic when explicitly selected; adaptive mode stays cool translucent crystal glass even on light backdrops
     if (glassMode === 'pearl') {
-      return role === 'bar' ? '58EFF4FA' : '74F2F6FC';
+      return role === 'bar' ? '64EFF4FA' : '82F2F6FC';
     }
     if (tone === 'light') {
-      return role === 'bar' ? '4C0E1422' : '62101728';
+      return role === 'bar' ? '5C0E1422' : '76101728';
     }
     if (glassMode === 'clear') {
-      return role === 'bar' ? '260E1420' : (tone === 'busy' ? '44121926' : '2E101622');
+      return role === 'bar' ? '320E1420' : (tone === 'busy' ? '54121926' : '42101622');
     }
     if (glassMode === 'tinted' && tbCfg?.macDockTintColor) {
       const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(tbCfg.macDockTintColor).trim());
       if (m) {
-        const opVal = Math.max(0.18, Math.min(0.62, (Number(tbCfg?.macDockOpacity ?? 68) / 100) * 0.65));
+        const opVal = Math.max(0.24, Math.min(0.68, (Number(tbCfg?.macDockOpacity ?? 68) / 100) * 0.72));
         const a = Math.round(opVal * 255).toString(16).padStart(2, '0').toUpperCase();
         return `${a}${m[3].toUpperCase()}${m[2].toUpperCase()}${m[1].toUpperCase()}`;
       }
     }
     if (tone === 'busy') {
-      return role === 'bar' ? '580D1320' : '680F1524';
+      return role === 'bar' ? '620D1320' : '7A0F1524';
     }
-    return role === 'bar' ? '3A0D121D' : '4A0F1522';
+    return role === 'bar' ? '4A0D121E' : '660F1524';
   }
 
   _notifyRenderer(win, payload) {

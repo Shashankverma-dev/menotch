@@ -5431,10 +5431,14 @@ while ($true) {
           Set-ItemProperty -LiteralPath $persKey -Name "SystemUsesLightTheme" -Value $lightVal -Type DWord -ErrorAction Stop
           $isDark = $wantDark
           $isSysDark = $wantDark
+          $msgPtr = [IntPtr]::Zero
           try {
             $tmp = [IntPtr]::Zero
-            [void][TwoCode.Front]::SendMessageTimeout([IntPtr]0xFFFF, 0x001A, [IntPtr]::Zero, [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni("ImmersiveColorSet"), 2, 120, [ref]$tmp)
-          } catch {}
+            $msgPtr = [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni("ImmersiveColorSet")
+            [void][TwoCode.Front]::SendMessageTimeout([IntPtr]0xFFFF, 0x001A, [IntPtr]::Zero, $msgPtr, 2, 120, [ref]$tmp)
+          } catch {} finally {
+            if ($msgPtr -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::FreeHGlobal($msgPtr) }
+          }
         }
         $dmRes = @{ ok = $dmOk; dark = $isDark; systemDark = $isSysDark }
         Say @{ dark_mode = $dmRes }
