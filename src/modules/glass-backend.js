@@ -163,9 +163,12 @@ class GlassBackend {
 
     const rec = this._getOrCreateState(hwnd);
     const caps = this.probeCapabilities(tbCfg);
-    const shouldEnable = Boolean(caps.nativeAcrylicAvailable && (role === 'bar' || role === 'popup'));
-    const isMacBar = role === 'bar' && String(tbCfg?.style || tbCfg?.look || '').toLowerCase() === 'macos-tahoe-dock';
-    const cp = (role === 'bar' && !isMacBar) ? 1 : (caps.supportsDwmRoundCorners ? 2 : 0);
+    // Win32/Chromium clamps frameless 32-DIP bar BrowserWindows to 64px physical height and SWCA
+    // AccentState=4 ignores SetWindowRgn on DirectComposition HWNDs, painting an extra ~30px dark slab
+    // over Chrome tabs. Keep native SWCA strictly for >=64px popup surfaces; role='bar' renders 32-DIP
+    // optical glass inside its exact Chromium viewport + SetWindowRgn hit-test clip.
+    const shouldEnable = Boolean(caps.nativeAcrylicAvailable && role === 'popup');
+    const cp = caps.supportsDwmRoundCorners ? 2 : 0;
     const hex = shouldEnable ? this.resolveAbgrTint(role, tbCfg, backdropTone) : '00000000';
     const desiredSig = shouldEnable ? `1|${cp}|${hex}` : 'off';
 
@@ -191,7 +194,7 @@ class GlassBackend {
 
     const executeOne = async (targetWin, targetHwnd, targetRole, targetCfg, targetTone) => {
       const c = this.probeCapabilities(targetCfg);
-      const enable = Boolean(c.nativeAcrylicAvailable && (targetRole === 'bar' || targetRole === 'popup'));
+      const enable = Boolean(c.nativeAcrylicAvailable && targetRole === 'popup');
 
       if (!enable) {
         rec.requestedSignature = 'off';
@@ -216,8 +219,7 @@ class GlassBackend {
         return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: Boolean(offRes?.success), capabilities: c };
       }
 
-      const isMacBarNow = targetRole === 'bar' && String(targetCfg?.style || targetCfg?.look || '').toLowerCase() === 'macos-tahoe-dock';
-      const cornerPref = (targetRole === 'bar' && !isMacBarNow) ? 1 : (c.supportsDwmRoundCorners ? 2 : 0);
+      const cornerPref = c.supportsDwmRoundCorners ? 2 : 0;
       const abgrHex = this.resolveAbgrTint(targetRole, targetCfg, targetTone);
       const sig = `1|${cornerPref}|${abgrHex}`;
       rec.requestedSignature = sig;

@@ -13,8 +13,9 @@
   if (document.body) {
     document.body.classList.add(IS_POPUP_ROLE ? 'role-popup' : (IS_MAC_DOCK_ROLE ? 'role-mac-dock' : 'role-bar'));
   }
-  const MAX_OPTIONAL_MAGNIFICATION = 1.12;
   const MAC_CONTROL_CENTER_WIDTH = 372;
+  const MAC_CONTROL_CENTER_MAIN_HEIGHT = 452;
+  const MAC_CONTROL_CENTER_SUB_HEIGHT = 472;
   function getQsTargetWidth() {
     return document.body?.classList.contains('mac-desktop-enabled') ? MAC_CONTROL_CENTER_WIDTH : 376;
   }
@@ -28,6 +29,7 @@
   let lastPopupFitSig = '';
   let popupCommand = null;
   let popupResizeCount = 0;
+  let lastPopupResizeHistory = [];
   let lastHoverOwnerKey = '';
   let lastHoverWinCount = -1;
 
@@ -103,6 +105,7 @@
   const macActNext = document.getElementById('tbMacActNext');
   const btnMacSearch = document.getElementById('tbBtnMacSearch');
   const btnMacTaskView = document.getElementById('tbBtnMacTaskView');
+  const btnMacOverflow = document.getElementById('tbBtnMacOverflow');
   const btnMacBt = document.getElementById('tbBtnMacBt');
   const btnMacControlCenter = document.getElementById('tbBtnMacControlCenter');
   const macActivityFlyout = document.getElementById('tbMacActivityFlyout');
@@ -162,7 +165,11 @@
   // Notification Center & Calendar Flyout
   const notifCalFlyout = document.getElementById('tbNotifCalendarFlyout');
   const notifList = document.getElementById('tbNotifList');
+  const notificationSection = notifList?.closest('.tb-nc-section');
+  const notificationHome = notificationSection?.parentElement;
   const notifClearAll = document.getElementById('tbNotifClearAll');
+  const notifShowAllBtn = document.getElementById('tbNotifShowAll');
+  let macNotifsExpanded = false;
   const calMonthLabel = document.getElementById('tbCalMonthLabel');
   const calTodayBtn = document.getElementById('tbCalTodayBtn');
   const calPrevBtn = document.getElementById('tbCalPrevBtn');
@@ -273,6 +280,8 @@
   const tbIslandAppsGlassHostEl = document.getElementById('tbIslandAppsGlassHost');
   const tbIslandTrayGlassHostEl = document.getElementById('tbIslandTrayGlassHost');
   const tbQsGlassHostEl = document.getElementById('tbQsGlassHost');
+  const tbMacCcGlassHostEl = document.getElementById('tbMacCcGlassHost');
+  const tbNcCardGlassHostEl = document.getElementById('tbNcCardGlassHost');
   const tbHoverGlassHostEl = document.getElementById('tbHoverGlassHost');
   const tbWindowFlyoutGlassHostEl = document.getElementById('tbWindowFlyoutGlassHost');
   const tbTrayGlassHostEl = document.getElementById('tbTrayGlassHost');
@@ -284,6 +293,8 @@
     islandApps: null,
     islandTray: null,
     qs: null,
+    ccMain: null,
+    ncCard: null,
     hover: null,
     winFlyout: null,
     tray: null,
@@ -626,7 +637,10 @@
         hours = hours % 12 || 12;
       }
       const mins = String(now.getMinutes()).padStart(2, '0');
-      const timeStr = `${days[now.getDay()]}, ${months[now.getMonth()]} ${now.getDate()}  ${hours}:${mins}${secStr}${ampm}`;
+      const compactLevel = Number(document.body?.dataset?.macBarCompact || 0);
+      const datePrefix = (showDate && compactLevel === 0 && (container?.clientWidth || window.innerWidth) >= 1120)
+        ? `${days[now.getDay()]}, ${months[now.getMonth()]} ${now.getDate()}  ` : '';
+      const timeStr = `${datePrefix}${hours}:${mins}${secStr}${ampm}`;
       if (clockTime) clockTime.textContent = timeStr;
       if (clockDate) {
         clockDate.textContent = '';
@@ -1126,91 +1140,49 @@
     }
   })();
   let prevWindowGroupsMap = new Map();
-  let macMagRaf = null;
-  let macMagPointerClientX = null;
-  let macMagActive = false;
   let lastTrashState = { itemCount: 0, totalBytes: 0, empty: true };
   let lastTrashFetchAt = 0;
 
-  function triggerMacDockBounce(btnEl) {
-    if (!btnEl || !isMacTahoeDock() || activeSettings?.macDockPerformanceMode) return;
-    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    btnEl.classList.remove('is-launching');
-    void btnEl.offsetWidth;
-    btnEl.classList.add('is-launching');
-    const onDone = () => {
-      btnEl.classList.remove('is-launching');
-    };
-    btnEl.addEventListener('animationend', onDone, { once: true });
-    setTimeout(onDone, 950);
-  }
-
-  function clearMacDockMagnification() {
-    if (macMagRaf) {
-      cancelAnimationFrame(macMagRaf);
-      macMagRaf = null;
-    }
-    macMagPointerClientX = null;
-    const hadActive = macMagActive;
-    macMagActive = false;
-    const rootCluster = document.getElementById('tbDockMainCluster');
-    if (rootCluster) {
-      rootCluster.classList.remove('is-magnifying');
-      rootCluster.querySelectorAll('.tb-app-btn, .tb-dock-mag-item').forEach((el) => {
-        el.style.removeProperty('--mac-scale');
-        el.style.removeProperty('--mac-lift');
-        el.style.removeProperty('--mac-spread');
-      });
-    }
-    if (hadActive) scheduleReportDockGeometry();
-  }
-
-  function applyMacDockMagnificationFrame() {
-    macMagRaf = null;
-    if (isWindowSuspended || !isMacTahoeDock() || activeSettings?.macDockMagnificationEnabled !== true || activeSettings?.macDockPerformanceMode || isAnyPopupOpen()) {
-      clearMacDockMagnification();
-      return;
-    }
-    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      clearMacDockMagnification();
-      return;
-    }
-    if (macMagPointerClientX === null) {
-      clearMacDockMagnification();
-      return;
-    }
-    const rootCluster = document.getElementById('tbDockMainCluster');
-    if (!rootCluster) return;
-
-    const iconPx = Math.max(28, Math.min(64, Number(activeSettings?.macDockIconSize) || 42));
-    const maxScale = Math.max(1.0, Math.min(MAX_OPTIONAL_MAGNIFICATION, Number(activeSettings?.macDockMagnificationScale) || MAX_OPTIONAL_MAGNIFICATION));
-    const radius = Math.max(60, Math.min(240, Number(activeSettings?.macDockMagnificationRadius) || 125));
-    const items = Array.from(rootCluster.querySelectorAll('#tbPinnedApps .tb-app-btn:not(.is-overflowed), #tbRecentApps .tb-app-btn, #tbBtnTrash:not(.hidden), #tbIslandStart .tb-item:not(.hidden)'));
-    if (items.length === 0) return;
-
-    const isTop = getEffectiveTaskbarPosition() === 'top';
-    const liftDir = isTop ? 1 : -1;
-    let anyZoomed = false;
-
-    for (const el of items) {
-      const r = el.getBoundingClientRect();
-      if (!r || r.width <= 0) continue;
-      const cx = r.left + r.width * 0.5;
-      const dist = Math.abs(macMagPointerClientX - cx);
-      if (dist < radius) {
-        const k = 0.5 * (1 + Math.cos(Math.PI * (dist / radius)));
-        const s = 1 + (maxScale - 1) * k;
-        const liftPx = liftDir * Math.round((s - 1) * iconPx * 0.28);
-        el.style.setProperty('--mac-scale', s.toFixed(3));
-        el.style.setProperty('--mac-lift', `${liftPx}px`);
-        if (s > 1.01) anyZoomed = true;
-      } else {
-        el.style.setProperty('--mac-scale', '1');
-        el.style.setProperty('--mac-lift', '0px');
-      }
-    }
-    macMagActive = anyZoomed;
-    rootCluster.classList.toggle('is-magnifying', anyZoomed);
+  function buildMacTrashSvg(isEmpty) {
+    const uid = isEmpty ? 'te' : 'tf';
+    const papers = isEmpty ? '' : `
+      <g opacity="0.98">
+        <path d="M12.4 12.1L14.5 6.9L19.1 8.4L17.9 13.2Z" fill="#e2e8f0" stroke="#94a3b8" stroke-width="0.5"/>
+        <path d="M16.2 12.6L19.6 6.2L25.4 8.2L23.2 13.6Z" fill="#ffffff" stroke="#cbd5e1" stroke-width="0.5"/>
+        <path d="M21.4 13.0L24.5 7.9L28.1 10.3L26.2 13.5Z" fill="#dbeafe" stroke="#94a3b8" stroke-width="0.5"/>
+        <path d="M11.8 11.4C14.8 9.2 25.0 9.4 27.6 11.6C25.2 13.5 14.8 13.6 11.8 11.4Z" fill="#f8fafc" opacity="0.92"/>
+      </g>`;
+    return `<svg width="34" height="34" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="${uid}Rim" x1="8" y1="8" x2="32" y2="15" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.95"/>
+          <stop offset="48%" stop-color="#cbd5e1" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="#64748b" stop-opacity="0.86"/>
+        </linearGradient>
+        <linearGradient id="${uid}Body" x1="10" y1="11" x2="31" y2="35" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#f8fafc" stop-opacity="${isEmpty ? '0.58' : '0.68'}"/>
+          <stop offset="32%" stop-color="#cbd5e1" stop-opacity="${isEmpty ? '0.36' : '0.46'}"/>
+          <stop offset="72%" stop-color="#64748b" stop-opacity="${isEmpty ? '0.42' : '0.52'}"/>
+          <stop offset="100%" stop-color="#1e293b" stop-opacity="0.58"/>
+        </linearGradient>
+        <linearGradient id="${uid}Well" x1="20" y1="8" x2="20" y2="15" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#0f172a" stop-opacity="0.55"/>
+          <stop offset="100%" stop-color="#475569" stop-opacity="0.24"/>
+        </linearGradient>
+        <linearGradient id="${uid}Gloss" x1="12" y1="14" x2="18" y2="33" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.56"/>
+          <stop offset="100%" stop-color="#ffffff" stop-opacity="0.04"/>
+        </linearGradient>
+      </defs>
+      <ellipse cx="20" cy="35.1" rx="9.4" ry="2.2" fill="rgba(0,0,0,0.34)"/>
+      <ellipse cx="20" cy="11.3" rx="10.2" ry="3.05" fill="url(#${uid}Well)"/>
+      ${papers}
+      <path d="M9.8 11.4L12.3 32.5C12.5 34.2 15.9 35.4 20 35.4C24.1 35.4 27.5 34.2 27.7 32.5L30.2 11.4C27.9 13.3 24.2 14.2 20 14.2C15.8 14.2 12.1 13.3 9.8 11.4Z" fill="url(#${uid}Body)" stroke="rgba(255,255,255,0.52)" stroke-width="0.9"/>
+      <path d="M12.1 14.2L14.0 32.2C14.7 32.7 15.8 33.1 16.9 33.3L15.6 15.0C14.3 14.9 13.1 14.6 12.1 14.2Z" fill="url(#${uid}Gloss)"/>
+      <path d="M17.2 15.6L17.9 33.6M20 15.8V33.8M22.8 15.6L22.1 33.6M25.6 15.1L24.5 32.8M14.4 15.1L15.5 32.8" stroke="rgba(255,255,255,0.22)" stroke-width="0.85" stroke-linecap="round"/>
+      <ellipse cx="20" cy="11.3" rx="10.2" ry="3.05" fill="none" stroke="url(#${uid}Rim)" stroke-width="1.35"/>
+      <path d="M11.6 12.7C13.9 13.9 16.8 14.4 20 14.4C23.2 14.4 26.1 13.9 28.4 12.7" stroke="rgba(255,255,255,0.68)" stroke-width="0.8" stroke-linecap="round"/>
+    </svg>`;
   }
 
   function updateTrashUi(info) {
@@ -1219,35 +1191,16 @@
     const isEmpty = info ? (info.empty !== false && itemCount <= 0) : true;
     lastTrashState = { itemCount, totalBytes, empty: isEmpty };
     if (trashIconWrap) {
-      trashIconWrap.innerHTML = isEmpty
-        ? `<svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-            <rect x="7" y="9" width="18" height="19" rx="4.5" fill="rgba(226,232,240,0.20)" stroke="rgba(255,255,255,0.68)" stroke-width="1.5"/>
-            <path d="M5.5 9H26.5" stroke="rgba(255,255,255,0.88)" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M12.5 9V6.5C12.5 5.67 13.17 5 14 5H18C18.83 5 19.5 5.67 19.5 6.5V9" stroke="rgba(255,255,255,0.88)" stroke-width="1.5"/>
-            <line x1="12" y1="13.5" x2="12" y2="23.5" stroke="rgba(255,255,255,0.52)" stroke-width="1.4" stroke-linecap="round"/>
-            <line x1="16" y1="13.5" x2="16" y2="23.5" stroke="rgba(255,255,255,0.52)" stroke-width="1.4" stroke-linecap="round"/>
-            <line x1="20" y1="13.5" x2="20" y2="23.5" stroke="rgba(255,255,255,0.52)" stroke-width="1.4" stroke-linecap="round"/>
-          </svg>`
-        : `<svg width="26" height="26" viewBox="0 0 32 32" fill="none">
-            <rect x="7" y="9" width="18" height="19" rx="4.5" fill="rgba(203,213,225,0.34)" stroke="rgba(255,255,255,0.84)" stroke-width="1.5"/>
-            <path d="M9.5 11.5L13.5 9.5L17 12L21 10L22.5 13.5H9.5Z" fill="#f8fafc" opacity="0.88"/>
-            <path d="M5.5 9H26.5" stroke="rgba(255,255,255,0.92)" stroke-width="1.8" stroke-linecap="round"/>
-            <path d="M12.5 9V6.5C12.5 5.67 13.17 5 14 5H18C18.83 5 19.5 5.67 19.5 6.5V9" stroke="rgba(255,255,255,0.92)" stroke-width="1.5"/>
-            <line x1="12" y1="15" x2="12" y2="24" stroke="rgba(255,255,255,0.68)" stroke-width="1.4" stroke-linecap="round"/>
-            <line x1="16" y1="15" x2="16" y2="24" stroke="rgba(255,255,255,0.68)" stroke-width="1.4" stroke-linecap="round"/>
-            <line x1="20" y1="15" x2="20" y2="24" stroke="rgba(255,255,255,0.68)" stroke-width="1.4" stroke-linecap="round"/>
-          </svg>`;
+      trashIconWrap.innerHTML = buildMacTrashSvg(isEmpty);
     }
     if (trashCountBadge) {
-      if (itemCount > 0) {
-        trashCountBadge.textContent = itemCount > 99 ? '99+' : String(itemCount);
-        trashCountBadge.classList.remove('hidden');
-      } else {
-        trashCountBadge.classList.add('hidden');
-      }
+      trashCountBadge.textContent = '';
+      trashCountBadge.classList.add('hidden');
     }
     if (btnTrash) {
-      btnTrash.dataset.tooltip = itemCount > 0 ? `Recycle Bin (${itemCount} items)` : 'Recycle Bin (Empty)';
+      btnTrash.dataset.tooltip = itemCount > 0
+        ? `Recycle Bin (${itemCount} ${itemCount === 1 ? 'item' : 'items'})`
+        : 'Recycle Bin';
       btnTrash.classList.toggle('has-trash-items', !isEmpty);
     }
   }
@@ -1336,7 +1289,6 @@
               e.stopPropagation();
               hideContextMenu();
               hideHoverPreview();
-              triggerMacDockBounce(btn);
               window.taskbar?.launchApp?.(rec.action);
             });
             btn.addEventListener('contextmenu', (e) => {
@@ -1435,7 +1387,6 @@
         hideHoverPreview();
 
         if (e.shiftKey) {
-          triggerMacDockBounce(btn);
           window.taskbar?.launchApp?.(app.action || app.id);
           return;
         }
@@ -1467,7 +1418,6 @@
             toggleWindowFlyout(btn, matchedGroup);
           }
         } else {
-          triggerMacDockBounce(btn);
           window.taskbar?.launchApp?.(app.action || app.id);
         }
       });
@@ -1477,7 +1427,6 @@
         if (e.button === 1) {
           e.stopPropagation();
           e.preventDefault();
-          triggerMacDockBounce(btn);
           window.taskbar?.launchApp?.(app.action || app.id);
         }
       });
@@ -1838,16 +1787,25 @@
     });
   }
 
-  function schedulePopupResize(el, widthOverride = null) {
+  function schedulePopupResize(el, widthOverride = null, opts = {}) {
     if (!IS_POPUP_ROLE || !el || el.classList.contains('hidden')) return;
     // A preview gets one fixed size at open; ResizeObserver must never stretch it.
     if (el === hoverPreview || !popupCommand || popupCommand.kind === 'hover-preview') return;
-    if (popupResizeCount >= 3) return;
+    if (opts?.reset) {
+      popupResizeCount = 0;
+      lastPopupFitSig = '';
+      lastPopupResizeHistory = [];
+    }
+    if (popupResizeCount >= 6) return;
     const command = popupCommand;
     if (popupFitTimer) cancelAnimationFrame(popupFitTimer);
     popupFitTimer = requestAnimationFrame(() => {
       popupFitTimer = null;
       if (command !== popupCommand || el.classList.contains('hidden')) return;
+      const maxViewportH = Number(command?.displayBounds?.height) > 160
+        ? Math.max(140, Math.round(command.displayBounds.height - 64))
+        : 720;
+      document.documentElement?.style?.setProperty('--popup-max-h', `${maxViewportH}px`);
       const bodyCS = getComputedStyle(document.body);
       const bodyPadX = Math.round((parseFloat(bodyCS.paddingLeft) || 0) + (parseFloat(bodyCS.paddingRight) || 0));
       const bodyPadY = Math.round((parseFloat(bodyCS.paddingTop) || 0) + (parseFloat(bodyCS.paddingBottom) || 0));
@@ -1856,18 +1814,20 @@
       el.style.height = 'auto';
       el.style.minHeight = '0px';
       const innerQs = (el === quickSettingsFlyout) ? el.querySelector('.tb-qs-view:not(.hidden)') : null;
+      const isMacSubView = Boolean(innerQs && innerQs.classList.contains('tb-qs-subview'));
       const rawContentH = Math.max(
         el.scrollHeight || 0,
-        innerQs ? ((innerQs.scrollHeight || 0) + 26) : 0
+        innerQs ? ((innerQs.scrollHeight || 0) + (isMacSubView ? 4 : 26)) : 0
       );
       el.style.height = prevH;
       el.style.minHeight = prevMinH;
 
       const isTooltip = Boolean(command?.asTooltip || el === tooltipEl);
-      const measuredW = widthOverride ? Math.round(widthOverride + bodyPadX) : command.width;
-      const maxViewportH = Number(command?.displayBounds?.height) > 160
-        ? Math.max(120, Math.round(command.displayBounds.height - 64))
-        : 720;
+      let measuredW = widthOverride ? Math.round(widthOverride + bodyPadX) : command.width;
+      if (isTooltip && !widthOverride) {
+        const tipRectW = Math.ceil(el.getBoundingClientRect().width || el.scrollWidth || 0);
+        if (tipRectW > 0) measuredW = Math.max(84, Math.min(400, tipRectW + 12 + bodyPadX));
+      }
       const measuredH = Math.min(maxViewportH, Math.max(isTooltip ? 28 : 44, Math.ceil(rawContentH + bodyPadY)));
       const curW = Math.round(window.innerWidth || 0);
       const curH = Math.round(window.innerHeight || 0);
@@ -1875,11 +1835,19 @@
         return;
       }
       const sig = `${measuredW}x${measuredH}`;
-      if (sig === lastPopupFitSig) return;
+      if (sig === lastPopupFitSig || lastPopupResizeHistory.includes(sig)) return;
       lastPopupFitSig = sig;
+      lastPopupResizeHistory.push(sig);
+      if (lastPopupResizeHistory.length > 4) lastPopupResizeHistory.shift();
       popupResizeCount += 1;
       window.taskbar?.resizePopup?.({ width: measuredW, height: measuredH, popupId: command.popupId });
     });
+  }
+
+  function requestQsFitAfterAsync() {
+    if (IS_POPUP_ROLE && quickSettingsFlyout && !quickSettingsFlyout.classList.contains('hidden')) {
+      schedulePopupResize(quickSettingsFlyout, getQsTargetWidth(), { reset: true });
+    }
   }
 
   function notifyPopupClosedIfNeeded(keepHover = false) {
@@ -2041,6 +2009,7 @@
     wrapper.addEventListener('transitionend', () => scheduleReportDockGeometry());
   }
   window.addEventListener('resize', () => {
+    if (WINDOW_ROLE === 'bar' && isMacTahoeDock()) updateClock();
     if (IS_POPUP_ROLE) {
       if (popupCommand?.kind === 'hover-preview') {
         if (dwmSyncRaf) cancelAnimationFrame(dwmSyncRaf);
@@ -3058,7 +3027,6 @@
       e.stopPropagation();
       hideContextMenu();
       hideHoverPreview();
-      triggerMacDockBounce(btnTrash);
       window.taskbar?.launchApp?.('shell:RecycleBinFolder');
       setTimeout(() => syncRecycleBinState(true), 1200);
     });
@@ -3133,6 +3101,22 @@
       items: [
         { label: 'Open Taskbar Settings…', action: 'settings' }
       ]
+    },
+    'bar-overflow': {
+      title: 'Menu Bar Controls',
+      items: [
+        { label: 'Search Windows', shortcut: 'Win+S', action: 'search' },
+        { label: 'Task View', shortcut: 'Win+Tab', action: 'task-view' },
+        { separator: true },
+        { label: 'Wi-Fi Settings…', action: 'wifi-settings' },
+        { label: 'Bluetooth Devices…', action: 'bt-settings' },
+        { label: 'Sound Settings…', action: 'sound-settings' },
+        { label: 'Power & Battery…', action: 'power-settings' },
+        { separator: true },
+        { label: 'Toggle Desktop Widgets', action: 'toggle-widgets' },
+        { label: 'Show Desktop', shortcut: 'Win+D', action: 'desktop' },
+        { label: 'MeNotch Settings…', action: 'settings' }
+      ]
     }
   });
 
@@ -3176,6 +3160,18 @@
         break;
       case 'task-view':
         window.taskbar?.triggerTaskView?.();
+        break;
+      case 'wifi-settings':
+        window.taskbar?.launchApp?.('ms-settings:network-wifi');
+        break;
+      case 'bt-settings':
+        window.taskbar?.launchApp?.('ms-settings:bluetooth');
+        break;
+      case 'sound-settings':
+        window.taskbar?.launchApp?.('ms-settings:sound');
+        break;
+      case 'power-settings':
+        window.taskbar?.launchApp?.('ms-settings:powersleep');
         break;
       case 'toggle-widgets': {
         const curDw = activeSettings?.desktopWidgets || {};
@@ -3234,20 +3230,22 @@
         window.taskbar?.closePopup?.();
         return;
       }
-      requestRemotePopup('mac-menu', { x: anchorEl.getBoundingClientRect().left - 6 }, {
+      const alignRight = (resolvedId === 'bar-overflow');
+      const rect = anchorEl.getBoundingClientRect();
+      requestRemotePopup('mac-menu', { x: alignRight ? rect.right : (rect.left - 6) }, {
         ownerKey: `mac-menu:${resolvedId}`,
         width: 256,
         height: 46 + MAC_MENU_DEFINITIONS[resolvedId].items.reduce((h, item) => h + (item.separator ? 10 : 34), 0),
-        align: 'left',
+        align: alignRight ? 'right' : 'left',
         gapY: 3,
         focusable: true,
-        payload: { menuId: resolvedId }
+        payload: { menuId: resolvedId, alignRight }
       });
       return;
     }
     closeOtherFlyouts(macMenu);
     if (!renderMacMenu(resolvedId)) return;
-    positionFlyout(macMenu, { x: 0 }, { width: 248, align: 'left', gap: 3, margin: 10 });
+    positionFlyout(macMenu, { x: 0 }, { width: 248, align: popupCommand?.payload?.alignRight ? 'right' : 'left', gap: 3, margin: 10 });
     macMenu.classList.remove('hidden');
     openFlyoutCanvas(macMenu);
     const firstItem = macMenu.querySelector('.tb-mac-menu-item');
@@ -3953,17 +3951,35 @@
     return `<span class="tb-nc-badge">${escHtml(letter)}</span>`;
   }
 
+  let macActivityExpiryTimer = null;
+  const macEyePetWrap = document.getElementById('tbMacEyePetWrap');
+  const macEyePetEl = document.getElementById('tbMacEyePet');
+  const macActTextEl = document.getElementById('tbMacActText');
+
   function syncMacActivityBay() {
     if (!macActivityBay) return;
+    if (macActivityExpiryTimer) {
+      clearTimeout(macActivityExpiryTimer);
+      macActivityExpiryTimer = null;
+    }
     const isMacBar = Boolean(document.body?.classList.contains('mac-desktop-enabled') && !IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE);
     if (!isMacBar) {
       macActivityBay.classList.add('hidden');
       return;
     }
-    const notif = liveActivityState?.notification && (Date.now() - (liveActivityState.notification.ts || 0) < 9000)
+    const now = Date.now();
+    const notifTs = Number(liveActivityState?.notification?.ts || 0);
+    const notif = (liveActivityState?.notification && (!notifTs || (now - notifTs) < 9000))
       ? liveActivityState.notification : null;
-    const dl = liveActivityState?.download && liveActivityState.download.active
-      ? liveActivityState.download : null;
+    if (!notif && liveActivityState?.notification) {
+      liveActivityState.notification = null;
+    }
+    const dlRaw = liveActivityState?.download;
+    const dlExpired = Boolean(dlRaw?.completed && dlRaw?.completedAt && (now - dlRaw.completedAt) >= 4500);
+    if (dlExpired && liveActivityState?.download) {
+      liveActivityState.download.active = false;
+    }
+    const dl = (dlRaw && dlRaw.active && !dlExpired) ? dlRaw : null;
     const media = (latestMediaPayload && latestMediaPayload.active && latestMediaPayload.title)
       ? latestMediaPayload
       : (liveActivityState?.media && (liveActivityState.media.active || liveActivityState.media.playing) && liveActivityState.media.title
@@ -3973,8 +3989,20 @@
 
     macActivityBay.classList.remove('is-idle', 'is-media', 'is-notif', 'is-download', 'is-timer', 'is-playing');
     if (notif) {
+      if (notifTs > 0) {
+        macActivityExpiryTimer = setTimeout(() => {
+          macActivityExpiryTimer = null;
+          if (liveActivityState?.notification && (Date.now() - Number(liveActivityState.notification.ts || 0)) >= 8900) {
+            liveActivityState.notification = null;
+          }
+          syncMacActivityBay();
+        }, Math.max(100, 9050 - (now - notifTs)));
+      }
       macActivityBay.classList.remove('hidden');
       macActivityBay.classList.add('is-notif');
+      if (macEyePetWrap) macEyePetWrap.classList.add('hidden');
+      if (macActTextEl) macActTextEl.classList.remove('hidden');
+      if (macActArtWrap) macActArtWrap.classList.remove('hidden');
       if (macActArtImg) macActArtImg.classList.add('hidden');
       if (macActArtFallback) {
         macActArtFallback.classList.remove('hidden');
@@ -3986,8 +4014,20 @@
       if (macActControls) macActControls.classList.add('hidden');
       if (macActWave) macActWave.classList.add('hidden');
     } else if (dl) {
+      if (dl.completed) {
+        if (!dl.completedAt) dl.completedAt = now;
+        const rem = Math.max(100, 4550 - (now - dl.completedAt));
+        macActivityExpiryTimer = setTimeout(() => {
+          macActivityExpiryTimer = null;
+          if (liveActivityState?.download?.completed) liveActivityState.download.active = false;
+          syncMacActivityBay();
+        }, rem);
+      }
       macActivityBay.classList.remove('hidden');
       macActivityBay.classList.add('is-download');
+      if (macEyePetWrap) macEyePetWrap.classList.add('hidden');
+      if (macActTextEl) macActTextEl.classList.remove('hidden');
+      if (macActArtWrap) macActArtWrap.classList.remove('hidden');
       const pct = Math.max(0, Math.min(100, Math.round(Number(dl.progress ?? dl.percent ?? 0))));
       if (macActArtImg) macActArtImg.classList.add('hidden');
       if (macActArtFallback) {
@@ -4006,15 +4046,20 @@
       macActivityBay.classList.remove('hidden');
       macActivityBay.classList.add('is-media');
       if (media.playing) macActivityBay.classList.add('is-playing');
-      if (media.art && macActArtImg) {
-        macActArtImg.src = media.art;
-        macActArtImg.classList.remove('hidden');
-        if (macActArtFallback) macActArtFallback.classList.add('hidden');
-      } else {
-        if (macActArtImg) macActArtImg.classList.add('hidden');
-        if (macActArtFallback) {
-          macActArtFallback.classList.remove('hidden');
-          macActArtFallback.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+      if (macEyePetWrap) macEyePetWrap.classList.add('hidden');
+      if (macActTextEl) macActTextEl.classList.remove('hidden');
+      if (macActArtWrap) macActArtWrap.classList.remove('hidden');
+      if (macActArtImg) {
+        if (media.art) {
+          macActArtImg.src = media.art;
+          macActArtImg.classList.remove('hidden');
+          if (macActArtFallback) macActArtFallback.classList.add('hidden');
+        } else {
+          macActArtImg.classList.add('hidden');
+          if (macActArtFallback) {
+            macActArtFallback.classList.remove('hidden');
+            macActArtFallback.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
+          }
         }
       }
       if (macActTitle) macActTitle.textContent = media.title || 'Now Playing';
@@ -4032,6 +4077,9 @@
       const activeObj = swRun ? timer.stopwatch : (timer.focus || timer.stopwatch);
       macActivityBay.classList.remove('hidden');
       macActivityBay.classList.add('is-timer');
+      if (macEyePetWrap) macEyePetWrap.classList.add('hidden');
+      if (macActTextEl) macActTextEl.classList.remove('hidden');
+      if (macActArtWrap) macActArtWrap.classList.remove('hidden');
       if (macActArtImg) macActArtImg.classList.add('hidden');
       if (macActArtFallback) {
         macActArtFallback.classList.remove('hidden');
@@ -4043,21 +4091,21 @@
       if (macActControls) macActControls.classList.add('hidden');
       if (macActWave) macActWave.classList.add('hidden');
     } else {
-      // Clean idle integration: subtle interactive center notch hover target without cutout or fake text
+      // Clean idle integration: animated Eye Pet centered seamlessly inside the Mac menu bar
       macActivityBay.classList.remove('hidden');
       macActivityBay.classList.add('is-idle');
+      if (macEyePetWrap) macEyePetWrap.classList.remove('hidden');
+      if (macActArtWrap) macActArtWrap.classList.add('hidden');
+      if (macActTextEl) macActTextEl.classList.add('hidden');
       if (macActTitle) macActTitle.textContent = '';
       if (macActSub) macActSub.textContent = '';
       if (macActArtImg) macActArtImg.classList.add('hidden');
-      if (macActArtFallback) {
-        macActArtFallback.classList.remove('hidden');
-        macActArtFallback.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M7.5 12a4.5 4.5 0 0 1 9 0"/><path d="M4.5 12a7.5 7.5 0 0 1 15 0" opacity="0.55"/></svg>';
-      }
       if (macActProgressWrap) macActProgressWrap.classList.add('hidden');
       if (macActControls) macActControls.classList.add('hidden');
       if (macActWave) macActWave.classList.add('hidden');
     }
     syncMacActivityFlyoutContent();
+    scheduleAdaptiveMacBarLayout();
   }
 
   function syncMacActivityFlyoutContent() {
@@ -4212,20 +4260,24 @@
   }
 
   if (macActivityBay && !IS_POPUP_ROLE && !IS_MAC_DOCK_ROLE) {
-    macActivityBay.addEventListener('mouseenter', () => {
+    macActivityBay.addEventListener('mouseenter', (e) => {
       if (!document.body?.classList.contains('mac-desktop-enabled')) return;
-      if (macNotchLeaveTimer) { clearTimeout(macNotchLeaveTimer); macNotchLeaveTimer = null; }
-      if (barRemotePopupState.open && barRemotePopupState.kind === 'mac-activity') {
-        macNotchHoverState = 'EXPANDED';
-        return;
+      if (macEyePetEl) {
+        macEyePetEl.classList.add('happy');
+        setTimeout(() => macEyePetEl.classList.remove('happy'), 1400);
       }
+      if (e.target?.closest?.('.tb-mac-act-controls')) return;
+      if (macNotchLeaveTimer) { clearTimeout(macNotchLeaveTimer); macNotchLeaveTimer = null; }
       if (macNotchHoverTimer) { clearTimeout(macNotchHoverTimer); macNotchHoverTimer = null; }
       macNotchHoverState = 'HOVER_PENDING';
       const delay = isMacReducedMotion() ? 60 : 120;
       macNotchHoverTimer = setTimeout(() => {
         macNotchHoverTimer = null;
         if (macNotchHoverState === 'HOVER_PENDING') {
-          showMacActivityFlyout(macActivityBay, { fromHover: true });
+          macNotchHoverState = 'EXPANDED';
+          macNotchOpenedByHover = true;
+          hideOtherPopupsOnExpand();
+          window.taskbar?.openNotch?.({ fromHover: true, explicit: false });
         }
       }, delay);
     });
@@ -4233,10 +4285,17 @@
       if (macNotchHoverTimer) { clearTimeout(macNotchHoverTimer); macNotchHoverTimer = null; }
       if (macNotchHoverState === 'HOVER_PENDING') {
         macNotchHoverState = 'IDLE';
-        return;
       }
-      scheduleMacNotchCollapse(220);
+      // Collapse when cursor moves off the bar without entering the expanded notch below is handled cleanly by main cursor tracker
+      macNotchHoverState = 'IDLE';
+      macNotchOpenedByHover = false;
     });
+  }
+
+  function hideOtherPopupsOnExpand() {
+    if (barRemotePopupState.open) {
+      window.taskbar?.closePopup?.({ silentConceal: true });
+    }
   }
 
   if (macActivityFlyout && IS_POPUP_ROLE) {
@@ -4263,7 +4322,12 @@
   macActTrigger?.addEventListener('click', (e) => {
     e.stopPropagation();
     clearMacNotchHoverTimers();
-    showMacActivityFlyout(macActivityBay, { fromHover: false });
+    if (macEyePetEl) {
+      macEyePetEl.classList.add('happy');
+      setTimeout(() => macEyePetEl.classList.remove('happy'), 1400);
+    }
+    hideOtherPopupsOnExpand();
+    window.taskbar?.openNotch?.({ explicit: true, fromHover: false });
   });
   macActPrev?.addEventListener('click', (e) => { e.stopPropagation(); clearMacNotchHoverTimers(); window.taskbar?.mediaPrev?.(); });
   macActPlay?.addEventListener('click', (e) => { e.stopPropagation(); clearMacNotchHoverTimers(); window.taskbar?.mediaToggle?.(); });
@@ -4292,8 +4356,10 @@
     hasLiveMediaData = Boolean(media && media.active && media.title);
     const qsMediaCard = document.getElementById('tbQsMediaCard');
     if (hasLiveMediaData) {
-      if (activeSettings?.widgets?.media !== false) {
+      if (activeSettings?.widgets?.media !== false && !document.body?.classList?.contains('mac-desktop-enabled')) {
         mediaWidget.classList.remove('hidden');
+      } else if (document.body?.classList?.contains('mac-desktop-enabled')) {
+        mediaWidget.classList.add('hidden');
       }
       isMediaPlaying = !!media.playing;
       if (mediaTitle) mediaTitle.textContent = media.title;
@@ -4871,6 +4937,9 @@
     if (qsAudioView) qsAudioView.classList.toggle('hidden', viewName !== 'audio');
     if (qsVpnView) qsVpnView.classList.toggle('hidden', viewName !== 'vpn');
     if (qsA11yView) qsA11yView.classList.toggle('hidden', viewName !== 'a11y');
+    if (notificationSection && notificationSection.parentElement === quickSettingsFlyout) {
+      notificationSection.classList.toggle('hidden', viewName !== 'main');
+    }
     if (IS_POPUP_ROLE && quickSettingsFlyout && !quickSettingsFlyout.classList.contains('hidden')) {
       popupResizeCount = 0;
       lastPopupFitSig = '';
@@ -4974,6 +5043,7 @@
           qsWifiSubToggle.disabled = true;
         }
         qsWifiList.innerHTML = '<div class="tb-qs-subempty">No wireless adapter detected on this PC.</div>';
+        requestQsFitAfterAsync();
         return;
       }
       hasWifiAdapter = true;
@@ -4984,11 +5054,13 @@
       }
       if (!isOn) {
         qsWifiList.innerHTML = '<div class="tb-qs-subempty">Wi-Fi is turned off. Turn it on above to view nearby networks.</div>';
+        requestQsFitAfterAsync();
         return;
       }
       const list = Array.isArray(data?.networks) ? data.networks : [];
       if (list.length === 0) {
         qsWifiList.innerHTML = '<div class="tb-qs-subempty">No Wi-Fi networks found nearby.</div>';
+        requestQsFitAfterAsync();
         return;
       }
       qsWifiList.innerHTML = '';
@@ -5058,9 +5130,11 @@
         });
         qsWifiList.appendChild(row);
       });
+      requestQsFitAfterAsync();
     }).catch(() => {
       if (qsWifiRefresh) qsWifiRefresh.classList.remove('is-spinning');
       qsWifiList.innerHTML = '<div class="tb-qs-subempty">Unable to scan Wi-Fi right now.</div>';
+      requestQsFitAfterAsync();
     });
   }
 
@@ -5074,11 +5148,13 @@
       if (qsBtSubToggle) qsBtSubToggle.classList.toggle('is-on', isOn);
       if (!isOn) {
         qsBtList.innerHTML = '<div class="tb-qs-subempty">Bluetooth is turned off. Turn it on above to connect devices.</div>';
+        requestQsFitAfterAsync();
         return;
       }
       const list = Array.isArray(data?.devices) ? data.devices : [];
       if (list.length === 0) {
         qsBtList.innerHTML = '<div class="tb-qs-subempty">No paired Bluetooth devices found.</div>';
+        requestQsFitAfterAsync();
         return;
       }
       qsBtList.innerHTML = '';
@@ -5117,9 +5193,11 @@
         });
         qsBtList.appendChild(row);
       });
+      requestQsFitAfterAsync();
     }).catch(() => {
       if (qsBtRefresh) qsBtRefresh.classList.remove('is-spinning');
       qsBtList.innerHTML = '<div class="tb-qs-subempty">Unable to list Bluetooth devices.</div>';
+      requestQsFitAfterAsync();
     });
   }
 
@@ -5263,6 +5341,7 @@
           hideQuickSettings();
           window.taskbar?.openSystemTool?.('vpn-settings');
         });
+        requestQsFitAfterAsync();
         return;
       }
       qsVpnList.innerHTML = '';
@@ -5294,9 +5373,11 @@
         });
         qsVpnList.appendChild(row);
       });
+      requestQsFitAfterAsync();
     }).catch(() => {
       if (qsVpnRefresh) qsVpnRefresh.classList.remove('is-spinning');
       qsVpnList.innerHTML = '<div class="tb-qs-subempty">Unable to read VPN status.</div>';
+      requestQsFitAfterAsync();
     });
   }
 
@@ -5313,18 +5394,38 @@
     const target = anchorEl || btnVolume || tbWifiItem;
     const isMacCc = Boolean(document.body?.classList.contains('mac-desktop-enabled'));
     const qsW = isMacCc ? MAC_CONTROL_CENTER_WIDTH : 376;
+    const qsH = isMacCc
+      ? ((subView && subView !== 'main') ? MAC_CONTROL_CENTER_SUB_HEIGHT : MAC_CONTROL_CENTER_MAIN_HEIGHT)
+      : 640;
     if (!IS_POPUP_ROLE) {
       requestRemotePopup('quick-settings', target, {
         ownerKey: 'quick-settings',
         width: qsW,
-        height: 640,
-        align: 'center',
+        height: qsH,
+        align: isMacCc ? 'tray' : 'center',
         payload: { subView }
       });
       return;
     }
     closeOtherFlyouts(quickSettingsFlyout);
-    ensurePopupGlass('qs');
+    macNotifsExpanded = false;
+    // Mount Notifications as a separate coordinated Liquid Glass card below Control Center in Mac Mode.
+    if (notificationSection && isMacCc) {
+      document.body.dataset.nativeAcrylic = 'off';
+      if (tbGlassHandles.qs) {
+        tbGlassHandles.qs.unmount();
+        tbGlassHandles.qs = null;
+      }
+      quickSettingsFlyout.append(notificationSection);
+      notificationSection.classList.toggle('hidden', (subView || 'main') !== 'main');
+      renderNotifList();
+      ensurePopupGlass('ccMain');
+      ensurePopupGlass('ncCard');
+    } else {
+      restoreNotificationSection();
+      notificationSection?.classList.remove('hidden');
+      ensurePopupGlass('qs');
+    }
     setQsSubView(subView || 'main');
     handleMediaUpdate(latestMediaPayload);
     quickSettingsFlyout.scrollTop = 0;
@@ -5370,6 +5471,7 @@
     if (qsAudioRefresh) qsAudioRefresh.classList.remove('is-spinning');
     if (list.length === 0) {
       qsAudioList.innerHTML = '<div class="tb-qs-subempty">No audio output devices found.</div>';
+      requestQsFitAfterAsync();
       return;
     }
     qsAudioList.innerHTML = '';
@@ -5403,6 +5505,7 @@
       });
       qsAudioList.appendChild(row);
     });
+    requestQsFitAfterAsync();
   }
 
   function loadAudioDevicesList() {
@@ -5417,7 +5520,12 @@
 
   function hideQuickSettings() {
     closeWifiAuthDrawer();
+    macNotifsExpanded = false;
     if (quickSettingsFlyout) quickSettingsFlyout.classList.add('hidden');
+    if (notificationSection && notificationSection.parentElement === quickSettingsFlyout) {
+      notificationSection.classList.remove('hidden');
+      restoreNotificationSection();
+    }
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'quick-settings') {
       window.taskbar?.closePopup?.();
     } else if (IS_POPUP_ROLE) {
@@ -5833,6 +5941,13 @@
     });
   }
 
+  if (btnMacOverflow) {
+    btnMacOverflow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showMacMenu('bar-overflow', btnMacOverflow);
+    });
+  }
+
   if (btnMacBt) {
     btnMacBt.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -5888,14 +6003,40 @@
     notifBadgeDot.classList.toggle('hidden', !Array.isArray(cachedNotifs) || cachedNotifs.length === 0);
   }
 
+  function restoreNotificationSection() {
+    if (notificationHome && notificationSection.parentElement !== notificationHome) {
+      notificationHome.querySelector('.tb-nc-divider').before(notificationSection);
+    }
+  }
+
+  if (notifShowAllBtn) {
+    notifShowAllBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      macNotifsExpanded = !macNotifsExpanded;
+      popupResizeCount = 0;
+      lastPopupFitSig = '';
+      renderNotifList();
+    });
+  }
+
   function renderNotifList() {
     if (!notifList) return;
+    const inMacCc = Boolean(notificationSection?.parentElement === quickSettingsFlyout || notificationSection?.parentElement === qsMainView);
+    const totalCount = Array.isArray(cachedNotifs) ? cachedNotifs.length : 0;
+    const visibleLimit = (inMacCc && !macNotifsExpanded) ? 2 : 8;
+    notifList.classList.toggle('is-expanded', Boolean(inMacCc && macNotifsExpanded));
     notifList.innerHTML = '';
-    if (!Array.isArray(cachedNotifs) || cachedNotifs.length === 0) {
+    if (!Array.isArray(cachedNotifs) || totalCount === 0) {
       notifList.innerHTML = '<div class="tb-nc-empty">No new notifications</div>';
+      if (notifShowAllBtn) notifShowAllBtn.classList.add('hidden');
+      if (inMacCc && !qsMainView.classList.contains('hidden')) {
+        popupResizeCount = 0;
+        lastPopupFitSig = '';
+        schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
+      }
       return;
     }
-    cachedNotifs.slice(0, 8).forEach(n => {
+    cachedNotifs.slice(0, visibleLimit).forEach(n => {
       const row = document.createElement('div');
       row.className = 'tb-nc-notif-item';
       const relTime = formatRelativeNotifTime(n.time || n.timestamp || n.ts);
@@ -5920,6 +6061,18 @@
       });
       notifList.appendChild(row);
     });
+    if (notifShowAllBtn) {
+      const showToggle = Boolean(inMacCc && totalCount > 2);
+      notifShowAllBtn.classList.toggle('hidden', !showToggle);
+      if (showToggle) {
+        notifShowAllBtn.textContent = macNotifsExpanded ? 'Show less' : `Show all (${totalCount})`;
+      }
+    }
+    if (inMacCc && !qsMainView.classList.contains('hidden')) {
+      popupResizeCount = 0;
+      lastPopupFitSig = '';
+      schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
+    }
   }
 
   function renderCalendarGrid() {
@@ -5997,6 +6150,7 @@
     }
     ensurePopupGlass('notif');
     closeOtherFlyouts(notifCalFlyout);
+    restoreNotificationSection();
     calViewDate = new Date();
     calSelectedKey = '';
     renderCalendarGrid();
@@ -6261,8 +6415,8 @@
         const macSpeed = Math.max(80, Math.min(360, Number(cfg.macDockAnimationSpeed) || 160));
         const macSpring = Math.max(0.2, Math.min(1.0, Number(cfg.macDockSpringStrength) || 0.65));
         const springOver = (1 + macSpring * 0.48).toFixed(2);
-        const dockRadius = Math.max(18, Math.min(26, Math.round(macIco * 0.56)));
-        const macH = Math.min(76, Math.max(54, macIco + 26));
+        const dockRadius = Math.round((macIco + 24) * 0.45);
+        const macH = Math.max(58, Math.min(82, macIco + 24));
         const macOp = Math.max(0.35, Math.min(0.95, Number(cfg.macDockOpacity ?? 68) / 100));
         document.documentElement.style.setProperty('--mac-icon-size', `${macIco}px`);
         document.documentElement.style.setProperty('--mac-icon-gap', `${macGap}px`);
@@ -6276,8 +6430,6 @@
         } else {
           document.documentElement.style.removeProperty('--mac-dock-tint');
         }
-      } else {
-        clearMacDockMagnification();
       }
       if (cfg.iconSize || cfg.iconSizePx) {
         const ico = Math.max(16, Math.min(30, Number(cfg.iconSize ?? cfg.iconSizePx)));
@@ -6323,7 +6475,7 @@
     const w = cfg.widgets || {};
     const isPastel = cfg.theme === 'pastel-dock' || cfg.theme === 'pastel-light';
     const isConnected = resolvedStyle === 'connected';
-    if (mediaWidget) mediaWidget.classList.toggle('hidden', w.media === false || !hasLiveMediaData);
+    if (mediaWidget) mediaWidget.classList.toggle('hidden', isMacTahoe || w.media === false || !hasLiveMediaData);
     if (timerWidget) timerWidget.classList.toggle('hidden', w.stopwatch === false || (!hasLiveTimerData && !isPastel));
     if (weatherWidget) weatherWidget.classList.toggle('hidden', isConnected ? (w.weather !== true || !hasLiveWeatherData) : (w.weather === false || !hasLiveWeatherData));
     if (tbWifiItem) tbWifiItem.classList.toggle('hidden', w.wifi === false);
@@ -6341,11 +6493,13 @@
     if (tahoeMenu) tahoeMenu.classList.toggle('hidden', !isMacTahoe || IS_MAC_DOCK_ROLE);
     if (btnMacSearch) btnMacSearch.classList.toggle('hidden', !isMacTahoe || IS_MAC_DOCK_ROLE);
     if (btnMacTaskView) btnMacTaskView.classList.toggle('hidden', !isMacTahoe || IS_MAC_DOCK_ROLE);
+    if (btnMacOverflow) btnMacOverflow.classList.toggle('hidden', !isMacTahoe || IS_MAC_DOCK_ROLE);
     if (btnMacBt) btnMacBt.classList.toggle('hidden', !isMacTahoe || IS_MAC_DOCK_ROLE);
     if (btnMacControlCenter) btnMacControlCenter.classList.toggle('hidden', !isMacTahoe || IS_MAC_DOCK_ROLE);
 
     updateClock();
     syncMacActivityBay();
+    scheduleAdaptiveMacBarLayout();
     renderAppStrip();
     renderPromotedTrayApps();
     updateNativeFallbackLayout(false);
@@ -6395,6 +6549,8 @@
 
     const hostMap = {
       qs: { el: tbQsGlassHostEl, r: 24 },
+      ccMain: { el: tbMacCcGlassHostEl, r: 22 },
+      ncCard: { el: tbNcCardGlassHostEl, r: 20 },
       hover: { el: tbHoverGlassHostEl, r: 14 },
       winFlyout: { el: tbWindowFlyoutGlassHostEl, r: 16 },
       tray: { el: tbTrayGlassHostEl, r: 16 },
@@ -6538,7 +6694,7 @@
     }
 
     // Update only already-mounted popup surfaces; closed popups unmount or lazy-mount on open
-    const popSpecs = { qs: 16, hover: 14, winFlyout: 16, tray: 16, notif: 16, activity: 16 };
+    const popSpecs = { qs: 16, ccMain: 22, ncCard: 20, hover: 14, winFlyout: 16, tray: 16, notif: 16, activity: 16 };
     Object.entries(popSpecs).forEach(([k, r]) => {
       if (tbGlassHandles[k]) {
         if (!glassActive) {
@@ -6628,6 +6784,24 @@
   // Fluent Quick Tooltip Engine
   let tooltipTimer = null;
 
+  function measureTooltipWidthPx(text, shortcut = '') {
+    let textW = String(text || '').length * 7.4;
+    let kbdW = shortcut ? (String(shortcut).length * 6.8 + 16) : 0;
+    try {
+      const cvs = showQuickTooltip._cvs || (showQuickTooltip._cvs = document.createElement('canvas'));
+      const ctx = cvs.getContext('2d');
+      if (ctx) {
+        ctx.font = '500 11.5px "Segoe UI Variable", "Segoe UI", sans-serif';
+        textW = ctx.measureText(String(text || '')).width;
+        if (shortcut) {
+          ctx.font = '600 10px "Segoe UI Variable", "Segoe UI", sans-serif';
+          kbdW = ctx.measureText(String(shortcut)).width + 20;
+        }
+      }
+    } catch (_) {}
+    return Math.max(88, Math.min(380, Math.ceil(textW + kbdW + 34)));
+  }
+
   function showQuickTooltip(anchorEl, text, shortcut = '') {
     if (!tooltipEl || !text || activeSettings?.showCustomTooltips === false) return;
     if (!IS_POPUP_ROLE) {
@@ -6636,7 +6810,7 @@
       tooltipTimer = setTimeout(() => {
         tooltipTimer = null;
         if (isAnyPopupOpen() || !anchorEl.isConnected) return;
-        const estW = Math.max(96, Math.min(280, String(text).length * 7 + (shortcut ? String(shortcut).length * 7 + 28 : 24)));
+        const estW = measureTooltipWidthPx(text, shortcut);
         requestRemotePopup('tooltip', anchorEl, {
           ownerKey: 'tooltip',
           width: estW,
@@ -6911,7 +7085,11 @@
       popupFitTimer = null;
       lastPopupFitSig = '';
       popupResizeCount = 0;
+      lastPopupResizeHistory = [];
       popupCommand = cmd.action === 'open' ? cmd : null;
+      if (cmd.action === 'open' && Number(cmd?.displayBounds?.height) > 160) {
+        document.documentElement?.style?.setProperty('--popup-max-h', `${Math.max(140, Math.round(cmd.displayBounds.height - 64))}px`);
+      }
       document.body.classList.toggle('preview-from-dock', cmd.anchorSurface === 'mac-dock');
       if (cmd.action === 'close') {
         delete document.body.dataset.popupKind;
@@ -6920,6 +7098,9 @@
       }
       if (cmd.action !== 'open') return;
       document.body.dataset.popupKind = String(cmd.kind || '');
+      if (cmd.asTooltip || cmd.kind === 'tooltip' || (cmd.kind === 'quick-settings' && document.body?.classList?.contains('mac-desktop-enabled'))) {
+        document.body.dataset.nativeAcrylic = 'off';
+      }
       hideAllPopups({ skipRemoteClose: true });
       const pl = cmd.payload || {};
       switch (cmd.kind) {
@@ -7051,21 +7232,6 @@
       if (info) updateTrashUi(info);
     });
   }
-  if (!IS_POPUP_ROLE) {
-    const dockMagHost = document.getElementById('tbDockMainCluster');
-    if (dockMagHost) {
-      dockMagHost.addEventListener('pointermove', (e) => {
-        if (!isMacTahoeDock() || activeSettings?.macDockMagnificationEnabled !== true || activeSettings?.macDockPerformanceMode || isWindowSuspended) return;
-        macMagPointerClientX = e.clientX;
-        if (!macMagRaf) {
-          macMagRaf = requestAnimationFrame(applyMacDockMagnificationFrame);
-        }
-      });
-      dockMagHost.addEventListener('pointerleave', () => {
-        clearMacDockMagnification();
-      });
-    }
-  }
 
   if (window.taskbar?.onFrontWindowUpdated) {
     window.taskbar.onFrontWindowUpdated((front) => {
@@ -7116,6 +7282,70 @@
     });
   }
 
+  let macBarLayoutRaf = null;
+  function applyMacBarCompactTier(tier) {
+    if (!document.body) return;
+    const prev = document.body.dataset.macBarCompact;
+    const next = String(tier);
+    if (prev !== next) {
+      document.body.dataset.macBarCompact = next;
+    }
+  }
+
+  function hasMacBarSectionOverlap() {
+    const leftBox = tbDockMainClusterEl?.getBoundingClientRect();
+    const centerBox = macActivityBay && !macActivityBay.classList.contains('hidden') ? macActivityBay.getBoundingClientRect() : null;
+    const rightBox = islandTray?.getBoundingClientRect();
+    if (!leftBox || !rightBox) return false;
+    if (leftBox.right + 6 > rightBox.left) return true;
+    if (centerBox && centerBox.width > 0) {
+      if (leftBox.right + 6 > centerBox.left) return true;
+      if (centerBox.right + 6 > rightBox.left) return true;
+    }
+    return false;
+  }
+
+  function updateAdaptiveMacBarLayout() {
+    if (IS_POPUP_ROLE || IS_MAC_DOCK_ROLE || !document.body?.classList?.contains('mac-desktop-enabled') || !container) {
+      if (document.body) delete document.body.dataset.macBarCompact;
+      return;
+    }
+    const barW = Math.round(container.clientWidth || window.innerWidth || 0);
+    if (barW <= 0) return;
+
+    let tier = 0;
+    if (barW < 620) tier = 3;
+    else if (barW < 880) tier = 2;
+    else if (barW < 1140) tier = 1;
+
+    applyMacBarCompactTier(tier);
+    // Escalate compaction dynamically if font scale / DPI / long media text still causes section crowding
+    while (tier < 3 && hasMacBarSectionOverlap()) {
+      tier += 1;
+      applyMacBarCompactTier(tier);
+    }
+    // Keep clock Date prefix synchronized with final compact tier without scheduling extra timers
+    const wantDate = (activeSettings?.showDate !== false && tier === 0 && barW >= 1120);
+    const hasCommaDate = Boolean(clockTime?.textContent?.includes(','));
+    if (wantDate !== hasCommaDate) {
+      updateClock();
+    }
+  }
+
+  function scheduleAdaptiveMacBarLayout() {
+    if (IS_POPUP_ROLE || IS_MAC_DOCK_ROLE) return;
+    if (macBarLayoutRaf !== null) return;
+    macBarLayoutRaf = requestAnimationFrame(() => {
+      macBarLayoutRaf = null;
+      updateAdaptiveMacBarLayout();
+    });
+  }
+
+  if (!IS_POPUP_ROLE && !IS_MAC_DOCK_ROLE && typeof ResizeObserver !== 'undefined' && container) {
+    const macBarRO = new ResizeObserver(() => scheduleAdaptiveMacBarLayout());
+    macBarRO.observe(container);
+  }
+
   if (window.taskbar?.onDisplayInfo) {
     window.taskbar.onDisplayInfo((info) => {
       currentDisplayInfo = info;
@@ -7124,6 +7354,7 @@
       }
       updateNativeFallbackLayout(false);
       renderAppStrip(true);
+      scheduleAdaptiveMacBarLayout();
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => reportDockGeometry());
       }
@@ -7143,12 +7374,11 @@
         document.body.dataset.windowPaused = isWindowSuspended ? '1' : '0';
       }
       if (isWindowSuspended) {
-        clearMacDockMagnification();
         if (clockInterval) { clearTimeout(clockInterval); clockInterval = null; }
         if (weatherSyncTimer) { clearTimeout(weatherSyncTimer); weatherSyncTimer = null; }
         clearRendererThumbCaches(true);
         if (IS_POPUP_ROLE) {
-          ['qs', 'hover', 'winFlyout', 'tray', 'notif', 'search'].forEach((k) => {
+          ['qs', 'ccMain', 'ncCard', 'hover', 'winFlyout', 'tray', 'notif', 'search', 'activity'].forEach((k) => {
             if (tbGlassHandles[k]) {
               try { tbGlassHandles[k].unmount(); } catch (_) {}
               tbGlassHandles[k] = null;
@@ -7217,13 +7447,15 @@
   if (window.taskbar?.onNativeAcrylicState) {
     window.taskbar.onNativeAcrylicState((info) => {
       if (document.body) {
-        document.body.dataset.nativeAcrylic = info?.active ? 'on' : 'off';
+        const isMacDualQs = Boolean(document.body.classList.contains('mac-desktop-enabled') && document.body.dataset.popupKind === 'quick-settings');
+        document.body.dataset.nativeAcrylic = (info?.active && !isMacDualQs) ? 'on' : 'off';
       }
     });
   }
   if (IS_POPUP_ROLE && window.taskbar?.getGlassCapabilities) {
     window.taskbar.getGlassCapabilities().then((caps) => {
-      if (caps?.nativeAcrylicAvailable && document.body) {
+      const isMacDualQs = Boolean(document.body?.classList.contains('mac-desktop-enabled') && document.body?.dataset.popupKind === 'quick-settings');
+      if (caps?.nativeAcrylicAvailable && document.body && !isMacDualQs) {
         document.body.dataset.nativeAcrylic = 'on';
       }
     }).catch(() => {});
@@ -7264,7 +7496,7 @@
     window.taskbar.onNotificationsUpdated((list) => {
       cachedNotifs = Array.isArray(list) ? list : [];
       renderNotifBadge();
-      if (notifCalFlyout && !notifCalFlyout.classList.contains('hidden')) {
+      if (notificationSection?.parentElement === qsMainView || (notifCalFlyout && !notifCalFlyout.classList.contains('hidden'))) {
         renderNotifList();
       }
     });
@@ -7273,6 +7505,7 @@
     window.taskbar.getNotifications().then((list) => {
       cachedNotifs = Array.isArray(list) ? list : [];
       renderNotifBadge();
+      if (notificationSection?.parentElement === qsMainView) renderNotifList();
     }).catch((err) => { console.warn('[Taskbar UI] init getNotifications failed:', err?.message || err); });
   }
 

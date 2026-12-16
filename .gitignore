@@ -2,6 +2,7 @@ node_modules/
 dist/
 runtime/
 .electron-cache/
+.ui-report/
 .backup-*/
 scratch/ref-*/
 *.exe

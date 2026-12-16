@@ -16083,7 +16083,7 @@ void main() {
     };
     (0, import_react.useEffect)(() => {
       const canvas = canvasRef.current;
-      if (!canvas || shaderParams.performanceMode) {
+      if (!canvas || shaderParams.performanceMode || paused || !shaderParams.hasBackdrop) {
         onBackendChange?.("fallback");
         return;
       }
@@ -16118,7 +16118,7 @@ void main() {
         renderer.dispose();
         if (rendererRef.current === renderer) rendererRef.current = null;
       };
-    }, [shaderParams.performanceMode, shaderParams.hasBackdrop]);
+    }, [shaderParams.performanceMode, shaderParams.hasBackdrop, paused]);
     (0, import_react.useEffect)(() => {
       if (!paused) drawNow();
     }, [
@@ -16147,7 +16147,7 @@ void main() {
       shapeWidth,
       shapeHeight
     ]);
-    if (shaderParams.performanceMode) return null;
+    if (shaderParams.performanceMode || paused || !shaderParams.hasBackdrop) return null;
     return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("canvas", { ref: canvasRef, className: "mn-lg-webgl-canvas", "aria-hidden": "true" });
   };
   var GlassSurfaceHostInner = ({

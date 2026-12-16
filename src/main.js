@@ -18,18 +18,13 @@ try {
   process.stderr?.on?.('error', (err) => { if (err && err.code === 'EPIPE') return; });
 } catch (_) { }
 
-// Stability, low-memory, and ultra-smooth frame pacing flags for Windows desktop environment
-app.commandLine.appendSwitch('disable-http2');
-app.commandLine.appendSwitch('disable-gpu-process-crash-limit');
+// Standard Chromium switches for lean transparent desktop overlays (zero forced GC or unsafe flags)
 app.commandLine.appendSwitch('disable-extensions');
 app.commandLine.appendSwitch('disable-component-extensions-with-background-pages');
 app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess,SpareRendererForSitePerProcess,Translate,OptimizationHints,MediaRouter,InterestFeedContentSuggestions');
-// Bounded V8 heap headroom (256MB cap) + idle GC hook & 16MB disk cache cap prevent RAM creep
-app.commandLine.appendSwitch('js-flags', '--expose-gc --max-old-space-size=256');
 app.commandLine.appendSwitch('disk-cache-size', '16777216');
 app.commandLine.appendSwitch('disable-breakpad');
 app.commandLine.appendSwitch('disable-component-update');
-// GPU rasterization without enable-zero-copy (enable-zero-copy causes DXGI DWM flickering on Windows transparent overlays)
 app.commandLine.appendSwitch('enable-gpu-rasterization');
 
 app.name = 'MeNotch';
@@ -484,10 +479,16 @@ let notchMessage = { text: 'Back in 10 — grabbing chai ☕', part1: 'Back in 1
 let notchMessageFile = '';
 
 let lastCursorDisplayId = '';
+let macNotchOverrideDisplayId = null;
+let macNotchHoverAnchorOpened = false;
 
 function getTargetDisplay() {
   const displays = screen.getAllDisplays();
   const primary = screen.getPrimaryDisplay();
+  if (isMacStyleDesktopActive() && macNotchOverrideDisplayId != null) {
+    const macMatch = displays.find(d => String(d.id) === String(macNotchOverrideDisplayId));
+    if (macMatch) return macMatch;
+  }
   const pref = appSettings.display || 'primary';
 
   if (!pref || pref === 'primary') {
@@ -535,7 +536,8 @@ function getBounds(expanded = isExpanded) {
     const targetDisplay = getTargetDisplay();
     if (targetDisplay && targetDisplay.bounds && targetDisplay.bounds.width > 0) {
       const x = Math.round(targetDisplay.bounds.x + (targetDisplay.bounds.width - w) / 2);
-      const y = targetDisplay.bounds.y; // anchored to top of target display
+      const yOffset = (isMacStyleDesktopActive() && expanded) ? 34 : 0;
+      const y = targetDisplay.bounds.y + yOffset;
       return { x, y, width: w, height: h };
     }
   } catch (err) {
@@ -683,17 +685,26 @@ function isMacStyleDesktopActive() {
 function syncMainNotchSuppressionForMacMode() {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   if (isMacStyleDesktopActive()) {
-    // Mac Style Mode merges the notch into the top menu bar; hide the standalone black hanging notch.
+    // Mac Style Mode merges collapsed resting pill/pet into the top menu bar; hide standalone window while collapsed.
     if (isExpanded) {
-      isExpanded = false;
-      sendToRenderer('notch:expanded-state', false, ++transitionEpoch);
+      collapseWindow(false);
     }
     setWindowIgnoreMouse(true);
-    try { if (mainWindow.isVisible()) mainWindow.hide(); } catch {}
+    if (!isExpanded) {
+      try {
+        if (mainWindow.isVisible()) mainWindow.hide();
+        mainWindow.webContents?.setBackgroundThrottling?.(true);
+        sendToRenderer('notch:idle-state', true);
+      } catch {}
+    }
   } else if (!notchFullscreen) {
+    macNotchOverrideDisplayId = null;
+    macNotchHoverAnchorOpened = false;
     try {
+      mainWindow.webContents?.setBackgroundThrottling?.(false);
       positionWindow();
       if (!mainWindow.isVisible()) mainWindow.showInactive();
+      sendToRenderer('notch:idle-state', false);
     } catch {}
   }
 }
@@ -961,7 +972,7 @@ function createWindow() {
       if (hasMoved && taskbarManager) {
         taskbarManager.onCursorPoint(cursor);
       }
-      if (isMacStyleDesktopActive()) {
+      if (isMacStyleDesktopActive() && !isExpanded) {
         setWindowIgnoreMouse(true);
         nextDelay = isOnBatteryPower ? 200 : 120;
         return;
@@ -1356,7 +1367,8 @@ function createWindow() {
         const expLeft = (b.width - (expW + safetyBuffer)) / 2;
         const expRight = expLeft + expW + safetyBuffer;
         const inOpenGrace = (Date.now() - lastExpandedAt) < 420;
-        const isInsideExpanded = (windowX >= expLeft && windowX <= expRight && windowY >= -6 && windowY <= (expH + safetyBuffer));
+        const macTopBridge = isMacStyleDesktopActive() ? -38 : -6;
+        const isInsideExpanded = (windowX >= expLeft && windowX <= expRight && windowY >= macTopBridge && windowY <= (expH + safetyBuffer));
 
         if (isInsideExpanded) {
           // Preserve isExplicitExpand when opened by click/tray/hotkey so moving the cursor inside never causes unexpected auto-collapse
@@ -1382,8 +1394,8 @@ function createWindow() {
               expandedLeaveIgnoreTimer = null;
             }, 160);
           }
-          // Cursor left expanded bounds: auto-collapse in hover mode only when not held open by an explicit expand
-          if (appSettings.opensOn === 'hover' && !isExplicitExpand) {
+          // Cursor left expanded bounds: auto-collapse in hover mode or when opened from Mac bar Eye Pet hover
+          if ((appSettings.opensOn === 'hover' || (isMacStyleDesktopActive() && macNotchHoverAnchorOpened)) && !isExplicitExpand) {
             if (!hoverLeaveTimer) {
               hoverLeaveTimer = setTimeout(() => {
                 collapseWindow(false);
@@ -1407,9 +1419,6 @@ function trimAllProcessesMemory() {
     resourceManager.trimAllProcesses();
     return;
   }
-  if (global.gc) {
-    try { global.gc(); } catch (e) { }
-  }
   sendToRenderer('notch:trim-memory');
 }
 
@@ -1419,7 +1428,11 @@ let wasFocusedWhileExpanded = false;
 let lastFocusedWhileExpandedAt = 0;
 let collapseBoundsTimer = null;
 
-function expandWindow(isExplicit = true) {
+function expandWindow(isExplicit = true, opts = {}) {
+  const normalizedOpts = (isExplicit && typeof isExplicit === 'object') ? isExplicit : (opts || {});
+  const explicitFlag = (isExplicit && typeof isExplicit === 'object')
+    ? (normalizedOpts.explicit !== undefined ? Boolean(normalizedOpts.explicit) : true)
+    : Boolean(isExplicit);
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow();
     return;
@@ -1432,11 +1445,26 @@ function expandWindow(isExplicit = true) {
     clearTimeout(hoverLeaveTimer);
     hoverLeaveTimer = null;
   }
-  isExplicitExpand = Boolean(isExplicit);
+  isExplicitExpand = explicitFlag;
+  macNotchHoverAnchorOpened = Boolean(normalizedOpts.fromHover && !explicitFlag);
+  if (normalizedOpts.displayId !== undefined && normalizedOpts.displayId !== null) {
+    macNotchOverrideDisplayId = normalizedOpts.displayId;
+  }
   lastExpandedAt = Date.now();
   wasFocusedWhileExpanded = false;
   lastFocusedWhileExpandedAt = 0;
-  if (isExpanded && !isRetracting) return;
+  if (isExpanded && !isRetracting) {
+    if (isMacStyleDesktopActive()) {
+      cachedWindowBounds = getBounds(true);
+      setMainBoundsIfChanged(cachedWindowBounds);
+      try {
+        if (!mainWindow.isVisible()) mainWindow.showInactive();
+        mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      } catch {}
+    }
+    if (normalizedOpts.tab) sendToRenderer('notch:open-tab', normalizedOpts.tab);
+    return;
+  }
   const myEpoch = ++transitionEpoch;
   if (expandedLeaveIgnoreTimer) {
     clearTimeout(expandedLeaveIgnoreTimer);
@@ -1456,18 +1484,27 @@ function expandWindow(isExplicit = true) {
   applyNotchGlassGeometry({ settled: false });
   cachedWindowBounds = getBounds(true);
   setMainBoundsIfChanged(cachedWindowBounds);
+  if (isMacStyleDesktopActive()) {
+    try {
+      mainWindow.webContents?.setBackgroundThrottling?.(false);
+      sendToRenderer('notch:idle-state', false);
+      if (!mainWindow.isVisible()) mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+    } catch {}
+  }
   lastExpandedBoundsSyncAt = Date.now();
   setWindowIgnoreMouse(false);
   sendToRenderer('notch:expanded-state', true, myEpoch);
+  if (normalizedOpts.tab) sendToRenderer('notch:open-tab', normalizedOpts.tab);
   systemMonitor?.setActiveState(true);
   systemMonitor?.setIntervalRate(1500);
 }
 
 global.openSettingsWindow = openSettingsWindow;
 global.expandNotchWindow = expandWindow;
-global.openNotchTab = (tab) => {
-  expandWindow(true);
-  if (tab) sendToRenderer('notch:open-tab', tab);
+global.collapseNotchWindow = collapseWindow;
+global.openNotchTab = (tab, opts = {}) => {
+  expandWindow(true, { ...opts, explicit: true, tab: tab || '' });
 };
 
 function finalizeCollapsedBounds(expectedEpoch) {
@@ -1486,7 +1523,15 @@ function finalizeCollapsedBounds(expectedEpoch) {
     cachedWindowBounds = getBounds(false);
     setMainBoundsIfChanged(cachedWindowBounds);
     setWindowIgnoreMouse(true);
-    if (lastSettledGlassGeom) {
+    if (isMacStyleDesktopActive()) {
+      macNotchOverrideDisplayId = null;
+      macNotchHoverAnchorOpened = false;
+      try {
+        if (mainWindow.isVisible()) mainWindow.hide();
+        mainWindow.webContents?.setBackgroundThrottling?.(true);
+        sendToRenderer('notch:idle-state', true);
+      } catch {}
+    } else if (lastSettledGlassGeom) {
       applyNotchGlassGeometry(lastSettledGlassGeom);
     }
   }

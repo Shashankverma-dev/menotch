@@ -11,7 +11,7 @@ const GlassBackend = require('./glass-backend');
 const { normalizeSettings } = require('./settings-schema');
 
 const POPUP_SPECS = {
-  'quick-settings': { width: 372, height: 520, cornerRadius: 22, requiresAcrylic: true },
+  'quick-settings': { width: 372, height: 452, cornerRadius: 22, requiresAcrylic: true },
   'notif-calendar': { width: 356, height: 420, cornerRadius: 10, requiresAcrylic: true },
   'mac-activity': { width: 364, height: 220, cornerRadius: 10, requiresAcrylic: true },
   'hover-preview': { width: 304, height: 234, cornerRadius: 12, requiresAcrylic: true },
@@ -153,7 +153,9 @@ class TaskbarManager {
     this.thumbCache = new BoundedTtlCache(16, 30 * 1000);
     this._searchIconCache = new BoundedTtlCache(80, 10 * 60 * 1000);
     this._popupIdleTimers = new Map();
-    this._popupIdleDestroyMs = 45000;
+    this._popupIdleDestroyMs = 25000;
+    this._inFlightIconReads = new Map();
+    this._fileIconQueue = Promise.resolve();
     this._desktopCapturerInFlight = null;
     this._lastDesktopCapturerAt = 0;
     this.readyDisplays = new Set();
@@ -656,6 +658,59 @@ class TaskbarManager {
     return '';
   }
 
+  /**
+   * Extract an executable/shell item icon without spawning a Chromium UtilReadIcon
+   * process storm: checks LRU cache + deduplicates in-flight lookups, tries the
+   * in-process Win32 C# shell helper first, and falls back to a strictly
+   * serialized single-concurrency queue around app.getFileIcon().
+   */
+  async _resolveIconDataUrl(targetPath, sizePx = 96) {
+    const clean = String(targetPath || '').trim();
+    if (!clean) return '';
+    if (iconCache.has(clean)) return iconCache.get(clean) || '';
+    if (this._inFlightIconReads?.has(clean)) {
+      return this._inFlightIconReads.get(clean);
+    }
+
+    const work = (async () => {
+      let resolvedUrl = '';
+      if (this.mediaController && typeof this.mediaController.getShellIconAsync === 'function') {
+        try {
+          const sh = await this.mediaController.getShellIconAsync(clean, sizePx);
+          if (sh?.ok && sh.iconData && !this.isStubOrBlankIcon(sh.iconData)) {
+            resolvedUrl = sh.iconData;
+          }
+        } catch { }
+      }
+      if (!resolvedUrl) {
+        const queued = this._fileIconQueue.then(async () => {
+          try {
+            const img = await app.getFileIcon(clean, { size: sizePx >= 64 ? 'large' : 'normal' });
+            if (img && !img.isEmpty()) {
+              const url = img.toDataURL();
+              if (!this.isStubOrBlankIcon(url)) return url;
+            }
+          } catch (err) {
+            console.warn('[TaskbarManager] getFileIcon fallback failed:', clean, err?.message || err);
+          }
+          return '';
+        });
+        this._fileIconQueue = queued.catch(() => '');
+        resolvedUrl = await queued;
+      }
+      setBoundedIconCache(clean, resolvedUrl);
+      return resolvedUrl;
+    })();
+
+    if (!this._inFlightIconReads) this._inFlightIconReads = new Map();
+    this._inFlightIconReads.set(clean, work);
+    try {
+      return await work;
+    } finally {
+      this._inFlightIconReads.delete(clean);
+    }
+  }
+
   async enrichWindowsWithIcons(windows) {
     if (!Array.isArray(windows)) return windows;
     for (const win of windows) {
@@ -674,20 +729,8 @@ class TaskbarManager {
       if (!win.icon || this.isStubOrBlankIcon(win.icon)) {
         const targetPath = (win.path && fs.existsSync(win.path)) ? win.path : this.resolveAppPath(win.proc || win.processName);
         if (targetPath) {
-          if (!iconCache.has(targetPath)) {
-            let cachedUrl = '';
-            try {
-              const icon = await app.getFileIcon(targetPath, { size: 'large' });
-              if (icon && !icon.isEmpty()) {
-                const url = icon.toDataURL();
-                if (!this.isStubOrBlankIcon(url)) cachedUrl = url;
-              }
-            } catch (err) {
-              console.warn('[TaskbarManager] getFileIcon window failed:', targetPath, err?.message || err);
-            }
-            setBoundedIconCache(targetPath, cachedUrl);
-          }
-          win.icon = iconCache.get(targetPath) || win.icon || null;
+          const url = await this._resolveIconDataUrl(targetPath, 64);
+          if (url) win.icon = url;
         }
       }
     }
@@ -725,20 +768,7 @@ class TaskbarManager {
       } else if (uwpIcon) {
         appItem.icon = uwpIcon;
       } else if (targetPath && fs.existsSync(targetPath)) {
-        if (!iconCache.has(targetPath)) {
-          let cachedUrl = '';
-          try {
-            const icon = await app.getFileIcon(targetPath, { size: 'large' });
-            if (icon && !icon.isEmpty()) {
-              const url = icon.toDataURL();
-              if (!this.isStubOrBlankIcon(url)) cachedUrl = url;
-            }
-          } catch (err) {
-            console.warn('[TaskbarManager] getFileIcon tray failed:', targetPath, err?.message || err);
-          }
-          setBoundedIconCache(targetPath, cachedUrl);
-        }
-        appItem.icon = iconCache.get(targetPath) || null;
+        appItem.icon = (await this._resolveIconDataUrl(targetPath, 64)) || null;
       }
     }
     return trayApps;
@@ -762,28 +792,7 @@ class TaskbarManager {
       const resolvedPath = this.resolveAppPath(target);
       const iconPath = resolvedPath || (path.isAbsolute(target) && fs.existsSync(target) ? target : null);
       if (iconPath && iconPath.toLowerCase() !== 'c:\\windows\\system32\\calc.exe') {
-        if (!iconCache.has(iconPath)) {
-          let cachedUrl = '';
-          try {
-            const icon = await app.getFileIcon(iconPath, { size: 'large' });
-            if (icon && !icon.isEmpty()) {
-              const url = icon.toDataURL();
-              if (!this.isStubOrBlankIcon(url)) cachedUrl = url;
-            }
-          } catch (err) {
-            console.warn('[TaskbarManager] getFileIcon pinned failed:', iconPath, err?.message || err);
-          }
-          if (!cachedUrl && this.mediaController && typeof this.mediaController.getShellIconAsync === 'function') {
-            try {
-              const res = await this.mediaController.getShellIconAsync(iconPath, 96);
-              if (res?.ok && res.iconData && !this.isStubOrBlankIcon(res.iconData)) {
-                cachedUrl = res.iconData;
-              }
-            } catch { }
-          }
-          setBoundedIconCache(iconPath, cachedUrl);
-        }
-        const realIcon = iconCache.get(iconPath);
+        const realIcon = await this._resolveIconDataUrl(iconPath, 96);
         if (realIcon) {
           appItem.iconData = realIcon;
         }
@@ -791,16 +800,7 @@ class TaskbarManager {
           appItem.action = resolvedPath;
         }
       } else if (!appItem.iconData && target && this.mediaController && typeof this.mediaController.getShellIconAsync === 'function') {
-        const cacheKey = `shell:${target}`;
-        if (!iconCache.has(cacheKey)) {
-          let shUrl = '';
-          try {
-            const res = await this.mediaController.getShellIconAsync(target, 96);
-            if (res?.ok && res.iconData && !this.isStubOrBlankIcon(res.iconData)) shUrl = res.iconData;
-          } catch { }
-          setBoundedIconCache(cacheKey, shUrl);
-        }
-        const shIcon = iconCache.get(cacheKey);
+        const shIcon = await this._resolveIconDataUrl(target, 96);
         if (shIcon) appItem.iconData = shIcon;
       }
     }
@@ -1921,7 +1921,7 @@ class TaskbarManager {
     const dock = this.macDockWindows.get(id);
     if (!dock || dock.isDestroyed() || this.lastFullscreenByDisplay.get(id)) return;
     if (!cursor && this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) return;
-    const cfg = this.settings.customTaskbar;
+    const cfg = this.settings.customTaskbar || {};
     if (!cursor) {
       const monitor = this.workAreaStatusByDisplay.get(id)?.monitor;
       let monPhys = (Array.isArray(monitor) && monitor.length === 4) ? monitor : null;
@@ -1929,8 +1929,34 @@ class TaskbarManager {
         const pb = this.dipToPhysForDisplay(display, dock, display.bounds);
         if (pb) monPhys = [pb.x, pb.y, pb.x + pb.width, pb.y + pb.height];
       }
-      const covered = (this.cachedWindows || []).some(w => {
-        if (!w.isMax || w.isMin || w.onCurrentDesktop === false) return false;
+      const reserveH = this.windowController?.getMacDockReserveHeight ? this.windowController.getMacDockReserveHeight(cfg) : 78;
+      const dockBounds = typeof dock.getBounds === 'function' ? dock.getBounds() : this.getMacDockBounds(display, cfg);
+      const sf = Number(display?.scaleFactor || 1);
+      const reported = this.macDockRects?.get?.(id);
+      const capDip = (Array.isArray(reported) && reported.length > 0 && reported[0]?.width > 20)
+        ? {
+            x: dockBounds.x + reported[0].left,
+            y: dockBounds.y + reported[0].top,
+            width: reported[0].width,
+            height: reported[0].height
+          }
+        : {
+            x: Math.round(dockBounds.x + Math.max(0, (dockBounds.width - Math.min(dockBounds.width, 640)) / 2)),
+            y: Math.round(dockBounds.y + dockBounds.height - reserveH),
+            width: Math.min(dockBounds.width, 640),
+            height: reserveH
+          };
+      const dockPhys = this.dipToPhysForDisplay(display, dock, capDip);
+      const capL = dockPhys ? dockPhys.x : Math.round(capDip.x * sf);
+      const capT = dockPhys ? dockPhys.y : Math.round(capDip.y * sf);
+      const capR = capL + (dockPhys ? dockPhys.width : Math.round(capDip.width * sf));
+      const capB = capT + (dockPhys ? dockPhys.height : Math.round(capDip.height * sf));
+
+      // Intelligent-hide: if this monitor owns the active foreground window, follow its actual
+      // dock-surface intersection (ignoring unrelated background maximized windows behind it);
+      // otherwise conceal if a maximized non-minimized window occupies this monitor's dock band.
+      const monWindows = (this.cachedWindows || []).filter(w => {
+        if (w.isMin || w.onCurrentDesktop === false) return false;
         const [x, y, width, height] = String(w.screen || '').split(',').map(Number);
         if (width > 0 && height > 0) {
           if (monPhys) return Math.abs(monPhys[0] - x) <= 8 && Math.abs(monPhys[1] - y) <= 8;
@@ -1945,6 +1971,17 @@ class TaskbarManager {
         }
         return false;
       });
+      const intersectsDock = (w) => {
+        const b = w.bounds;
+        if (b && Number.isFinite(b.left) && Number.isFinite(b.top) && Number.isFinite(b.right) && Number.isFinite(b.bottom) && b.right > b.left && b.bottom > b.top) {
+          return b.bottom > capT + 2 && b.top < capB && b.right > capL && b.left < capR;
+        }
+        return Boolean(w.isMax);
+      };
+      const activeOnMon = monWindows.find(w => w.isActive === true);
+      const covered = activeOnMon
+        ? intersectsDock(activeOnMon)
+        : monWindows.some(w => Boolean(w.isMax) && intersectsDock(w));
       if (covered) this.macDockCovered.add(id);
       else {
         this.macDockCovered.delete(id);
@@ -2251,21 +2288,6 @@ class TaskbarManager {
     }
     this.syncMacTopSurfaceSafety(displays, tbCfg, 'create-windows');
     this.syncMacDockWindows(displays, htmlPath, tbCfg);
-    if (this._popupPrewarmTimer) {
-      clearTimeout(this._popupPrewarmTimer);
-      this._popupPrewarmTimer = null;
-    }
-    if (tbCfg.enabled && primaryDisplay && !this.popupWindows.has(primaryDisplay.id)) {
-      this._popupPrewarmTimer = setTimeout(() => {
-        this._popupPrewarmTimer = null;
-        if (!this.settings?.customTaskbar?.enabled) return;
-        const pDisp = screen.getPrimaryDisplay();
-        if (pDisp && this.windows.has(pDisp.id) && !this.popupWindows.has(pDisp.id)) {
-          this._createPopupWindowForDisplay(pDisp, htmlPath, this.settings.customTaskbar || {});
-        }
-      }, 600);
-      if (typeof this._popupPrewarmTimer.unref === 'function') this._popupPrewarmTimer.unref();
-    }
   }
 
   setWinBoundsIfChanged(win, nextBounds, eventName = 'setWinBoundsIfChanged') {
@@ -2290,6 +2312,9 @@ class TaskbarManager {
         st.barBounds = nextBounds;
         this.windowController.commitBounds(displayId, win, nextBounds, display, 'updateBounds', 'TaskbarManager');
         this.alignMacMenu(displayId, win);
+        if (this.isMacTahoeDesktop(tbCfg)) {
+          this._clipMacBarWindow(win, display);
+        }
       }
       const pWin = this.popupWindows.get(displayId);
       if (pWin && !pWin.isDestroyed() && st.popupOpen && st.popupAnchorReq) {
@@ -2366,6 +2391,18 @@ class TaskbarManager {
     } catch { }
   }
 
+  _clipMacBarWindow(win, display) {
+    if (!win || win.isDestroyed() || !display || typeof this.mediaController?.clipWindowRegionAsync !== 'function') return;
+    const hwnd = this.getHwndString(win);
+    if (!hwnd) return;
+    const b = win.getBounds();
+    const sf = Number(display.scaleFactor || 1);
+    const physBar = this.dipToPhysForDisplay(display, win, b);
+    const clipW = physBar ? physBar.width : Math.round(b.width * sf);
+    const clipH = physBar ? physBar.height : Math.round(b.height * sf);
+    this.mediaController.clipWindowRegionAsync(hwnd, clipW, clipH, Math.round(12 * sf)).catch(() => { });
+  }
+
   async applyDisplayGlass(displayId) {
     if (!this.mediaController) return { active: false };
     const win = this.windows.get(displayId);
@@ -2381,6 +2418,7 @@ class TaskbarManager {
       let popupRes = { active: false };
       if (hwnd) {
         barRes = await this.glassBackend.applyWindowBackdrop(win, hwnd, 'bar', tbCfg, resolvedTone);
+        this._clipMacBarWindow(win, display);
       }
       const pWin = this.popupWindows.get(displayId);
       if (pWin && !pWin.isDestroyed()) {
@@ -2388,11 +2426,21 @@ class TaskbarManager {
         const st = this.displayMap.get(displayId);
         const pKind = String(st?.popupKind || '');
         const pSpec = POPUP_SPECS[pKind] || { requiresAcrylic: true };
-        const roleForPopup = pSpec.requiresAcrylic === false ? 'off' : 'popup';
+        const isMacDualQuickSettings = Boolean(this.isMacTahoeDesktop(tbCfg) && pKind === 'quick-settings');
+        const roleForPopup = (pSpec.requiresAcrylic === false || isMacDualQuickSettings) ? 'off' : 'popup';
         if (pHwnd) {
           const pTone = display ? this.resolveBackdropToneForDisplay(pWin, display, this.cachedBackdropTone || resolvedTone) : resolvedTone;
           popupRes = await this.glassBackend.applyWindowBackdrop(pWin, pHwnd, roleForPopup, tbCfg, pTone);
           try { pWin.setHasShadow(Boolean(popupRes?.active && roleForPopup === 'popup')); } catch { }
+          if (typeof this.mediaController?.clipWindowRegionAsync === 'function') {
+            if (pKind === 'tooltip' && display) {
+              const pb = pWin.getBounds();
+              const sf = Number(display.scaleFactor || 1);
+              this.mediaController.clipWindowRegionAsync(pHwnd, Math.round(pb.width * sf), Math.round(pb.height * sf), Math.round(8 * sf)).catch(() => { });
+            } else {
+              this.mediaController.clipWindowRegionAsync(pHwnd, 0, 0, 0).catch(() => { });
+            }
+          }
         }
       }
       return { bar: barRes, popup: popupRes, active: Boolean(barRes?.active || popupRes?.active) };
@@ -2413,6 +2461,9 @@ class TaskbarManager {
 
     // Non-Mac modes: keep legacy Win32 SetWindowRgn off unless MENOTCH_NATIVE_ACRYLIC=1
     if (process.env.MENOTCH_NATIVE_ACRYLIC !== '1') {
+      if (typeof this.mediaController?.clipWindowRegionAsync === 'function') {
+        this.mediaController.clipWindowRegionAsync(hwnd, 0, 0, 0).catch(() => { });
+      }
       const prevSig = this.lastGlassSigByDisplay.get(displayId);
       if (prevSig && prevSig !== 'off') {
         this.lastGlassSigByDisplay.set(displayId, 'off');
@@ -2567,7 +2618,11 @@ class TaskbarManager {
       }
 
       // 2. Wait for CONTENT_READY + MATERIAL_READY before showing window (eliminates blank/unclipped flashes)
-      const matTimeoutMs = spec.requiresAcrylic === false ? 550 : 180;
+      const needsNativeAcrylic = Boolean(spec.requiresAcrylic !== false && !(this.isMacTahoeDesktop(tbCfg) && reqKind === 'quick-settings'));
+      if (!needsNativeAcrylic && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
+        pWin.webContents.send('taskbar:native-acrylic-state', { active: false, reason: 'dual_card_layout' });
+      }
+      const matTimeoutMs = !needsNativeAcrylic ? 550 : 180;
       const [contentAck, matAck] = await Promise.all([
         this._waitPopupContentReady(popupId, 110),
         Promise.race([
@@ -2578,8 +2633,10 @@ class TaskbarManager {
       if (!st.popupAnchorReq || st.popupAnchorReq.popupId !== popupId || this.popupWindows.get(displayId) !== pWin || st.popupPhase === 'CLOSING' || st.popupPhase === 'CLOSED') {
         return;
       }
-      st.popupPhase = (matAck && matAck.active) || !spec.requiresAcrylic ? 'MATERIAL_READY' : 'CONTENT_READY';
-      this.windowController.commitPopupBounds(displayId, pWin, nextPopBounds, display, 'openPopup:reveal', 'TaskbarManager');
+      st.popupPhase = (matAck && matAck.active) || !needsNativeAcrylic ? 'MATERIAL_READY' : 'CONTENT_READY';
+      // The renderer may have measured the content during the material wait.
+      // Keep its latest size for this popup ID when revealing the native window.
+      this.windowController.commitPopupBounds(displayId, pWin, st.popupBounds, display, 'openPopup:reveal', 'TaskbarManager');
       this.windowController.commitVisibility(displayId, pWin, true, 'openPopup');
       this.windowController.commitZOrder(displayId, pWin, true, zLevel, 'openPopup', 'TaskbarManager', 'popup');
       st.popupPhase = 'VISIBLE';
@@ -3272,7 +3329,7 @@ class TaskbarManager {
         right: physBar.x + physBar.width,
         bottom: physBar.y + physBar.height,
         edge: isTop ? 1 : 3,
-        hwnd: this.getHwndString(win) || '0'
+        hwnd: '0'
       });
       specDisplayIds.push(display.id);
     }
@@ -3803,8 +3860,7 @@ Add-Type -TypeDefinition $c -Language CSharp
         const ext = path.extname(item.logoFile).toLowerCase().replace('.', '') || 'png';
         icon = `data:image/${ext === 'jpg' ? 'jpeg' : ext};base64,${fs.readFileSync(item.logoFile).toString('base64')}`;
       } else if (item.kind === 'app' && item.target) {
-        const img = await app.getFileIcon(item.target, { size: 'normal' });
-        if (img && !img.isEmpty()) icon = img.toDataURL();
+        icon = await this._resolveIconDataUrl(item.target, 48);
       }
     } catch (err) {
       console.warn('[TaskbarManager] resolveSearchIcon failed:', item?.target, err?.message || err);
@@ -5260,17 +5316,63 @@ Add-Type -TypeDefinition $c -Language CSharp
       this.scheduleNativeTaskbarApply(mode, tbCfg.allDisplays !== false);
       return this.actionResult(true, { mode });
     });
-    ipcMain.handle('taskbar:open-notch', () => {
+    ipcMain.handle('taskbar:open-notch', (event, opts = {}) => {
+      let senderDisplayId = null;
+      try {
+        const senderWin = BrowserWindow.fromWebContents(event.sender);
+        if (senderWin && !senderWin.isDestroyed()) {
+          for (const [dId, w] of this.windows.entries()) {
+            if (w === senderWin) { senderDisplayId = dId; break; }
+          }
+          if (senderDisplayId == null) {
+            for (const [dId, w] of this.macDockWindows.entries()) {
+              if (w === senderWin) { senderDisplayId = dId; break; }
+            }
+          }
+          if (senderDisplayId == null) {
+            for (const [dId, w] of this.popupWindows.entries()) {
+              if (w === senderWin) { senderDisplayId = dId; break; }
+            }
+          }
+        }
+      } catch { }
       if (typeof global.expandNotchWindow === 'function') {
-        global.expandNotchWindow();
-        return this.actionResult(true, { target: 'notch' });
+        const explicit = opts && typeof opts === 'object' ? (opts.explicit !== undefined ? Boolean(opts.explicit) : true) : true;
+        global.expandNotchWindow(explicit, {
+          displayId: opts?.displayId ?? senderDisplayId,
+          fromHover: Boolean(opts?.fromHover),
+          tab: opts?.tab || ''
+        });
+        return this.actionResult(true, { target: 'notch', displayId: senderDisplayId });
       }
       return this.actionResult(false, null, 'notch_window_unavailable');
     });
-    ipcMain.handle('taskbar:open-main-notch', (_event, tab) => {
+    ipcMain.handle('taskbar:collapse-notch', () => {
+      if (typeof global.collapseNotchWindow === 'function') {
+        global.collapseNotchWindow(false);
+        return this.actionResult(true, { target: 'notch', collapsed: true });
+      }
+      return this.actionResult(false, null, 'notch_window_unavailable');
+    });
+    ipcMain.handle('taskbar:open-main-notch', (event, arg) => {
+      let senderDisplayId = null;
+      try {
+        const senderWin = BrowserWindow.fromWebContents(event.sender);
+        if (senderWin && !senderWin.isDestroyed()) {
+          for (const [dId, w] of this.windows.entries()) {
+            if (w === senderWin) { senderDisplayId = dId; break; }
+          }
+          if (senderDisplayId == null) {
+            for (const [dId, w] of this.popupWindows.entries()) {
+              if (w === senderWin) { senderDisplayId = dId; break; }
+            }
+          }
+        }
+      } catch { }
+      const tab = (arg && typeof arg === 'object') ? (arg.tab || '') : String(arg || '');
       if (typeof global.openNotchTab === 'function') {
-        global.openNotchTab(tab || '');
-        return this.actionResult(true, { tab: tab || 'home' });
+        global.openNotchTab(tab, { displayId: senderDisplayId });
+        return this.actionResult(true, { tab: tab || 'home', displayId: senderDisplayId });
       }
       return this.actionResult(false, null, 'notch_window_unavailable');
     });

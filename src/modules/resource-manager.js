@@ -112,11 +112,12 @@ class NotchPixelResourceManager {
       this.trimAllProcesses(false);
     }
 
-    // 3. Stage 3: Periodic 10-Minute Deep Maintenance (600 seconds) -> Full GC + Cache Clear
+    // 3. Threshold-gated maintenance every 10 minutes (only evicts HTTP cache if tree exceeds memory watermark)
     const secondsSinceMaintenance = (now - this._lastMaintenanceAt) / 1000.0;
     if (secondsSinceMaintenance >= this.MAINTENANCE_SECONDS) {
       this._lastMaintenanceAt = now;
-      this.trimAllProcesses(true);
+      const report = this.getMemoryReport();
+      this.trimAllProcesses(Boolean(report.overThreshold));
     }
   }
 

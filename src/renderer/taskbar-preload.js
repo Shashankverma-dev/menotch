@@ -13,7 +13,8 @@ contextBridge.exposeInMainWorld('taskbar', {
   launchApp: (target) => ipcRenderer.invoke('taskbar:launch-app', target),
   launchAdmin: (target) => ipcRenderer.invoke('taskbar:launch-admin', target),
   runSystemAction: (action) => ipcRenderer.invoke('taskbar:run-system-action', action),
-  openNotch: () => ipcRenderer.invoke('taskbar:open-notch'),
+  openNotch: (opts) => ipcRenderer.invoke('taskbar:open-notch', opts),
+  collapseNotch: () => ipcRenderer.invoke('taskbar:collapse-notch'),
   openSettings: () => ipcRenderer.invoke('taskbar:open-settings'),
   setCustomAppIcon: (appIdOrAction, customIconKey) => ipcRenderer.invoke('taskbar:set-custom-app-icon', appIdOrAction, customIconKey),
 
@@ -224,7 +225,7 @@ contextBridge.exposeInMainWorld('taskbar', {
   getWallpaperBackdrop: () => ipcRenderer.invoke('taskbar:get-wallpaper-backdrop'),
   notifyPopupHovered: (hovered) => ipcRenderer.send('taskbar:notify-popup-hovered', Boolean(hovered)),
   notifyPopupContentReady: (payload) => ipcRenderer.send('taskbar:popup-content-ready', payload),
-  openMainNotch: (tab) => ipcRenderer.invoke('taskbar:open-main-notch', tab),
+  openMainNotch: (tabOrOpts) => ipcRenderer.invoke('taskbar:open-main-notch', tabOrOpts),
   onNativeAcrylicState: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('taskbar:native-acrylic-state', handler);

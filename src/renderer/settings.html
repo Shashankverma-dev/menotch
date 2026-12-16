@@ -1145,39 +1145,6 @@
 
               <div class="setting-row">
                 <div class="setting-info">
-                  <span class="setting-title">Hover Magnification</span>
-                  <span class="setting-desc">Optional subtle pointer-proximity icon scale (max 1.12x)</span>
-                </div>
-                <label class="toggle-pill-switch">
-                  <input type="checkbox" id="chkMacDockMag">
-                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div class="setting-info">
-                  <span class="setting-title">Magnification Scale &amp; Radius</span>
-                  <span class="setting-desc">Max zoom (<span id="txtMacDockScale">1.12x</span>) across <span id="txtMacDockRadius">125px</span> radius</span>
-                </div>
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <input type="range" id="rngMacDockScale" min="1.0" max="1.12" step="0.02" value="1.12" style="width:92px;accent-color:#60cdff;cursor:pointer;">
-                  <input type="range" id="rngMacDockRadius" min="60" max="240" step="5" value="125" style="width:88px;accent-color:#60cdff;cursor:pointer;">
-                </div>
-              </div>
-
-              <div class="setting-row">
-                <div class="setting-info">
-                  <span class="setting-title">Spring Strength &amp; Animation Speed</span>
-                  <span class="setting-desc">Spring (<span id="txtMacDockSpring">0.65</span>) &amp; response (<span id="txtMacDockSpeed">160ms</span>)</span>
-                </div>
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <input type="range" id="rngMacDockSpring" min="0.2" max="1.0" step="0.05" value="0.65" style="width:82px;accent-color:#60cdff;cursor:pointer;">
-                  <input type="range" id="rngMacDockSpeed" min="80" max="360" step="10" value="160" style="width:88px;accent-color:#60cdff;cursor:pointer;">
-                </div>
-              </div>
-
-              <div class="setting-row">
-                <div class="setting-info">
                   <span class="setting-title">Dock Glass Appearance</span>
                   <span class="setting-desc">Clear, Tinted, or Wallpaper-Adaptive Liquid Glass with opacity (<span id="txtMacDockOpacity">68%</span>)</span>
                 </div>
@@ -1229,7 +1196,7 @@
               <div class="setting-row">
                 <div class="setting-info">
                   <span class="setting-title">Low-Power / Performance Mode</span>
-                  <span class="setting-desc">Disable magnification, launch bounce, and multi-pass shader dispersion</span>
+                  <span class="setting-desc">Disable multi-pass shader effects and reduce GPU activity</span>
                 </div>
                 <label class="toggle-pill-switch">
                   <input type="checkbox" id="chkMacDockPerf">

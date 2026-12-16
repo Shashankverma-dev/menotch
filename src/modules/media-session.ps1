@@ -844,10 +844,6 @@ namespace TwoCode {
           }
 
           AppBarSlot reuseSlot = (matchIdx >= 0) ? existingSlots[matchIdx] : null;
-          IntPtr reqBarHwnd = (sp.BarHwnd > 0) ? new IntPtr(sp.BarHwnd) : IntPtr.Zero;
-          if (reuseSlot != null && reqBarHwnd != IntPtr.Zero && !reuseSlot.OwnsWindow && reuseSlot.Hwnd != reqBarHwnd) {
-            reuseSlot = null; // Bar BrowserWindow HWND changed -> replace cleanly
-          }
           if (reuseSlot != null) {
             consumedExisting.Add(matchIdx);
             bool sameRect = reuseSlot.Spec.Left == sp.Left && reuseSlot.Spec.Top == sp.Top &&
@@ -882,49 +878,33 @@ namespace TwoCode {
           anyMutated = true;
           IntPtr hw = IntPtr.Zero;
           bool ownsHw = false;
-          bool registeredNew = false;
 
           if (reuseSlot != null && reuseSlot.Hwnd != IntPtr.Zero && IsWindow(reuseSlot.Hwnd)) {
             hw = reuseSlot.Hwnd;
             ownsHw = reuseSlot.OwnsWindow;
-            registeredNew = true;
           } else {
-            // 1. Prefer registering actual Electron barWindow HWND directly as AppBar
-            if (reqBarHwnd != IntPtr.Zero && IsWindow(reqBarHwnd)) {
-              APPBARDATA abdReal = new APPBARDATA();
-              abdReal.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
-              abdReal.hWnd = reqBarHwnd;
-              abdReal.uCallbackMessage = 0x8010;
-              if (SHAppBarMessage(0, ref abdReal) != UIntPtr.Zero) {
-                hw = reqBarHwnd;
-                ownsHw = false;
-                registeredNew = true;
-              }
+            // Always register our own empty-region MeNotchAppBar slot HWND sized strictly to the reservation rect
+            // so Win32 64px Electron HWND minimum height never conflates with a 36-DIP AppBar reservation.
+            hw = CreateWindowExW(0x080000A8u, "MeNotchDwmSlotCls", "MeNotchAppBar", 0x90000000u,
+              sp.Left, sp.Top, sp.Right - sp.Left, sp.Bottom - sp.Top, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
+            if (hw == IntPtr.Zero) {
+              results.Add(new AppBarResult { Device = sp.Device ?? "", ReservedConfirmed = false, Reason = "create_window_failed" });
+              continue;
             }
-            // 2. Fallback to empty-region native slot HWND if OS rejects out-of-process HWND
-            if (!registeredNew) {
-              hw = CreateWindowExW(0x080000A8u, "MeNotchDwmSlotCls", "MeNotchAppBar", 0x90000000u,
-                sp.Left, sp.Top, sp.Right - sp.Left, sp.Bottom - sp.Top, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
-              if (hw == IntPtr.Zero) {
-                results.Add(new AppBarResult { Device = sp.Device ?? "", ReservedConfirmed = false, Reason = "create_window_failed" });
-                continue;
-              }
-              IntPtr emptyRgn = CreateRectRgn(0, 0, 0, 0);
-              if (emptyRgn != IntPtr.Zero && SetWindowRgn(hw, emptyRgn, false) == 0) {
-                DeleteObject(emptyRgn);
-              }
-              APPBARDATA abdSlot = new APPBARDATA();
-              abdSlot.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
-              abdSlot.hWnd = hw;
-              abdSlot.uCallbackMessage = 0x8010;
-              if (SHAppBarMessage(0, ref abdSlot) == UIntPtr.Zero) {
-                DestroyWindow(hw);
-                results.Add(new AppBarResult { Device = sp.Device ?? "", ReservedConfirmed = false, Reason = "abm_new_failed" });
-                continue;
-              }
-              ownsHw = true;
-              registeredNew = true;
+            IntPtr emptyRgn = CreateRectRgn(0, 0, 0, 0);
+            if (emptyRgn != IntPtr.Zero && SetWindowRgn(hw, emptyRgn, false) == 0) {
+              DeleteObject(emptyRgn);
             }
+            APPBARDATA abdSlot = new APPBARDATA();
+            abdSlot.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abdSlot.hWnd = hw;
+            abdSlot.uCallbackMessage = 0x8010;
+            if (SHAppBarMessage(0, ref abdSlot) == UIntPtr.Zero) {
+              DestroyWindow(hw);
+              results.Add(new AppBarResult { Device = sp.Device ?? "", ReservedConfirmed = false, Reason = "abm_new_failed" });
+              continue;
+            }
+            ownsHw = true;
           }
 
           APPBARDATA abd = new APPBARDATA();
@@ -1815,6 +1795,20 @@ namespace TwoCode {
     [DllImport("gdi32.dll")]
     public static extern bool DeleteObject(IntPtr hObject);
 
+    [DllImport("gdi32.dll")]
+    public static extern int GetObject(IntPtr hObject, int nCount, out BITMAP lpObject);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAP {
+      public int bmType;
+      public int bmWidth;
+      public int bmHeight;
+      public int bmWidthBytes;
+      public short bmPlanes;
+      public short bmBitsPixel;
+      public IntPtr bmBits;
+    }
+
     [DllImport("user32.dll")]
     public static extern int SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool bRedraw);
 
@@ -1926,10 +1920,39 @@ namespace TwoCode {
     }
 
     private static Dictionary<IntPtr, string> _nativeAcrylicCache = new Dictionary<IntPtr, string>();
+    private static Dictionary<IntPtr, string> _clipRgnCache = new Dictionary<IntPtr, string>();
 
     public static void InvalidateNativeAcrylicCache(IntPtr hWnd) {
-      if (hWnd == IntPtr.Zero) { _nativeAcrylicCache.Clear(); return; }
+      if (hWnd == IntPtr.Zero) { _nativeAcrylicCache.Clear(); _clipRgnCache.Clear(); return; }
       _nativeAcrylicCache.Remove(hWnd);
+      _clipRgnCache.Remove(hWnd);
+    }
+
+    public static string ClipWindowRgn(IntPtr hWnd, int widthPx, int heightPx, int radiusPx) {
+      if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return "ERR|invalid_hwnd";
+      try {
+        string sig = widthPx + "|" + heightPx + "|" + radiusPx;
+        string prev;
+        if (_clipRgnCache.TryGetValue(hWnd, out prev) && prev == sig) return "OK|cached";
+        if (widthPx <= 0 || heightPx <= 0) {
+          SetWindowRgn(hWnd, IntPtr.Zero, false);
+          _clipRgnCache[hWnd] = sig;
+          return "OK|cleared";
+        }
+        int dia = Math.Max(0, radiusPx * 2);
+        IntPtr rgn = dia > 0
+          ? CreateRoundRectRgn(0, 0, widthPx + 1, heightPx + 1, dia, dia)
+          : CreateRectRgn(0, 0, widthPx, heightPx);
+        if (rgn == IntPtr.Zero) return "ERR|create_rgn_failed";
+        if (SetWindowRgn(hWnd, rgn, false) == 0) {
+          DeleteObject(rgn);
+          return "ERR|set_rgn_failed";
+        }
+        _clipRgnCache[hWnd] = sig;
+        return "OK|clipped";
+      } catch (Exception ex) {
+        return "ERR|" + ex.Message.Replace('|', '_');
+      }
     }
 
     public static void SetNativeAcrylic(IntPtr hWnd, bool enable, int cornerPref, uint gradientColor) {
@@ -1949,8 +1972,11 @@ namespace TwoCode {
           return "OK|" + cp + "|" + matName + "|cached";
         }
 
-        // Clear any leftover GDI region so DWM hardware rounded corners & Acrylic clip cleanly without jagged edges
-        SetWindowRgn(hWnd, IntPtr.Zero, false);
+        // Only clear GDI clip region when enabling full-HWND native Acrylic; otherwise leave any explicit clip region intact
+        if (enable) {
+          SetWindowRgn(hWnd, IntPtr.Zero, false);
+          _clipRgnCache.Remove(hWnd);
+        }
         try { DwmSetWindowAttribute(hWnd, 33, ref cp, 4); } catch {}
         // Suppress Windows 11 native 1px window border accent/stroke (DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = 0xFFFFFFFE)
         if (Environment.OSVersion.Version.Build >= 22000) {
@@ -2011,15 +2037,33 @@ namespace TwoCode {
               hr = factory.GetImage(sz, 0x01, out hBitmap);
             }
             if (hr == 0 && hBitmap != IntPtr.Zero) {
-              using (Bitmap raw = Image.FromHbitmap(hBitmap)) {
-                // Image.FromHbitmap may drop pre-multiplied alpha on 32bpp DIBs if copied without locking; use Bitmap from Hbitmap scan0 when 32bpp
+              BITMAP bm = new BITMAP();
+              Bitmap srcBmp = null;
+              bool ownsSrc = false;
+              try {
+                if (GetObject(hBitmap, Marshal.SizeOf(typeof(BITMAP)), out bm) > 0 && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmBitsPixel == 32 && bm.bmBits != IntPtr.Zero) {
+                  using (Bitmap dib = new Bitmap(bm.bmWidth, bm.bmHeight, bm.bmWidthBytes, PixelFormat.Format32bppPArgb, bm.bmBits)) {
+                    srcBmp = new Bitmap(bm.bmWidth, bm.bmHeight, PixelFormat.Format32bppPArgb);
+                    ownsSrc = true;
+                    using (Graphics gCopy = Graphics.FromImage(srcBmp)) {
+                      gCopy.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+                      gCopy.DrawImageUnscaled(dib, 0, 0);
+                    }
+                  }
+                }
+              } catch {}
+              if (srcBmp == null) {
+                srcBmp = Image.FromHbitmap(hBitmap);
+                ownsSrc = true;
+              }
+              try {
                 using (Bitmap outBmp = new Bitmap(clamped, clamped, PixelFormat.Format32bppArgb)) {
                   using (Graphics g = Graphics.FromImage(outBmp)) {
                     g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
                     g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
                     g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
                     g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                    g.DrawImage(raw, new Rectangle(0, 0, clamped, clamped));
+                    g.DrawImage(srcBmp, new Rectangle(0, 0, clamped, clamped));
                   }
                   using (MemoryStream ms = new MemoryStream()) {
                     outBmp.Save(ms, ImageFormat.Png);
@@ -2027,6 +2071,8 @@ namespace TwoCode {
                     if (b64.Length >= 420) result = "data:image/png;base64," + b64;
                   }
                 }
+              } finally {
+                if (ownsSrc && srcBmp != null) srcBmp.Dispose();
               }
             }
           }
@@ -5345,6 +5391,24 @@ while ($true) {
         appliedCornerPreference = $cpVal
         appliedMaterial = $matApplied
       } $errStr
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'clip_rgn' -and $parts.Count -ge 5) {
+      $clipOk = $false
+      $clipMsg = ''
+      try {
+        $hwndVal = [IntPtr][int64]$parts[1]
+        $cw = [int]$parts[2]
+        $ch = [int]$parts[3]
+        $cr = [int]$parts[4]
+        $cRes = [TwoCode.Front]::ClipWindowRgn($hwndVal, $cw, $ch, $cr)
+        $clipOk = $cRes.StartsWith('OK')
+        if (-not $clipOk) { $clipMsg = $cRes }
+      } catch {
+        $clipOk = $false
+        $clipMsg = $_.Exception.Message
+      }
+      Reply $script:curReqId $clipOk @{ ok = $clipOk } $clipMsg
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'nl_get') {

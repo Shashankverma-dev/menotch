@@ -59,7 +59,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     lastMeasuredH = h;
 
     const isSmall = h <= 36;
-    const currentStyle = notchContainer.dataset.style || 'notch';
+    const isMacAttachedMode = Boolean(
+      activeSettings?.customTaskbar?.enabled &&
+      String(activeSettings?.customTaskbar?.style || activeSettings?.customTaskbar?.look || '').toLowerCase() === 'macos-tahoe-dock'
+    );
+    const rawStyle = notchContainer.dataset.style || 'notch';
+    const currentStyle = (isMacAttachedMode && isExpanded) ? 'island' : rawStyle;
     const isModeActive = Boolean(currentNotchMode && currentNotchMode !== 'resting' && currentNotchMode !== 'pet');
     const isMinimalOrTuckedArrow = currentNotchMode !== 'gaming' && !isExpanded && ((activeSettings?.visibility === 'minimal' && !isPeeking) || (notchContainer.classList.contains('state-tucked') && !isPeeking));
     const isHiddenNotRevealed = !isExpanded && (activeSettings?.visibility === 'hidden' && !isHiddenRevealed);
@@ -70,7 +75,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     let contourCp1X = 0;
     let contourCp2Y = 0;
     let contourR = Math.min(18, Math.floor(h / 2));
-    let isTopFlush = (currentStyle !== 'island') && !isMinimalOrTuckedArrow;
+    let isTopFlush = (currentStyle !== 'island') && !isMinimalOrTuckedArrow && !isMacAttachedMode;
 
     // 0. STYLE: MINIMAL OR SMART TUCKED ARROW TAB (Clean 48px tab matching Card Graphic)
     if (isMinimalOrTuckedArrow && !isModeActive) {
@@ -1409,7 +1414,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const nlg = cfg.notchLiquidGlass || cfg.liquidGlass || {};
     const activeTheme = cfg.theme || document.body.dataset.theme || 'liquid-glass';
     const glassActive = Boolean(activeTheme === 'liquid-glass' && nlg.enabled !== false);
-    const isIslandStyle = (cfg.style === 'island');
+    const isMacAttachedMode = Boolean(
+      cfg?.customTaskbar?.enabled &&
+      String(cfg?.customTaskbar?.style || cfg?.customTaskbar?.look || '').toLowerCase() === 'macos-tahoe-dock'
+    );
+    const isIslandStyle = (cfg.style === 'island') || (isMacAttachedMode && isExpanded);
     const isTopFlush = Boolean(!isIslandStyle && lastMeasuredTopFlush);
     const effectiveCr = isExpanded
       ? Math.min(Number(nlg.cornerRadius !== undefined ? nlg.cornerRadius : 24), Math.floor((lastMeasuredH || 215) / 2))
@@ -1458,6 +1467,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     if (notchContainer) {
       notchContainer.classList.toggle('has-rdev-glass', glassActive);
+      notchContainer.classList.toggle('style-island', Boolean(isIslandStyle));
       if (glassActive) {
         notchContainer.style.borderRadius = isIslandStyle
           ? `${effectiveCr}px`
@@ -3834,11 +3844,15 @@ document.addEventListener('DOMContentLoaded', async () => {
       document.body.classList.toggle('app-idle', shouldSleep);
       document.body.classList.toggle('is-resting-idle', shouldSleep);
       if (shouldSleep) {
-        // Sleep gaze physics when idle to reach 0% CPU/GPU
+        // Sleep gaze physics & glass WebGL buffers when idle/hidden in Mac Mode
         targetEyeX = 0; targetEyeY = 0;
         targetPetX = 0; targetPetY = 0;
+        if (notchGlassHandle && activeSettings?.customTaskbar?.enabled) {
+          notchGlassHandle.update({ enabled: false, paused: true });
+        }
       } else {
         resetIdleTimer();
+        if (activeSettings) syncNotchGlassEngine(activeSettings);
       }
     });
   }

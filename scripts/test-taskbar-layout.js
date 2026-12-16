@@ -26,6 +26,9 @@ for(const d of displays) {
   const bar=c.computeBarBounds(d,cfg,{avoidNativeWorkArea:true});
   assert.equal(bar.y,d.bounds.y+2);
   assert.equal(bar.height,32);
+  const panel=c.computePopupBounds(d,bar,{align:'tray',position:'top',width:384,height:540,anchorX:30});
+  assert.equal(panel.x+panel.width,d.bounds.x+d.bounds.width-8);
+  assert.ok(panel.y>=d.workArea.y && panel.y+panel.height<=d.bounds.y+d.bounds.height);
   let current={...bar,y:d.workArea.y};
   const win={isDestroyed:()=>false,getNativeWindowHandle:()=>Buffer.alloc(8),getBounds:()=>current,setBounds:r=>{current=r}};
   c.commitBounds(d.id,win,bar,d);

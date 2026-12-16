@@ -470,6 +470,13 @@ class MediaSessionController extends EventEmitter {
         };
       });
   }
+  clipWindowRegionAsync(hwnd, widthPx, heightPx, radiusPx = 12) {
+    if (!hwnd || !this.helperReady) return Promise.resolve({ ok: false, reason: 'helper_unavailable' });
+    const w = Math.max(0, Math.round(Number(widthPx) || 0));
+    const h = Math.max(0, Math.round(Number(heightPx) || 0));
+    const r = Math.max(0, Math.round(Number(radiusPx) || 0));
+    return this._sendRequest(`clip_rgn ${hwnd} ${w} ${h} ${r}`, 1200, { ok: false }, 'clip');
+  }
   getRunningWindows() {
     this.sendCommand('windows_get');
   }

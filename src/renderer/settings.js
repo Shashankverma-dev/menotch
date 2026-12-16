@@ -2476,15 +2476,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   const txtMacDockIconSize = document.getElementById('txtMacDockIconSize');
   const rngMacDockIconSpacing = document.getElementById('rngMacDockIconSpacing');
   const txtMacDockIconSpacing = document.getElementById('txtMacDockIconSpacing');
-  const chkMacDockMag = document.getElementById('chkMacDockMag');
-  const rngMacDockScale = document.getElementById('rngMacDockScale');
-  const txtMacDockScale = document.getElementById('txtMacDockScale');
-  const rngMacDockRadius = document.getElementById('rngMacDockRadius');
-  const txtMacDockRadius = document.getElementById('txtMacDockRadius');
-  const rngMacDockSpring = document.getElementById('rngMacDockSpring');
-  const txtMacDockSpring = document.getElementById('txtMacDockSpring');
-  const rngMacDockSpeed = document.getElementById('rngMacDockSpeed');
-  const txtMacDockSpeed = document.getElementById('txtMacDockSpeed');
   const segMacDockGlass = document.getElementById('segMacDockGlass');
   const clrMacDockTint = document.getElementById('clrMacDockTint');
   const btnResetMacDockTint = document.getElementById('btnResetMacDockTint');
@@ -2559,37 +2550,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       const v = Number(e.target.value);
       if (txtMacDockIconSpacing) txtMacDockIconSpacing.textContent = `${v}px`;
       patchMacDock({ macDockIconSpacing: v });
-    });
-  }
-  if (chkMacDockMag) {
-    chkMacDockMag.addEventListener('change', (e) => patchMacDock({ macDockMagnificationEnabled: e.target.checked }));
-  }
-  if (rngMacDockScale) {
-    rngMacDockScale.addEventListener('input', (e) => {
-      const v = Number(e.target.value);
-      if (txtMacDockScale) txtMacDockScale.textContent = `${v.toFixed(2)}x`;
-      patchMacDock({ macDockMagnificationScale: v });
-    });
-  }
-  if (rngMacDockRadius) {
-    rngMacDockRadius.addEventListener('input', (e) => {
-      const v = Number(e.target.value);
-      if (txtMacDockRadius) txtMacDockRadius.textContent = `${v}px`;
-      patchMacDock({ macDockMagnificationRadius: v });
-    });
-  }
-  if (rngMacDockSpring) {
-    rngMacDockSpring.addEventListener('input', (e) => {
-      const v = Number(e.target.value);
-      if (txtMacDockSpring) txtMacDockSpring.textContent = v.toFixed(2);
-      patchMacDock({ macDockSpringStrength: v });
-    });
-  }
-  if (rngMacDockSpeed) {
-    rngMacDockSpeed.addEventListener('input', (e) => {
-      const v = Number(e.target.value);
-      if (txtMacDockSpeed) txtMacDockSpeed.textContent = `${v}ms`;
-      patchMacDock({ macDockAnimationSpeed: v });
     });
   }
   if (segMacDockGlass) {
@@ -4590,27 +4550,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       const v = Number(tb.macDockIconSpacing ?? 12);
       rngMacDockIconSpacing.value = v;
       if (txtMacDockIconSpacing) txtMacDockIconSpacing.textContent = `${v}px`;
-    }
-    if (chkMacDockMag) chkMacDockMag.checked = tb.macDockMagnificationEnabled === true;
-    if (rngMacDockScale) {
-      const v = Math.max(1.0, Math.min(1.12, Number(tb.macDockMagnificationScale ?? 1.12)));
-      rngMacDockScale.value = v;
-      if (txtMacDockScale) txtMacDockScale.textContent = `${v.toFixed(2)}x`;
-    }
-    if (rngMacDockRadius) {
-      const v = Number(tb.macDockMagnificationRadius ?? 125);
-      rngMacDockRadius.value = v;
-      if (txtMacDockRadius) txtMacDockRadius.textContent = `${v}px`;
-    }
-    if (rngMacDockSpring) {
-      const v = Number(tb.macDockSpringStrength ?? 0.65);
-      rngMacDockSpring.value = v;
-      if (txtMacDockSpring) txtMacDockSpring.textContent = v.toFixed(2);
-    }
-    if (rngMacDockSpeed) {
-      const v = Number(tb.macDockAnimationSpeed ?? 160);
-      rngMacDockSpeed.value = v;
-      if (txtMacDockSpeed) txtMacDockSpeed.textContent = `${v}ms`;
     }
     if (segMacDockGlass) {
       const gm = tb.macDockGlassMode || 'adaptive';

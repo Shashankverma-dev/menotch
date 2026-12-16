@@ -203,7 +203,7 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || shaderParams.performanceMode) {
+    if (!canvas || shaderParams.performanceMode || paused || !shaderParams.hasBackdrop) {
       onBackendChange?.('fallback');
       return;
     }
@@ -243,7 +243,7 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
       renderer.dispose();
       if (rendererRef.current === renderer) rendererRef.current = null;
     };
-  }, [shaderParams.performanceMode, shaderParams.hasBackdrop]);
+  }, [shaderParams.performanceMode, shaderParams.hasBackdrop, paused]);
 
   useEffect(() => {
     if (!paused) drawNow();
@@ -274,7 +274,7 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
     shapeHeight,
   ]);
 
-  if (shaderParams.performanceMode) return null;
+  if (shaderParams.performanceMode || paused || !shaderParams.hasBackdrop) return null;
   return <canvas ref={canvasRef} className="mn-lg-webgl-canvas" aria-hidden="true" />;
 };
 

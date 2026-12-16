@@ -12,10 +12,21 @@ const MAC_MENU_BAR_METRICS = Object.freeze({
   topInset: 2,
   horizontalInset: 5,
   bottomClearance: 2,
-  cornerRadius: 14,
+  cornerRadius: 12,
   menuFontSize: 12.5,
   statusIconSize: 15,
   activityArtworkSize: 23
+});
+const MAC_CONTROL_CENTER_METRICS = Object.freeze({
+  width: 372,
+  padding: 12,
+  gap: 8,
+  outerRadius: 22,
+  tileRadius: 14,
+  tileHeight: 60,
+  sliderHeight: 42,
+  mainHeight: 452,
+  subViewHeight: 472
 });
 
 class TaskbarWindowController {
@@ -111,17 +122,19 @@ class TaskbarWindowController {
     return Math.min(this.getBarHeight(tbCfg, opts), Math.max(30, Math.round(h - 20)));
   }
 
-  // Only the visible capsule and bottom margin consume desktop work area.
+  // Static-hover floating Dock: no magnification or bounce clearance needed; keep generous bottom margin so dots never clip.
   getMacDockReserveHeight(tbCfg = {}) {
-    const size = Math.max(28, Math.min(64, Number(tbCfg.macDockIconSize) || 42));
-    return Math.ceil(Math.min(78, Math.max(54, size + 24))) + 12;
+    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 42));
+    const capsuleH = Math.max(58, Math.min(82, Math.round(iconSize + 24)));
+    return capsuleH + 12;
   }
 
   getMacDockCanvasHeight(display, tbCfg = {}) {
     const displayHeight = Number(display?.bounds?.height || 1080);
     const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 42));
-    const desired = Math.max(88, Math.min(116, Math.round(iconSize + 46)));
-    return Math.min(desired, Math.max(76, Math.round(displayHeight - 20)));
+    const capsuleH = Math.max(58, Math.min(82, Math.round(iconSize + 24)));
+    const desired = capsuleH + 24;
+    return Math.min(desired, Math.max(78, Math.round(displayHeight - 20)));
   }
 
   computeMacDockBounds(display, tbCfg = {}) {
@@ -264,7 +277,9 @@ class TaskbarWindowController {
 
     const align = popupReq?.align || 'center';
     let winX;
-    if (align === 'left') {
+    if (align === 'tray') {
+      winX = Math.round(db.x + db.width - width - padX);
+    } else if (align === 'left') {
       winX = Math.round(anchorCenterX);
     } else if (align === 'right') {
       winX = Math.round(anchorCenterX - width);
