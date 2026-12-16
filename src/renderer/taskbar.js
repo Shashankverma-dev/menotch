@@ -31,7 +31,7 @@
   let popupResizeCount = 0;
   let lastPopupResizeHistory = [];
   let lastHoverOwnerKey = '';
-  let lastHoverWinCount = -1;
+  let lastHoverSignature = '';
 
   const wrapper = document.querySelector('.taskbar-wrapper');
   const container = document.getElementById('taskbarContainer');
@@ -91,18 +91,6 @@
   const macMenu = document.getElementById('tbMacMenu');
   const macActivityBay = document.getElementById('tbMacActivityBay');
   const macActTrigger = document.getElementById('tbMacActTrigger');
-  const macActArtImg = document.getElementById('tbMacActArtImg');
-  const macActArtFallback = document.getElementById('tbMacActArtFallback');
-  const macActTitle = document.getElementById('tbMacActTitle');
-  const macActSub = document.getElementById('tbMacActSub');
-  const macActProgressWrap = document.getElementById('tbMacActProgressWrap');
-  const macActProgressFill = document.getElementById('tbMacActProgressFill');
-  const macActWave = document.getElementById('tbMacActWave');
-  const macActControls = document.getElementById('tbMacActControls');
-  const macActPrev = document.getElementById('tbMacActPrev');
-  const macActPlay = document.getElementById('tbMacActPlay');
-  const macActPlaySvg = document.getElementById('tbMacActPlaySvg');
-  const macActNext = document.getElementById('tbMacActNext');
   const btnMacSearch = document.getElementById('tbBtnMacSearch');
   const btnMacTaskView = document.getElementById('tbBtnMacTaskView');
   const btnMacOverflow = document.getElementById('tbBtnMacOverflow');
@@ -327,7 +315,7 @@
   let hoverDebounceTimer = null;
   let hoverDismissTimer = null;
   let hoverState = 'HIDDEN'; // HIDDEN | HOVER_PENDING | OPENING | VISIBLE | INTERACTING | CLOSING
-  let dwmLiveHwnds = new Set();
+  let dwmSyncGeneration = 0;
   let isMouseOverPreview = false;
   let dragHoverTimer = null;
   let dragShowDesktopTimer = null;
@@ -677,14 +665,22 @@
     }
     const qsClockTimeEl = document.getElementById('tbQsClockTime');
     const qsClockDateEl = document.getElementById('tbQsClockDate');
-    if (qsClockTimeEl) {
+    const calTimeLiveEl = document.getElementById('tbCalTimeLive');
+    const calFullDateEl = document.getElementById('tbCalFullDate');
+    let panelTimeText = '';
+    {
       let qh = now.getHours();
       let qampm = '';
       if (!isMilitary) { qampm = qh >= 12 ? ' PM' : ' AM'; qh = qh % 12 || 12; }
-      qsClockTimeEl.textContent = `${qh}:${String(now.getMinutes()).padStart(2, '0')}${qampm}`;
+      panelTimeText = `${qh}:${String(now.getMinutes()).padStart(2, '0')}${qampm}`;
     }
+    if (qsClockTimeEl) qsClockTimeEl.textContent = panelTimeText;
+    if (calTimeLiveEl) calTimeLiveEl.textContent = panelTimeText;
     if (qsClockDateEl) {
       qsClockDateEl.textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+    }
+    if (calFullDateEl) {
+      calFullDateEl.textContent = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
     }
     if (tbClockItem) {
       tbClockItem.dataset.tooltip = now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
@@ -982,13 +978,17 @@
       : (cfgLimitPx > 0 ? Math.min(window.innerWidth - 32, cfgLimitPx) : (window.innerWidth - 32));
     const startW = islandStart ? islandStart.offsetWidth : 0;
     const trayW = islandTray ? islandTray.offsetWidth : 0;
-    const maxStripPx = Math.max(84, hardBarBudget - startW - trayW - 84);
+    const extraW = IS_MAC_DOCK_ROLE
+      ? [recentAppsEl, macRecentSep, macTrashSep, btnTrash].reduce((sum, el) => sum + (el?.offsetWidth || 0), 0)
+      : 0;
+    const maxStripPx = Math.max(48, hardBarBudget - startW - trayW - extraW - 84);
+    const gap = parseFloat(getComputedStyle(pinnedAppsEl).columnGap) || 4;
     let usedPx = 0;
     const overflowed = [];
     for (const btn of btns) {
       const bw = btn.offsetWidth || 38;
-      if (usedPx + bw + 4 <= maxStripPx) {
-        usedPx += bw + 4;
+      if (usedPx + bw + gap <= maxStripPx) {
+        usedPx += bw + gap;
       } else {
         btn.classList.add('is-overflowed');
         overflowed.push(btn);
@@ -998,6 +998,7 @@
       overflowed.forEach(srcBtn => {
         srcBtn.style.display = 'none';
         const clone = srcBtn.cloneNode(true);
+        clone.classList.remove('is-overflowed');
         clone.style.display = '';
         clone.addEventListener('click', () => {
           hideAppOverflowFlyout();
@@ -1050,7 +1051,7 @@
     }
   }
   function isWindowOnCurrentDisplay(win) {
-    if (activeSettings?.multiDisplayFilter !== 'active-display' || !currentDisplayInfo?.bounds) {
+    if (activeSettings?.allDisplays === false || activeSettings?.multiDisplayFilter !== 'active-display' || !currentDisplayInfo?.bounds) {
       return true;
     }
     const rawCoord = win?.isMin && win.lastScreen ? win.lastScreen : (win?.screen && typeof win.screen === 'string' && !win.screen.startsWith('-32000'))
@@ -1076,20 +1077,27 @@
   }
 
   let lastStripSig = '';
+  let lastStructuralSig = '';
 
+  let windowActionRevision = 0;
   function reconcileWindowControl(actionPromise) {
-    if (!actionPromise || typeof actionPromise.then !== 'function') return;
-    actionPromise.then((res) => {
-      if (res && res.ok === false) {
-        console.warn('[Taskbar UI] Window action rejected:', res.reason || 'unknown');
-        window.taskbar?.getWindows?.().then((windows) => {
-          if (Array.isArray(windows)) {
-            rawWindowsList = windows;
-            renderAppStrip(true);
-          }
-        }).catch((err) => console.warn('[Taskbar UI] getWindows reconcile failed:', err?.message || err));
-      }
-    }).catch((err) => console.warn('[Taskbar UI] window control IPC failed:', err?.message || err));
+    if (!actionPromise?.then) return;
+    const revision = ++windowActionRevision;
+    actionPromise.then(res => {
+      if (res?.ok === false) console.warn('[Taskbar UI] Window action rejected:', res.reason);
+    }).catch(err => console.warn('[Taskbar UI] Window action failed:', err)).then(async () => {
+      if (revision !== windowActionRevision || isWindowSuspended) return;
+      const windows = await window.taskbar?.getWindows?.();
+      if (revision !== windowActionRevision || !Array.isArray(windows)) return;
+      rawWindowsList = windows;
+      if (!IS_POPUP_ROLE) renderAppStrip(true);
+    }).catch(err => console.warn('[Taskbar UI] Window refresh failed:', err));
+  }
+
+  function activateTaskbarWindow(item, active) {
+    const win = rawWindowsList.find(w => String(w.hwnd) === String(item.hwnd)) || item;
+    const action = win.isMin ? 'restoreWindow' : active ? 'minimizeWindow' : 'focusWindow';
+    reconcileWindowControl(window.taskbar?.[action]?.(win.hwnd));
   }
 
   function invokeWithFallback(actionPromise, label = 'action') {
@@ -1185,12 +1193,14 @@
     </svg>`;
   }
 
+  let lastTrashSvgEmpty = null;
   function updateTrashUi(info) {
     const itemCount = Number(info?.itemCount || 0);
     const totalBytes = Number(info?.totalBytes || 0);
     const isEmpty = info ? (info.empty !== false && itemCount <= 0) : true;
     lastTrashState = { itemCount, totalBytes, empty: isEmpty };
-    if (trashIconWrap) {
+    if (trashIconWrap && lastTrashSvgEmpty !== isEmpty) {
+      lastTrashSvgEmpty = isEmpty;
       trashIconWrap.innerHTML = buildMacTrashSvg(isEmpty);
     }
     if (trashCountBadge) {
@@ -1346,10 +1356,10 @@
     }
     lastStripSig = nextSig;
 
-    pinnedAppsEl.innerHTML = '';
+    // Build item specs cleanly first so structural comparisons can update active/badge states in place
+    // without wiping base64 <img> icons and re-attaching listeners on every Alt+Tab.
     const claimedGroupKeys = new Set();
-
-    // A. Render Pinned Apps
+    const specs = [];
     pinnedList.forEach((app, pinIdx) => {
       const match = showRunning ? matchPinToGroup(app, windowGroups, claimedGroupKeys) : null;
       const isRunning = Boolean(match);
@@ -1361,100 +1371,172 @@
       const isAllMin = Boolean(isRunning && matchedGroup && matchedGroup.windows.length > 0 && matchedGroup.windows.every(w => w.isMin));
       const isHung = Boolean(isRunning && matchedGroup && matchedGroup.windows.some(w => w.isHung));
       const effectiveIcon = (matchedGroup && matchedGroup.icon) || app.iconData || null;
-
       const anchorKey = 'pin:' + String(app.id || app.title || (matchedGroup && (matchedGroup.key || matchedGroup.proc)) || '').toLowerCase();
-      const btn = document.createElement('button');
-      btn.className = `tb-app-btn ${isRunning ? 'is-running' : ''} ${isActive ? 'is-active' : ''}${isAllMin ? ' is-all-minimized' : ''}${count > 1 ? ' has-multi' : ''}${isHung ? ' is-hung' : ''}`;
-      btn.dataset.anchorKey = anchorKey;
-      btn.setAttribute('aria-label', app.title || 'App');
+      specs.push({
+        kind: 'pin',
+        pinIdx,
+        app,
+        isRunning,
+        matchedGroup,
+        count,
+        isActive,
+        isAllMin,
+        isHung,
+        effectiveIcon,
+        iconSig: `${app.icon || ''}:${effectiveIcon ? effectiveIcon.length : 0}`,
+        anchorKey,
+        pinnedList
+      });
+    });
+
+    windowGroups.forEach(grp => {
+      if (claimedGroupKeys.has(grp.key)) return;
+      claimedGroupKeys.add(grp.key);
+      const isActive = grp.isActive;
+      const count = grp.count;
+      const primaryWin = grp.windows[0];
+      const isAllMin = grp.windows.length > 0 && grp.windows.every(w => w.isMin);
+      const isHung = grp.windows.some(w => w.isHung);
+      const anchorKey = 'grp:' + String(grp.key || grp.proc || primaryWin?.hwnd || primaryWin?.title || '').toLowerCase();
+      specs.push({
+        kind: 'grp',
+        grp,
+        primaryWin,
+        isRunning: true,
+        count,
+        isActive,
+        isAllMin,
+        isHung,
+        iconSig: `grp:${grp.icon ? grp.icon.length : 0}`,
+        anchorKey
+      });
+    });
+
+    const structSig = `${activeTheme}|${activeSettings?.combineMode || 'always'}|${activeSettings?.virtualDesktopFilter || 'current'}|${activeSettings?.multiDisplayFilter || 'all'}|${currentDisplayInfo?.id ?? ''}:${activeSettings?.showHoverPreviews === false ? 0 : 1}|${specs.map(s => `${s.kind}:${s.anchorKey}:${s.iconSig}`).join(';')}`;
+
+    const syncButtonState = (btn, s) => {
+      btn._tbState = s;
+      const nextCls = `tb-app-btn ${s.isRunning ? 'is-running' : ''} ${s.isActive ? 'is-active' : ''}${s.isAllMin ? ' is-all-minimized' : ''}${s.count > 1 ? ' has-multi' : ''}${s.isHung ? ' is-hung' : ''}`.trim();
+      if (btn.className !== nextCls) btn.className = nextCls;
+
+      const label = s.kind === 'pin' ? (s.app.title || 'App') : (s.primaryWin?.title || s.grp.proc || 'Application');
+      if (btn.getAttribute('aria-label') !== label) btn.setAttribute('aria-label', label);
       if (activeSettings?.showHoverPreviews === false) {
-        btn.title = app.title || 'App';
-      } else if (!isRunning) {
-        btn.dataset.tooltip = app.title || 'App';
+        btn.title = label;
+        delete btn.dataset.tooltip;
+      } else {
+        btn.removeAttribute('title');
+        if (s.kind === 'pin' && !s.isRunning) btn.dataset.tooltip = label;
+        else delete btn.dataset.tooltip;
       }
 
-      let badgeHtml = count > 1 ? `<div class="tb-app-badge">${count}</div>` : '';
-      btn.innerHTML = `
-        <div class="tb-app-visual"><div class="tb-app-icon">${renderIconHtml(app.action || app.id, app.icon, effectiveIcon)}</div></div>
-        <div class="tb-app-indicator"></div>
-        ${badgeHtml}
-      `;
+      let badge = btn.querySelector('.tb-app-badge');
+      if (s.count > 1) {
+        if (!badge) {
+          badge = document.createElement('div');
+          badge.className = 'tb-app-badge';
+          btn.appendChild(badge);
+        }
+        const txt = String(s.count);
+        if (badge.textContent !== txt) badge.textContent = txt;
+      } else if (badge) {
+        badge.remove();
+      }
+    };
 
-      // 1. Left-Click (Click-again-to-minimize behavior, restore minimized, & Shift-click new instance)
+    if (!forceRender && structSig === lastStructuralSig && pinnedAppsEl.children.length === specs.length) {
+      for (let i = 0; i < specs.length; i++) {
+        syncButtonState(pinnedAppsEl.children[i], specs[i]);
+      }
+      renderMacDockExtras(windowGroups, claimedGroupKeys, pinnedList);
+      return;
+    }
+
+    lastStructuralSig = structSig;
+    pinnedAppsEl.innerHTML = '';
+
+    for (const spec of specs) {
+      const btn = document.createElement('button');
+      btn.dataset.anchorKey = spec.anchorKey;
+      const iconMarkup = spec.kind === 'pin'
+        ? renderIconHtml(spec.app.action || spec.app.id, spec.app.icon, spec.effectiveIcon)
+        : renderIconHtml(spec.grp.proc, null, spec.grp.icon);
+      btn.innerHTML = `<div class="tb-app-visual"><div class="tb-app-icon">${iconMarkup}</div></div><div class="tb-app-indicator"></div>`;
+      syncButtonState(btn, spec);
+
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        const st = btn._tbState;
+        if (!st) return;
         hideContextMenu();
         hideHoverPreview();
-
-        if (e.shiftKey) {
-          window.taskbar?.launchApp?.(app.action || app.id);
-          return;
-        }
-
-        if (isRunning && matchedGroup) {
-          if (matchedGroup.count === 1) {
-            hideWindowFlyout();
-            const win = matchedGroup.windows[0];
-            if (win.isMin) {
-              win.isMin = false;
-              win.isActive = true;
-              currentFrontHwnd = win.hwnd;
-              renderAppStrip();
-              reconcileWindowControl(window.taskbar?.restoreWindow?.(win.hwnd));
-            } else if (isActive) {
-              win.isMin = true;
-              win.isActive = false;
-              if (currentFrontHwnd === win.hwnd) currentFrontHwnd = null;
-              renderAppStrip();
-              reconcileWindowControl(window.taskbar?.minimizeWindow?.(win.hwnd));
+        if (st.kind === 'pin') {
+          if (e.shiftKey) {
+            window.taskbar?.launchApp?.(st.app.action || st.app.id);
+            return;
+          }
+          if (st.isRunning && st.matchedGroup) {
+            if (st.matchedGroup.count === 1) {
+              hideWindowFlyout();
+              activateTaskbarWindow(st.matchedGroup.windows[0], st.isActive);
             } else {
-              win.isMin = false;
-              win.isActive = true;
-              currentFrontHwnd = win.hwnd;
-              renderAppStrip();
-              reconcileWindowControl(window.taskbar?.focusWindow?.(win.hwnd));
+              toggleWindowFlyout(btn, st.matchedGroup);
             }
           } else {
-            toggleWindowFlyout(btn, matchedGroup);
+            window.taskbar?.launchApp?.(st.app.action || st.app.id);
           }
         } else {
-          window.taskbar?.launchApp?.(app.action || app.id);
+          if (e.shiftKey) {
+            window.taskbar?.launchApp?.(st.grp.path || st.grp.proc);
+            return;
+          }
+          if (st.count === 1) {
+            hideWindowFlyout();
+            activateTaskbarWindow(st.primaryWin, st.isActive);
+          } else {
+            toggleWindowFlyout(btn, st.grp);
+          }
         }
       });
 
-      // 2. Middle-Click: New Instance (Ref 3: "Middle click: new window")
       btn.addEventListener('auxclick', (e) => {
         if (e.button === 1) {
           e.stopPropagation();
           e.preventDefault();
-          window.taskbar?.launchApp?.(app.action || app.id);
+          const st = btn._tbState;
+          if (!st) return;
+          window.taskbar?.launchApp?.(st.kind === 'pin' ? (st.app.action || st.app.id) : (st.grp.path || st.grp.proc));
         }
       });
 
-      // 3. Hover: 6-State Preview Trigger
       btn.addEventListener('mouseenter', () => {
-        if (activeSettings?.showHoverPreviews === false) return;
+        const st = btn._tbState;
+        if (!st || activeSettings?.showHoverPreviews === false) return;
         if (hoverDebounceTimer) {
           clearTimeout(hoverDebounceTimer);
           hoverDebounceTimer = null;
         }
-        if (isRunning && matchedGroup) {
+        const grpTarget = st.kind === 'pin' ? (st.isRunning ? st.matchedGroup : null) : st.grp;
+        if (grpTarget) {
           if (hoverDismissTimer) {
             clearTimeout(hoverDismissTimer);
             hoverDismissTimer = null;
           }
           const alreadyShowing = (hoverState === 'VISIBLE' || hoverState === 'INTERACTING' || hoverState === 'CLOSING');
           hoverState = 'HOVER_PENDING';
-          const baseDelay = Math.max(40, Math.min(500, Number(activeSettings?.hoverPreviewDelayMs ?? 250)));
+          const baseDelay = Math.max(40, Math.min(500, Number(activeSettings?.hoverPreviewDelayMs ?? (st.kind === 'pin' ? 250 : 150))));
           const delayMs = alreadyShowing ? Math.min(55, baseDelay) : baseDelay;
           hoverDebounceTimer = setTimeout(() => {
             hoverDebounceTimer = null;
-            showHoverPreview(btn, matchedGroup, anchorKey);
+            const cur = btn._tbState;
+            const curGrp = cur?.kind === 'pin' ? (cur.isRunning ? cur.matchedGroup : null) : cur?.grp;
+            if (curGrp) showHoverPreview(btn, curGrp, st.anchorKey);
           }, delayMs);
-        } else {
-          showQuickTooltip(btn, app.title || app.id || 'App');
+        } else if (st.kind === 'pin') {
+          showQuickTooltip(btn, st.app.title || st.app.id || 'App');
         }
       });
+
       btn.addEventListener('mouseleave', () => {
         if (hoverDebounceTimer) {
           clearTimeout(hoverDebounceTimer);
@@ -1464,224 +1546,108 @@
         scheduleHideHoverPreview();
       });
 
-      // 4. External File Drag-to-Activate + Reorder Drag Handling
       btn.addEventListener('dragover', (e) => {
-        if (draggedPinIndex !== -1) {
-          if (draggedPinIndex === pinIdx) return;
+        const st = btn._tbState;
+        if (!st) return;
+        if (st.kind === 'pin' && draggedPinIndex !== -1) {
+          if (draggedPinIndex === st.pinIdx) return;
           e.preventDefault();
           btn.classList.add('is-drag-over');
           return;
         }
-        if (isRunning && matchedGroup) {
+        const grpTarget = st.kind === 'pin' ? (st.isRunning ? st.matchedGroup : null) : st.grp;
+        if (grpTarget) {
           e.preventDefault();
           btn.classList.add('is-drag-target');
           if (!dragHoverTimer) {
             dragHoverTimer = setTimeout(() => {
               dragHoverTimer = null;
-              if (matchedGroup.count === 1) {
-                const w = matchedGroup.windows[0];
+              if (grpTarget.count === 1) {
+                const w = grpTarget.windows[0];
                 if (w.isMin) reconcileWindowControl(window.taskbar?.restoreWindow?.(w.hwnd));
                 else reconcileWindowControl(window.taskbar?.focusWindow?.(w.hwnd));
               } else {
-                showHoverPreview(btn, matchedGroup);
+                showHoverPreview(btn, grpTarget);
               }
             }, 550);
           }
         }
       });
+
       btn.addEventListener('dragleave', () => {
         btn.classList.remove('is-drag-over', 'is-drag-target');
         if (dragHoverTimer) { clearTimeout(dragHoverTimer); dragHoverTimer = null; }
       });
 
-      // 4. Right-Click: Context Menu (Ref 3: "Right click: pin, close")
       btn.addEventListener('contextmenu', (e) => {
         e.stopPropagation();
         e.preventDefault();
+        const st = btn._tbState;
+        if (!st) return;
         hideWindowFlyout();
         hideHoverPreview();
-        const primaryWin = isRunning ? matchedGroup.windows[0] : null;
-        showContextMenu(e.clientX, e.clientY, {
-          title: isRunning ? (primaryWin?.title || app.title) : app.title,
-          hwnd: primaryWin?.hwnd || null,
-          allHwnds: isRunning ? matchedGroup.windows.map(w => w.hwnd) : [],
-          action: app.action || app.id,
-          appId: app.id,
-          isPinned: true,
-          isRunning,
-          isMax: primaryWin?.isMax || false,
-          isMin: primaryWin?.isMin || false,
-          count,
-          iconData: effectiveIcon
+        if (st.kind === 'pin') {
+          const primaryWin = st.isRunning ? st.matchedGroup.windows[0] : null;
+          showContextMenu(e.clientX, e.clientY, {
+            title: st.isRunning ? (primaryWin?.title || st.app.title) : st.app.title,
+            hwnd: primaryWin?.hwnd || null,
+            allHwnds: st.isRunning ? st.matchedGroup.windows.map(w => w.hwnd) : [],
+            action: st.app.action || st.app.id,
+            appId: st.app.id,
+            isPinned: true,
+            isRunning: st.isRunning,
+            isMax: primaryWin?.isMax || false,
+            isMin: primaryWin?.isMin || false,
+            count: st.count,
+            iconData: st.effectiveIcon
+          });
+        } else {
+          showContextMenu(e.clientX, e.clientY, {
+            title: st.primaryWin?.title || st.grp.proc,
+            hwnd: st.primaryWin?.hwnd,
+            allHwnds: st.grp.windows.map(w => w.hwnd),
+            action: st.grp.path || st.grp.proc,
+            appId: null,
+            isPinned: false,
+            isRunning: true,
+            isMax: st.primaryWin?.isMax || false,
+            isMin: st.primaryWin?.isMin || false,
+            count: st.count,
+            iconData: st.grp.icon
+          });
+        }
+      });
+
+      if (spec.kind === 'pin') {
+        btn.draggable = true;
+        btn.addEventListener('dragstart', (e) => {
+          const st = btn._tbState;
+          if (!st) return;
+          draggedPinIndex = st.pinIdx;
+          if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
         });
-      });
-
-      // 5. Drag-to-Reorder Pinned Apps
-      btn.draggable = true;
-      btn.addEventListener('dragstart', (e) => {
-        draggedPinIndex = pinIdx;
-        if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
-      });
-      btn.addEventListener('drop', (e) => {
-        e.preventDefault();
-        btn.classList.remove('is-drag-over');
-        if (draggedPinIndex === -1 || draggedPinIndex === pinIdx) return;
-        const nextList = [...pinnedList];
-        const [moved] = nextList.splice(draggedPinIndex, 1);
-        nextList.splice(pinIdx, 0, moved);
-        draggedPinIndex = -1;
-        if (!activeSettings) activeSettings = {};
-        activeSettings.pinnedApps = nextList;
-        renderAppStrip(true);
-        window.taskbar?.savePinnedApps?.(nextList);
-      });
-      btn.addEventListener('dragend', () => {
-        draggedPinIndex = -1;
-        pinnedAppsEl.querySelectorAll('.is-drag-over').forEach(el => el.classList.remove('is-drag-over'));
-      });
-
-      pinnedAppsEl.appendChild(btn);
-    });
-
-    // B. Render Unpinned Active Running Window Groups
-    windowGroups.forEach(grp => {
-      if (claimedGroupKeys.has(grp.key)) return;
-      claimedGroupKeys.add(grp.key);
-
-      const isActive = grp.isActive;
-      const count = grp.count;
-      const primaryWin = grp.windows[0];
-      const isAllMin = grp.windows.length > 0 && grp.windows.every(w => w.isMin);
-      const isHung = grp.windows.some(w => w.isHung);
-
-      const anchorKey = 'grp:' + String(grp.key || grp.proc || primaryWin?.hwnd || primaryWin?.title || '').toLowerCase();
-      const btn = document.createElement('button');
-      btn.className = `tb-app-btn is-running ${isActive ? 'is-active' : ''}${isAllMin ? ' is-all-minimized' : ''}${count > 1 ? ' has-multi' : ''}${isHung ? ' is-hung' : ''}`;
-      btn.dataset.anchorKey = anchorKey;
-      btn.setAttribute('aria-label', primaryWin?.title || grp.proc || 'Application');
-      if (activeSettings?.showHoverPreviews === false) {
-        btn.title = primaryWin?.title || grp.proc;
+        btn.addEventListener('drop', (e) => {
+          e.preventDefault();
+          btn.classList.remove('is-drag-over');
+          const st = btn._tbState;
+          if (!st || draggedPinIndex === -1 || draggedPinIndex === st.pinIdx) return;
+          const nextList = [...st.pinnedList];
+          const [moved] = nextList.splice(draggedPinIndex, 1);
+          nextList.splice(st.pinIdx, 0, moved);
+          draggedPinIndex = -1;
+          if (!activeSettings) activeSettings = {};
+          activeSettings.pinnedApps = nextList;
+          renderAppStrip(true);
+          window.taskbar?.savePinnedApps?.(nextList);
+        });
+        btn.addEventListener('dragend', () => {
+          draggedPinIndex = -1;
+          pinnedAppsEl.querySelectorAll('.is-drag-over').forEach(el => el.classList.remove('is-drag-over'));
+        });
       }
 
-      let badgeHtml = count > 1 ? `<div class="tb-app-badge">${count}</div>` : '';
-      btn.innerHTML = `
-        <div class="tb-app-visual"><div class="tb-app-icon">${renderIconHtml(grp.proc, null, grp.icon)}</div></div>
-        <div class="tb-app-indicator"></div>
-        ${badgeHtml}
-      `;
-
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        hideContextMenu();
-        hideHoverPreview();
-
-        if (e.shiftKey) {
-          window.taskbar?.launchApp?.(grp.path || grp.proc);
-          return;
-        }
-
-        if (count === 1) {
-          hideWindowFlyout();
-          if (primaryWin.isMin) {
-            primaryWin.isMin = false;
-            primaryWin.isActive = true;
-            currentFrontHwnd = primaryWin.hwnd;
-            renderAppStrip();
-            reconcileWindowControl(window.taskbar?.restoreWindow?.(primaryWin.hwnd));
-          } else if (isActive) {
-            primaryWin.isMin = true;
-            primaryWin.isActive = false;
-            if (currentFrontHwnd === primaryWin.hwnd) currentFrontHwnd = null;
-            renderAppStrip();
-            reconcileWindowControl(window.taskbar?.minimizeWindow?.(primaryWin.hwnd));
-          } else {
-            primaryWin.isMin = false;
-            primaryWin.isActive = true;
-            currentFrontHwnd = primaryWin.hwnd;
-            renderAppStrip();
-            reconcileWindowControl(window.taskbar?.focusWindow?.(primaryWin.hwnd));
-          }
-        } else {
-          toggleWindowFlyout(btn, grp);
-        }
-      });
-
-      btn.addEventListener('auxclick', (e) => {
-        if (e.button === 1) {
-          e.stopPropagation();
-          e.preventDefault();
-          window.taskbar?.launchApp?.(grp.path || grp.proc);
-        }
-      });
-
-      btn.addEventListener('mouseenter', () => {
-        if (activeSettings?.showHoverPreviews === false) return;
-        if (hoverDebounceTimer) {
-          clearTimeout(hoverDebounceTimer);
-          hoverDebounceTimer = null;
-        }
-        if (hoverDismissTimer) {
-          clearTimeout(hoverDismissTimer);
-          hoverDismissTimer = null;
-        }
-        const alreadyShowing = (hoverState === 'VISIBLE' || hoverState === 'INTERACTING' || hoverState === 'CLOSING');
-        hoverState = 'HOVER_PENDING';
-        const baseDelay = Math.max(40, Math.min(500, Number(activeSettings?.hoverPreviewDelayMs ?? 150)));
-        const delayMs = alreadyShowing ? Math.min(55, baseDelay) : baseDelay;
-        hoverDebounceTimer = setTimeout(() => {
-          hoverDebounceTimer = null;
-          showHoverPreview(btn, grp, anchorKey);
-        }, delayMs);
-      });
-      btn.addEventListener('mouseleave', () => {
-        if (hoverDebounceTimer) {
-          clearTimeout(hoverDebounceTimer);
-          hoverDebounceTimer = null;
-        }
-        scheduleHideHoverPreview();
-      });
-      btn.addEventListener('dragover', (e) => {
-        e.preventDefault();
-        btn.classList.add('is-drag-target');
-        if (!dragHoverTimer) {
-          dragHoverTimer = setTimeout(() => {
-            dragHoverTimer = null;
-            if (count === 1) {
-              if (primaryWin.isMin) reconcileWindowControl(window.taskbar?.restoreWindow?.(primaryWin.hwnd));
-              else reconcileWindowControl(window.taskbar?.focusWindow?.(primaryWin.hwnd));
-            } else {
-              showHoverPreview(btn, grp);
-            }
-          }, 550);
-        }
-      });
-      btn.addEventListener('dragleave', () => {
-        btn.classList.remove('is-drag-target');
-        if (dragHoverTimer) { clearTimeout(dragHoverTimer); dragHoverTimer = null; }
-      });
-
-      btn.addEventListener('contextmenu', (e) => {
-        e.stopPropagation();
-        e.preventDefault();
-        hideWindowFlyout();
-        hideHoverPreview();
-        showContextMenu(e.clientX, e.clientY, {
-          title: primaryWin?.title || grp.proc,
-          hwnd: primaryWin?.hwnd,
-          allHwnds: grp.windows.map(w => w.hwnd),
-          action: grp.path || grp.proc,
-          appId: null,
-          isPinned: false,
-          isRunning: true,
-          isMax: primaryWin?.isMax || false,
-          isMin: primaryWin?.isMin || false,
-          count,
-          iconData: grp.icon
-        });
-      });
-
       pinnedAppsEl.appendChild(btn);
-    });
+    }
 
     renderMacDockExtras(windowGroups, claimedGroupKeys, pinnedList);
 
@@ -1731,7 +1697,7 @@
     }
     const style = (activeSettings?.style || 'dock').toLowerCase();
     const theme = (activeSettings?.theme || '').toLowerCase();
-    const isEdge = style === 'edge-to-edge' || style === 'full' || style === 'connected' || theme === 'win11-bar' || theme === 'cyber-status';
+    const isEdge = style === 'edge-to-edge' || style === 'full' || style === 'connected';
     const customH = Number(activeSettings?.barHeight);
     if (Number.isFinite(customH) && customH >= 38 && customH <= 64) {
       return isEdge ? customH : (customH + 16);
@@ -1745,7 +1711,7 @@
   let isCanvasExpanded = false;
 
   function computeAnchorScreenX(anchorElOrPt) {
-    const dbX = Number(currentDisplayInfo?.bounds?.x || 0);
+    const dbX = Number.isFinite(window.screenX) ? window.screenX : Number(currentDisplayInfo?.bounds?.x || 0);
     if (anchorElOrPt && typeof anchorElOrPt.getBoundingClientRect === 'function') {
       const rect = anchorElOrPt.getBoundingClientRect();
       return Math.round(dbX + rect.left + (rect.width / 2));
@@ -1965,6 +1931,7 @@
   function reportDockGeometry() {
     updateTaskbarContour();
     if (!window.taskbar?.reportDockRect || !container) return;
+    if (wrapper?.classList?.contains('is-hidden')) return;
     const isIslands = container.classList.contains('look-islands');
     const isDock = container.classList.contains('look-dock') || container.classList.contains('look-macos-tahoe-dock');
     const isMacTahoe = container.classList.contains('look-macos-tahoe-dock');
@@ -2023,6 +1990,7 @@
 
   // 5. Live Hover Preview Controller (Multi-Window Real Live Thumbnails + Bounded LRU/TTL Cache)
   const lastThumbCache = new Map();
+  let hoverThumbGen = 0;
 
   function pruneLastThumbCache() {
     const now = Date.now();
@@ -2071,14 +2039,15 @@
     }
   }
 
-  function populateLiveThumb(hwnd, imgEl, placeholderEl, isMin = false, badgeParent = null) {
+  function populateLiveThumb(hwnd, imgEl, placeholderEl, isMin = false, badgeParent = null, genAtCall = hoverThumbGen) {
     if (!hwnd || !imgEl || isWindowSuspended) return;
     const key = String(hwnd);
     const applyThumb = (dataUrl, isCachedStale = false) => {
+      if (genAtCall !== hoverThumbGen || !hoverPreview || hoverPreview.classList.contains('hidden')) return;
       if (dataUrl && dataUrl.startsWith('data:image')) {
         setCachedThumb(key, dataUrl);
         imgEl.src = dataUrl;
-        imgEl.classList.remove('hidden');
+        imgEl.classList.toggle('hidden', !!badgeParent?.classList.contains('has-dwm-live'));
         if (placeholderEl) placeholderEl.classList.add('hidden');
         if (badgeParent) {
           let pill = badgeParent.querySelector('.tb-hover-state-badge');
@@ -2110,6 +2079,7 @@
   let hoverCloseAnimTimer = null;
   function syncVisibleDwmThumbnails() {
     const command = popupCommand;
+    const generation = ++dwmSyncGeneration;
     if (command?.kind !== 'hover-preview') return;
     if (!hoverPreview || hoverPreview.classList.contains('hidden') || hoverPreview.classList.contains('is-closing') || !window.taskbar?.syncDwmPreviews) return;
     if (hoverPreview.classList.contains('is-compact-list')) {
@@ -2141,25 +2111,30 @@
         }
       }
     }
-    if (targets.length === 0) {
+    for (const el of hoverPreview.querySelectorAll('.has-dwm-live')) {
+      if (!targets.some(t => t.el === el)) el.classList.remove('has-dwm-live');
+    }
+    if (!targets.length) {
       window.taskbar?.clearDwmPreviews?.();
       return;
     }
-    window.taskbar.syncDwmPreviews(targets.map(t => ({ hwnd: t.hwnd, x: t.x, y: t.y, w: t.w, h: t.h, radius: t.radius }))).then(resList => {
-      if (command !== popupCommand || !Array.isArray(resList) || hoverPreview.classList.contains('hidden') || hoverPreview.classList.contains('is-closing')) return;
-      for (const res of resList) {
-        const slot = targets.find(t => String(t.hwnd) === String(res.hwnd));
-        if (!slot) continue;
-        if (res.available) {
-          dwmLiveHwnds.add(String(res.hwnd));
-          slot.el.classList.add('has-dwm-live');
-          if (slot.img) slot.img.classList.add('hidden');
-          if (slot.ph) slot.ph.classList.add('hidden');
-        } else {
-          slot.el.classList.remove('has-dwm-live');
+    const apply = results => {
+      if (generation !== dwmSyncGeneration || command !== popupCommand ||
+          hoverPreview.classList.contains('hidden') || hoverPreview.classList.contains('is-closing')) return;
+      for (const slot of targets) {
+        const live = Array.isArray(results) && results.some(r => r.available && String(r.hwnd) === String(slot.hwnd));
+        slot.el.classList.toggle('has-dwm-live', live);
+        const hasSnapshot = slot.img?.getAttribute('src')?.startsWith('data:image');
+        slot.img?.classList.toggle('hidden', live || !hasSnapshot);
+        slot.ph?.classList.toggle('hidden', live || !!hasSnapshot);
+        if (!live && !hasSnapshot && slot.el.dataset.capture !== String(hoverThumbGen)) {
+          slot.el.dataset.capture = String(hoverThumbGen);
+          populateLiveThumb(slot.hwnd, slot.img, slot.ph, false, slot.el);
         }
       }
-    }).catch((err) => { console.warn('[Taskbar UI] syncDwmPreviews failed:', err?.message || err); });
+    };
+    window.taskbar.syncDwmPreviews(targets.map(({ hwnd, x, y, w, h, radius }) =>
+      ({ hwnd, x, y, w, h, radius }))).then(apply, () => apply([]));
   }
 
   function showHoverPreview(anchorEl, grp, anchorKey = null) {
@@ -2181,13 +2156,14 @@
       }
       const ownerKey = anchorKey || grp.key || grp.proc || 'hover-preview';
       const totalWins = grp.windows.length;
+      const signature = JSON.stringify(grp.windows.map(w => [w.hwnd, w.title, w.isMin, w.isMax]));
       if (barRemotePopupState.open && barRemotePopupState.kind === 'hover-preview' &&
-          barRemotePopupState.ownerKey === ownerKey && lastHoverWinCount === totalWins) {
+          barRemotePopupState.ownerKey === ownerKey && lastHoverSignature === signature) {
         hoverState = 'VISIBLE';
         return;
       }
       lastHoverOwnerKey = ownerKey;
-      lastHoverWinCount = totalWins;
+      lastHoverSignature = signature;
       const isCompactList = totalWins > 8;
       const winsCount = isCompactList ? Math.min(totalWins, 16) : Math.min(totalWins, 8);
       const previewWidth = isCompactList ? 314 : (winsCount > 1 ? Math.min(860, winsCount * 214 + 24) : 292);
@@ -2204,6 +2180,7 @@
     }
 
     hoverPreview.dataset.anchorKey = anchorKey || '';
+    hoverThumbGen += 1;
     hoverState = 'OPENING';
     if (hoverCloseAnimTimer) {
       clearTimeout(hoverCloseAnimTimer);
@@ -2350,6 +2327,7 @@
 
   function hideHoverPreview() {
     hoverState = 'CLOSING';
+    hoverThumbGen += 1;
     if (hoverDebounceTimer) {
       clearTimeout(hoverDebounceTimer);
       hoverDebounceTimer = null;
@@ -2367,10 +2345,10 @@
       dwmSyncRaf = null;
     }
     isMouseOverPreview = false;
-    dwmLiveHwnds.clear();
+    ++dwmSyncGeneration;
     activeHoverGroup = null;
     lastHoverOwnerKey = '';
-    lastHoverWinCount = -1;
+    lastHoverSignature = '';
     hoverState = 'HIDDEN';
     if (!IS_POPUP_ROLE) {
       if (barRemotePopupState.open && barRemotePopupState.kind === 'hover-preview') {
@@ -2384,6 +2362,8 @@
       hoverPreview.classList.remove('is-open');
       hoverPreview.classList.remove('is-closing');
       hoverPreview.classList.add('hidden');
+      hoverPreview.style.removeProperty('--preview-width');
+      hoverPreview.style.removeProperty('--preview-height');
     }
     notifyPopupClosedIfNeeded();
   }
@@ -2935,8 +2915,13 @@
       itemBtn.addEventListener('contextmenu', (e) => {
         e.stopPropagation();
         e.preventDefault();
-        hideSystemTrayFlyout();
-        showTrayContextMenu(e.clientX, e.clientY, trayItem);
+        suppressRemoteCloseDepth += 1;
+        try {
+          hideSystemTrayFlyout();
+          showTrayContextMenu(e.clientX, e.clientY, trayItem);
+        } finally {
+          suppressRemoteCloseDepth = Math.max(0, suppressRemoteCloseDepth - 1);
+        }
       });
 
       trayAppsGrid.appendChild(itemBtn);
@@ -2964,20 +2949,37 @@
     if (!systemTrayFlyout) return;
     const target = anchorEl || btnChevron;
     if (!IS_POPUP_ROLE) {
+      hideQuickTooltip();
+      const trayRows = Math.ceil(Math.max(1, rawTrayList.length) / 4);
       requestRemotePopup('system-tray', target, {
         ownerKey: 'system-tray',
-        width: 244,
-        height: Math.min(360, 88 + Math.ceil(Math.max(1, rawTrayList.length) / 4) * 54),
-        align: 'center'
+        width: 256,
+        height: Math.min(360, 96 + trayRows * 56),
+        align: 'center',
+        gapY: 4
       });
       return;
     }
+    systemTrayFlyout.classList.remove('hidden');
     closeOtherFlyouts(systemTrayFlyout);
     ensurePopupGlass('tray');
     renderTrayFlyout();
-    systemTrayFlyout.classList.remove('hidden');
-    positionFlyout(systemTrayFlyout, target, { width: 244, align: 'center', gap: 4, margin: 10 });
+    positionFlyout(systemTrayFlyout, target, { width: 256, align: 'center', gap: 4, margin: 10 });
     openFlyoutCanvas(systemTrayFlyout);
+    if (window.taskbar?.getTrayApps) {
+      window.taskbar.getTrayApps().then((list) => {
+        if (!Array.isArray(list) || !systemTrayFlyout || systemTrayFlyout.classList.contains('hidden')) return;
+        const prevSig = JSON.stringify(rawTrayList.map(x => `${x.name}:${x.title}`));
+        const nextSig = JSON.stringify(list.map(x => `${x.name}:${x.title}`));
+        if (nextSig !== prevSig || rawTrayList.length === 0) {
+          rawTrayList = list;
+          renderTrayFlyout();
+          popupResizeCount = 0;
+          lastPopupFitSig = '';
+          schedulePopupResize(systemTrayFlyout, 256);
+        }
+      }).catch(() => {});
+    }
   }
 
   function hideSystemTrayFlyout() {
@@ -3131,6 +3133,18 @@
   }
 
   function runMacMenuAction(action) {
+    // Hand the existing panel back to the owning display before changing focus/size.
+    if (IS_POPUP_ROLE && (action === 'appearance' ||
+        (action === 'search' && activeSettings?.searchMode !== 'native'))) {
+      const search = action === 'search';
+      const kind = search ? 'search' : 'style-picker';
+      window.taskbar?.openPopup?.({
+        kind, ownerKey: kind, anchorScreenX: popupCommand?.anchorScreenX ?? window.screenX + window.innerWidth / 2,
+        width: search ? 456 : 332, height: search ? 516 : 520,
+        align: 'center', focusable: search, asModal: search
+      });
+      return;
+    }
     // Appearance is another in-app popup, so keep the popup window alive while
     // its surface changes. All other commands hand off to Windows, then close.
     if (action === 'appearance') {
@@ -3150,7 +3164,11 @@
         window.taskbar?.launchApp?.('explorer.exe');
         break;
       case 'search':
-        window.taskbar?.triggerSearch?.();
+        if (activeSettings?.searchMode === 'native') {
+          window.taskbar?.triggerSearch?.();
+        } else {
+          toggleSearchFlyout(btnMacSearch || tahoeMenu || macActivityBay);
+        }
         break;
       case 'clipboard':
         window.taskbar?.triggerClipboard?.();
@@ -3598,6 +3616,7 @@
   if (btnStart) {
     btnStart.addEventListener('click', (e) => {
       e.stopPropagation();
+      btnStart.blur?.();
       hideContextMenu();
       hideWindowFlyout();
       hideHoverPreview();
@@ -3621,6 +3640,7 @@
   if (btnSearch) {
     btnSearch.addEventListener('click', (e) => {
       e.stopPropagation();
+      btnSearch.blur?.();
       hideContextMenu();
       hideWindowFlyout();
       hideHoverPreview();
@@ -3639,21 +3659,32 @@
   let searchDebounceTimer = null;
   let searchReqSeq = 0;
 
+  function cleanSearchDisplayText(raw) {
+    const s = String(raw || '').replace(/\.lnk$/i, '').trim();
+    if (!s || /^ms-resource:/i.test(s) || /^@\{/.test(s)) return '';
+    if (/\{[0-9a-f]{8}-[0-9a-f]{4}-/i.test(s) || /^\{[0-9a-f-]{8,}\}$/i.test(s)) return '';
+    if (/^[a-z0-9_.-]+![a-z0-9_.-]+$/i.test(s) || /_[a-z0-9]{13}(?:![a-z0-9_.-]+)?$/i.test(s)) return '';
+    return s;
+  }
+
   function getRecentSearches() {
     try {
       const raw = JSON.parse(localStorage.getItem('menotch_recent_searches') || '[]');
-      return Array.isArray(raw) ? raw.slice(0, 8) : [];
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(x => x && x.target && cleanSearchDisplayText(x.title)).slice(0, 6);
     } catch (_) {
       return [];
     }
   }
 
   function pushRecentSearch(item) {
-    if (!item || !item.title || !item.target) return;
+    if (!item || !item.target) return;
+    const cleanTitle = cleanSearchDisplayText(item.title);
+    if (!cleanTitle) return;
     try {
       const list = getRecentSearches().filter(x => x.target !== item.target);
-      list.unshift({ title: item.title, subtitle: item.subtitle || '', kind: item.kind, target: item.target, icon: item.icon || '' });
-      localStorage.setItem('menotch_recent_searches', JSON.stringify(list.slice(0, 8)));
+      list.unshift({ title: cleanTitle, subtitle: item.subtitle || '', kind: item.kind, target: item.target, icon: item.icon || '' });
+      localStorage.setItem('menotch_recent_searches', JSON.stringify(list.slice(0, 6)));
     } catch (err) {
       console.warn('[Taskbar UI] Failed to persist recent search:', err?.message || err);
     }
@@ -3665,17 +3696,25 @@
     searchFlatItems = [];
     searchSelectedIdx = -1;
 
+    const filterClean = (arr) => (Array.isArray(arr) ? arr.filter(x => x && cleanSearchDisplayText(x.title)) : []);
     const q = String(queryStr || '').trim();
     const sections = [];
     if (!q) {
       const recent = getRecentSearches();
+      const apps = filterClean(data?.apps);
+      const settings = filterClean(data?.settings);
       if (recent.length > 0) sections.push({ label: 'Recent', items: recent });
-      if (Array.isArray(data?.apps) && data.apps.length > 0) sections.push({ label: 'Suggested Apps', items: data.apps.slice(0, 5) });
-      if (Array.isArray(data?.settings) && data.settings.length > 0) sections.push({ label: 'Quick Settings', items: data.settings.slice(0, 4) });
+      if (apps.length > 0) sections.push({ label: 'Suggested Apps', items: apps.slice(0, 5) });
+      if (settings.length > 0) sections.push({ label: 'Quick Settings', items: settings.slice(0, 4) });
     } else {
-      if (Array.isArray(data?.apps) && data.apps.length > 0) sections.push({ label: 'Apps', items: data.apps });
-      if (Array.isArray(data?.settings) && data.settings.length > 0) sections.push({ label: 'Windows Settings', items: data.settings });
-      if (Array.isArray(data?.files) && data.files.length > 0) sections.push({ label: 'Indexed Files & Folders', items: data.files });
+      const best = filterClean(data?.bestMatch);
+      const apps = filterClean(data?.apps);
+      const settings = filterClean(data?.settings);
+      const files = filterClean(data?.files);
+      if (best.length > 0) sections.push({ label: 'Best Match', items: best.slice(0, 1) });
+      if (apps.length > 0) sections.push({ label: 'Apps', items: apps });
+      if (files.length > 0) sections.push({ label: 'Files', items: files });
+      if (settings.length > 0) sections.push({ label: 'Windows Settings', items: settings });
     }
 
     if (sections.length === 0) {
@@ -3954,7 +3993,6 @@
   let macActivityExpiryTimer = null;
   const macEyePetWrap = document.getElementById('tbMacEyePetWrap');
   const macEyePetEl = document.getElementById('tbMacEyePet');
-  const macActTextEl = document.getElementById('tbMacActText');
 
   function syncMacActivityBay() {
     if (!macActivityBay) return;
@@ -3967,143 +4005,10 @@
       macActivityBay.classList.add('hidden');
       return;
     }
-    const now = Date.now();
-    const notifTs = Number(liveActivityState?.notification?.ts || 0);
-    const notif = (liveActivityState?.notification && (!notifTs || (now - notifTs) < 9000))
-      ? liveActivityState.notification : null;
-    if (!notif && liveActivityState?.notification) {
-      liveActivityState.notification = null;
-    }
-    const dlRaw = liveActivityState?.download;
-    const dlExpired = Boolean(dlRaw?.completed && dlRaw?.completedAt && (now - dlRaw.completedAt) >= 4500);
-    if (dlExpired && liveActivityState?.download) {
-      liveActivityState.download.active = false;
-    }
-    const dl = (dlRaw && dlRaw.active && !dlExpired) ? dlRaw : null;
-    const media = (latestMediaPayload && latestMediaPayload.active && latestMediaPayload.title)
-      ? latestMediaPayload
-      : (liveActivityState?.media && (liveActivityState.media.active || liveActivityState.media.playing) && liveActivityState.media.title
-        ? liveActivityState.media
-        : null);
-    const timer = latestTimerPayload && hasLiveTimerData ? latestTimerPayload : null;
-
-    macActivityBay.classList.remove('is-idle', 'is-media', 'is-notif', 'is-download', 'is-timer', 'is-playing');
-    if (notif) {
-      if (notifTs > 0) {
-        macActivityExpiryTimer = setTimeout(() => {
-          macActivityExpiryTimer = null;
-          if (liveActivityState?.notification && (Date.now() - Number(liveActivityState.notification.ts || 0)) >= 8900) {
-            liveActivityState.notification = null;
-          }
-          syncMacActivityBay();
-        }, Math.max(100, 9050 - (now - notifTs)));
-      }
-      macActivityBay.classList.remove('hidden');
-      macActivityBay.classList.add('is-notif');
-      if (macEyePetWrap) macEyePetWrap.classList.add('hidden');
-      if (macActTextEl) macActTextEl.classList.remove('hidden');
-      if (macActArtWrap) macActArtWrap.classList.remove('hidden');
-      if (macActArtImg) macActArtImg.classList.add('hidden');
-      if (macActArtFallback) {
-        macActArtFallback.classList.remove('hidden');
-        macActArtFallback.innerHTML = getNotifAppIcon(notif.app || 'System');
-      }
-      if (macActTitle) macActTitle.textContent = notif.title || notif.app || 'Notification';
-      if (macActSub) macActSub.textContent = notif.body || notif.app || '';
-      if (macActProgressWrap) macActProgressWrap.classList.add('hidden');
-      if (macActControls) macActControls.classList.add('hidden');
-      if (macActWave) macActWave.classList.add('hidden');
-    } else if (dl) {
-      if (dl.completed) {
-        if (!dl.completedAt) dl.completedAt = now;
-        const rem = Math.max(100, 4550 - (now - dl.completedAt));
-        macActivityExpiryTimer = setTimeout(() => {
-          macActivityExpiryTimer = null;
-          if (liveActivityState?.download?.completed) liveActivityState.download.active = false;
-          syncMacActivityBay();
-        }, rem);
-      }
-      macActivityBay.classList.remove('hidden');
-      macActivityBay.classList.add('is-download');
-      if (macEyePetWrap) macEyePetWrap.classList.add('hidden');
-      if (macActTextEl) macActTextEl.classList.remove('hidden');
-      if (macActArtWrap) macActArtWrap.classList.remove('hidden');
-      const pct = Math.max(0, Math.min(100, Math.round(Number(dl.progress ?? dl.percent ?? 0))));
-      if (macActArtImg) macActArtImg.classList.add('hidden');
-      if (macActArtFallback) {
-        macActArtFallback.classList.remove('hidden');
-        macActArtFallback.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2.2" stroke-linecap="round"><path d="M12 3v12"/><polyline points="7 11 12 16 17 11"/><path d="M5 20h14"/></svg>';
-      }
-      if (macActTitle) macActTitle.textContent = dl.filename || 'Downloading…';
-      if (macActSub) macActSub.textContent = dl.completed ? 'Download complete' : `${pct}%${dl.speed ? ' · ' + dl.speed : ''}`;
-      if (macActProgressWrap && macActProgressFill) {
-        macActProgressWrap.classList.remove('hidden');
-        macActProgressFill.style.width = `${dl.completed ? 100 : pct}%`;
-      }
-      if (macActControls) macActControls.classList.add('hidden');
-      if (macActWave) macActWave.classList.add('hidden');
-    } else if (media) {
-      macActivityBay.classList.remove('hidden');
-      macActivityBay.classList.add('is-media');
-      if (media.playing) macActivityBay.classList.add('is-playing');
-      if (macEyePetWrap) macEyePetWrap.classList.add('hidden');
-      if (macActTextEl) macActTextEl.classList.remove('hidden');
-      if (macActArtWrap) macActArtWrap.classList.remove('hidden');
-      if (macActArtImg) {
-        if (media.art) {
-          macActArtImg.src = media.art;
-          macActArtImg.classList.remove('hidden');
-          if (macActArtFallback) macActArtFallback.classList.add('hidden');
-        } else {
-          macActArtImg.classList.add('hidden');
-          if (macActArtFallback) {
-            macActArtFallback.classList.remove('hidden');
-            macActArtFallback.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>';
-          }
-        }
-      }
-      if (macActTitle) macActTitle.textContent = media.title || 'Now Playing';
-      if (macActSub) macActSub.textContent = media.artist || media.album || media.app || '';
-      if (macActProgressWrap) macActProgressWrap.classList.add('hidden');
-      if (macActWave) macActWave.classList.remove('hidden');
-      if (macActControls) macActControls.classList.remove('hidden');
-      if (macActPlaySvg) {
-        macActPlaySvg.innerHTML = media.playing
-          ? '<rect x="6" y="4" width="3.5" height="16" rx="1"/><rect x="14.5" y="4" width="3.5" height="16" rx="1"/>'
-          : '<polygon points="6 4 20 12 6 20 6 4"/>';
-      }
-    } else if (timer) {
-      const swRun = !!(timer.stopwatch && timer.stopwatch.running);
-      const activeObj = swRun ? timer.stopwatch : (timer.focus || timer.stopwatch);
-      macActivityBay.classList.remove('hidden');
-      macActivityBay.classList.add('is-timer');
-      if (macEyePetWrap) macEyePetWrap.classList.add('hidden');
-      if (macActTextEl) macActTextEl.classList.remove('hidden');
-      if (macActArtWrap) macActArtWrap.classList.remove('hidden');
-      if (macActArtImg) macActArtImg.classList.add('hidden');
-      if (macActArtFallback) {
-        macActArtFallback.classList.remove('hidden');
-        macActArtFallback.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2"><circle cx="12" cy="12" r="9"/><polyline points="12 6 12 12 15 14"/></svg>';
-      }
-      if (macActTitle) macActTitle.textContent = String(activeObj?.formatted || '00:00').split('.')[0];
-      if (macActSub) macActSub.textContent = swRun ? 'Stopwatch' : 'Focus Timer';
-      if (macActProgressWrap) macActProgressWrap.classList.add('hidden');
-      if (macActControls) macActControls.classList.add('hidden');
-      if (macActWave) macActWave.classList.add('hidden');
-    } else {
-      // Clean idle integration: animated Eye Pet centered seamlessly inside the Mac menu bar
-      macActivityBay.classList.remove('hidden');
-      macActivityBay.classList.add('is-idle');
-      if (macEyePetWrap) macEyePetWrap.classList.remove('hidden');
-      if (macActArtWrap) macActArtWrap.classList.add('hidden');
-      if (macActTextEl) macActTextEl.classList.add('hidden');
-      if (macActTitle) macActTitle.textContent = '';
-      if (macActSub) macActSub.textContent = '';
-      if (macActArtImg) macActArtImg.classList.add('hidden');
-      if (macActProgressWrap) macActProgressWrap.classList.add('hidden');
-      if (macActControls) macActControls.classList.add('hidden');
-      if (macActWave) macActWave.classList.add('hidden');
-    }
+    // Keep only the clean centered Eye Pet in the upper Mac menu bar (no prev/play/next media controls).
+    macActivityBay.classList.remove('hidden', 'is-media', 'is-notif', 'is-download', 'is-timer', 'is-playing');
+    macActivityBay.classList.add('is-idle');
+    if (macEyePetWrap) macEyePetWrap.classList.remove('hidden');
     syncMacActivityFlyoutContent();
     scheduleAdaptiveMacBarLayout();
   }
@@ -4259,13 +4164,45 @@
     openFlyoutCanvas(macActivityFlyout);
   }
 
+  function syncMacEyePetAppearance(cfg = activeSettings) {
+    if (!macEyePetEl) return;
+    const pet = cfg?.petAppearance || {};
+    const eyeColor = typeof pet.eyeColor === 'string' && pet.eyeColor.trim() ? pet.eyeColor.trim() : '#e0f2fe';
+    const glowEnabled = pet.glowEnabled !== false;
+    const animEnabled = pet.animationsEnabled !== false && !isMacReducedMotion();
+    const autoBlink = pet.autoBlink !== false && animEnabled;
+    const expr = String(pet.idleExpression || 'normal').toLowerCase();
+    macEyePetEl.style.setProperty('--pet-eye-color', eyeColor);
+    macEyePetEl.classList.toggle('no-glow', !glowEnabled);
+    macEyePetEl.classList.toggle('no-anim', !animEnabled);
+    macEyePetEl.classList.toggle('no-blink', !autoBlink);
+    macEyePetEl.dataset.petExpr = expr;
+  }
+
+  if (window.taskbar?.onEyeGaze && !IS_POPUP_ROLE && !IS_MAC_DOCK_ROLE) {
+    window.taskbar.onEyeGaze((g) => {
+      if (!macEyePetEl || isWindowSuspended) return;
+      const pet = activeSettings?.petAppearance || {};
+      if (pet.animationsEnabled === false || isMacReducedMotion()) {
+        macEyePetEl.style.setProperty('--eye-gaze-x', '0px');
+        macEyePetEl.style.setProperty('--eye-gaze-y', '0px');
+        return;
+      }
+      const nx = Math.max(-1, Math.min(1, Number(g?.nx || 0)));
+      const ny = Math.max(-1, Math.min(1, Number(g?.ny || 0)));
+      macEyePetEl.style.setProperty('--eye-gaze-x', `${(nx * 2.8).toFixed(2)}px`);
+      macEyePetEl.style.setProperty('--eye-gaze-y', `${(ny * 2.1).toFixed(2)}px`);
+    });
+  }
+
   if (macActivityBay && !IS_POPUP_ROLE && !IS_MAC_DOCK_ROLE) {
-    macActivityBay.addEventListener('mouseenter', (e) => {
+    macActTrigger?.addEventListener('mouseenter', (e) => {
       if (!document.body?.classList.contains('mac-desktop-enabled')) return;
       if (macEyePetEl) {
         macEyePetEl.classList.add('happy');
         setTimeout(() => macEyePetEl.classList.remove('happy'), 1400);
       }
+      if (activeSettings?.opensOn === 'click') return;
       if (e.target?.closest?.('.tb-mac-act-controls')) return;
       if (macNotchLeaveTimer) { clearTimeout(macNotchLeaveTimer); macNotchLeaveTimer = null; }
       if (macNotchHoverTimer) { clearTimeout(macNotchHoverTimer); macNotchHoverTimer = null; }
@@ -4273,7 +4210,8 @@
       const delay = isMacReducedMotion() ? 60 : 120;
       macNotchHoverTimer = setTimeout(() => {
         macNotchHoverTimer = null;
-        if (macNotchHoverState === 'HOVER_PENDING') {
+        if (!isWindowSuspended && macActTrigger.matches(':hover') &&
+            document.body.classList.contains('mac-desktop-enabled') && macNotchHoverState === 'HOVER_PENDING') {
           macNotchHoverState = 'EXPANDED';
           macNotchOpenedByHover = true;
           hideOtherPopupsOnExpand();
@@ -4281,7 +4219,7 @@
         }
       }, delay);
     });
-    macActivityBay.addEventListener('mouseleave', () => {
+    macActTrigger?.addEventListener('mouseleave', () => {
       if (macNotchHoverTimer) { clearTimeout(macNotchHoverTimer); macNotchHoverTimer = null; }
       if (macNotchHoverState === 'HOVER_PENDING') {
         macNotchHoverState = 'IDLE';
@@ -4327,11 +4265,8 @@
       setTimeout(() => macEyePetEl.classList.remove('happy'), 1400);
     }
     hideOtherPopupsOnExpand();
-    window.taskbar?.openNotch?.({ explicit: true, fromHover: false });
+    window.taskbar?.openNotch?.({ explicit: true, fromHover: false, toggleIfExplicit: true });
   });
-  macActPrev?.addEventListener('click', (e) => { e.stopPropagation(); clearMacNotchHoverTimers(); window.taskbar?.mediaPrev?.(); });
-  macActPlay?.addEventListener('click', (e) => { e.stopPropagation(); clearMacNotchHoverTimers(); window.taskbar?.mediaToggle?.(); });
-  macActNext?.addEventListener('click', (e) => { e.stopPropagation(); clearMacNotchHoverTimers(); window.taskbar?.mediaNext?.(); });
   document.getElementById('tbMacAfPrev')?.addEventListener('click', (e) => { e.stopPropagation(); window.taskbar?.mediaPrev?.(); });
   document.getElementById('tbMacAfPlay')?.addEventListener('click', (e) => { e.stopPropagation(); window.taskbar?.mediaToggle?.(); });
   document.getElementById('tbMacAfNext')?.addEventListener('click', (e) => { e.stopPropagation(); window.taskbar?.mediaNext?.(); });
@@ -4600,8 +4535,8 @@
     if (!IS_POPUP_ROLE) {
       requestRemotePopup('style-picker', { x }, {
         ownerKey: 'style-picker',
-        width: 268,
-        height: 360,
+        width: 316,
+        height: 504,
         align: 'center'
       });
       return;
@@ -4613,9 +4548,8 @@
     const currentStyleLower = String(activeSettings?.style || 'dock').toLowerCase();
     stylePickerFlyout.querySelectorAll('.tb-style-card').forEach(card => {
       const cardStyle = String(card.dataset.style || 'dock').toLowerCase();
-      const isActive = currentStyleLower === 'macos-tahoe-dock'
-        ? (cardStyle === 'macos-tahoe-dock')
-        : (cardStyle !== 'macos-tahoe-dock' && card.dataset.theme === currentTheme);
+      const isActive = currentStyleLower === cardStyle &&
+        (cardStyle !== 'dock' || card.dataset.theme === currentTheme);
       card.classList.toggle('is-active', isActive);
       const check = card.querySelector('.tb-style-check');
       if (check) check.classList.toggle('hidden', !isActive);
@@ -4658,24 +4592,12 @@
       const newStyle = card.dataset.style || 'dock';
       const isTahoeMenuBar = newStyle === 'macos-tahoe-dock';
       hideStylePicker();
-      applyTheme(newTheme);
-      if (activeSettings) {
-        activeSettings.theme = newTheme;
-        activeSettings.style = newStyle;
-        if (isTahoeMenuBar) {
-          activeSettings.macDockEnabled = true;
-          activeSettings.macDockPosition = 'top';
-          activeSettings.nativeTaskbar = 'hide';
-          activeSettings.autoHide = false;
-          activeSettings.workAreaMode = 'reserved';
-        }
-        applySettings(activeSettings);
-      } else {
-        applySettings({ theme: newTheme, style: newStyle });
-      }
-      window.taskbar?.saveSettings?.(isTahoeMenuBar
-        ? { theme: newTheme, style: newStyle, macDockEnabled: true, macDockPosition: 'top', nativeTaskbar: 'hide', autoHide: false, workAreaMode: 'reserved' }
-        : { theme: newTheme, style: newStyle });
+      // The manager normalizes and broadcasts the complete layout to all surfaces.
+      window.taskbar?.saveSettings?.({
+        theme: newTheme, style: newStyle, macDockEnabled: isTahoeMenuBar,
+        ...(isTahoeMenuBar ? { macDockPreviousStyle: activeSettings?.style === newStyle
+          ? activeSettings.macDockPreviousStyle : activeSettings?.style || 'dock' } : {})
+      });
     });
   });
 
@@ -4941,9 +4863,7 @@
       notificationSection.classList.toggle('hidden', viewName !== 'main');
     }
     if (IS_POPUP_ROLE && quickSettingsFlyout && !quickSettingsFlyout.classList.contains('hidden')) {
-      popupResizeCount = 0;
-      lastPopupFitSig = '';
-      schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
+      schedulePopupResize(quickSettingsFlyout, getQsTargetWidth(), { reset: true });
     }
   }
 
@@ -5004,6 +4924,12 @@
         qsBtStatus.textContent = !currentBtOn
           ? 'Off'
           : (btDevices.length > 0 ? btDevices[0] : 'On');
+      }
+      if (btnMacBt) {
+        btnMacBt.dataset.tooltip = !currentBtOn
+          ? 'Bluetooth: Off'
+          : (btDevices.length > 0 ? `Bluetooth: ${btDevices.join(', ')}` : 'Bluetooth: On');
+        btnMacBt.style.opacity = currentBtOn ? '1' : '0.52';
       }
     }
     currentAirplaneOn = (typeof net.airplaneOn === 'boolean') ? net.airplaneOn : (!currentWifiOn && !currentBtOn);
@@ -5930,7 +5856,12 @@
   if (btnMacSearch) {
     btnMacSearch.addEventListener('click', (e) => {
       e.stopPropagation();
-      toggleSearchFlyout(btnMacSearch);
+      btnMacSearch.blur?.();
+      if (activeSettings?.searchMode === 'native') {
+        window.taskbar?.triggerSearch?.();
+      } else {
+        toggleSearchFlyout(btnMacSearch);
+      }
     });
   }
 
@@ -6004,7 +5935,12 @@
   }
 
   function restoreNotificationSection() {
-    if (notificationHome && notificationSection.parentElement !== notificationHome) {
+    if (tbGlassHandles.ncCard) {
+      try { tbGlassHandles.ncCard.unmount(); } catch {}
+      tbGlassHandles.ncCard = null;
+    }
+    if (notificationSection) notificationSection.classList.remove('hidden');
+    if (notificationHome && notificationSection && notificationSection.parentElement !== notificationHome) {
       notificationHome.querySelector('.tb-nc-divider').before(notificationSection);
     }
   }
@@ -6082,7 +6018,19 @@
     const m = calViewDate.getMonth();
     calMonthLabel.textContent = `${months[m]} ${y}`;
 
+    const calFullDateEl = document.getElementById('tbCalFullDate');
+    const calTimeLiveEl = document.getElementById('tbCalTimeLive');
     const today = new Date();
+    if (calFullDateEl) {
+      calFullDateEl.textContent = today.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    }
+    if (calTimeLiveEl) {
+      const isMil = activeSettings?.clockFormat === '24h' || activeSettings?.militaryTime === true;
+      let ch = today.getHours();
+      let campm = '';
+      if (!isMil) { campm = ch >= 12 ? ' PM' : ' AM'; ch = ch % 12 || 12; }
+      calTimeLiveEl.textContent = `${ch}:${String(today.getMinutes()).padStart(2, '0')}${campm}`;
+    }
     if (calTodayBtn) {
       const isCurrentMonth = y === today.getFullYear() && m === today.getMonth();
       calTodayBtn.classList.toggle('hidden', isCurrentMonth && !calSelectedKey);
@@ -6153,16 +6101,21 @@
     restoreNotificationSection();
     calViewDate = new Date();
     calSelectedKey = '';
+    notifCalFlyout.classList.remove('hidden');
     renderCalendarGrid();
     renderNotifList();
+    const prevNotifSig = JSON.stringify((cachedNotifs || []).map(n => `${n.id}:${n.title}`));
     window.taskbar?.getNotifications?.().then(list => {
+      if (!notifCalFlyout || notifCalFlyout.classList.contains('hidden')) return;
       cachedNotifs = Array.isArray(list) ? list : [];
       renderNotifBadge();
-      renderNotifList();
-      schedulePopupResize(notifCalFlyout, 344);
+      const nextNotifSig = JSON.stringify(cachedNotifs.map(n => `${n.id}:${n.title}`));
+      if (nextNotifSig !== prevNotifSig) {
+        renderNotifList();
+        schedulePopupResize(notifCalFlyout, 344);
+      }
     }).catch((err) => { console.warn('[Taskbar UI] getNotifications failed:', err?.message || err); });
 
-    notifCalFlyout.classList.remove('hidden');
     positionFlyout(notifCalFlyout, target, { width: 344, align: 'center', gap: 4, margin: 10 });
     openFlyoutCanvas(notifCalFlyout);
   }
@@ -6283,12 +6236,16 @@
     const resolvedTheme = themeName || 'floating-island';
     activeTheme = `theme-${resolvedTheme}`;
     container.classList.add(activeTheme);
+    const lg = activeSettings?.liquidGlass || {};
+    const lgFinish = lg.finish || 'adaptive';
+    const isMacTahoe = String(activeSettings?.style || '').toLowerCase() === 'macos-tahoe-dock';
+    const macGlassMode = isMacTahoe ? String(activeSettings?.macDockGlassMode || 'adaptive').toLowerCase() : '';
+    const isLight = (resolvedTheme === 'pastel-dock' || resolvedTheme === 'pastel-light' || (resolvedTheme === 'liquid-glass' && (isMacTahoe ? macGlassMode === 'pearl' : lgFinish === 'pearl')));
     if (document.body) {
       document.body.dataset.taskbarTheme = resolvedTheme;
-      const lg = activeSettings?.liquidGlass || {};
-      const lgFinish = lg.finish || 'adaptive';
-      document.body.dataset.liquidFinish = lgFinish;
-      const isLight = (resolvedTheme === 'pastel-dock' || resolvedTheme === 'pastel-light' || (resolvedTheme === 'liquid-glass' && lgFinish === 'pearl'));
+      document.body.dataset.liquidFinish = isMacTahoe ? macGlassMode : lgFinish;
+      if (isMacTahoe) document.body.dataset.macGlassMode = macGlassMode;
+      else delete document.body.dataset.macGlassMode;
       document.body.classList.toggle('light-theme', isLight);
     }
 
@@ -6357,6 +6314,15 @@
 
   function applySettings(cfg) {
     if (!cfg) return;
+    lastReportedRectsSig = '';
+    if (activeSettings && activeSettings.style !== cfg.style) {
+      clearMacNotchHoverTimers();
+      if (hoverDebounceTimer) clearTimeout(hoverDebounceTimer);
+      if (hoverDismissTimer) clearTimeout(hoverDismissTimer);
+      hoverDebounceTimer = hoverDismissTimer = null;
+      barRemotePopupHovered = false;
+      hideAllPopups({ skipRemoteClose: true });
+    }
     activeSettings = cfg;
     applyTheme(cfg.theme || 'floating-island');
 
@@ -6383,7 +6349,7 @@
     // The Three Looks (Islands, Dock, Full) + Optional Bottom-Connected Mode & macOS Tahoe Dock Preset
     let resolvedStyle = (cfg.style || 'dock').toLowerCase();
     if (resolvedStyle === 'floating') resolvedStyle = 'dock';
-    if (resolvedStyle === 'edge-to-edge' || (resolvedStyle !== 'macos-tahoe-dock' && cfg.theme === 'win11-bar')) resolvedStyle = 'full';
+    if (resolvedStyle === 'edge-to-edge') resolvedStyle = 'full';
     const isMacTahoe = (resolvedStyle === 'macos-tahoe-dock');
     // The Tahoe desktop uses a top menu-bar window and a second bottom Dock
     // window.  Role-specific position prevents the Dock renderer inheriting
@@ -6498,6 +6464,7 @@
     if (btnMacControlCenter) btnMacControlCenter.classList.toggle('hidden', !isMacTahoe || IS_MAC_DOCK_ROLE);
 
     updateClock();
+    syncMacEyePetAppearance(cfg);
     syncMacActivityBay();
     scheduleAdaptiveMacBarLayout();
     renderAppStrip();
@@ -6637,7 +6604,7 @@
     };
 
     const isIslands = styleLower === 'islands';
-    const isFull = (styleLower === 'full' || styleLower === 'edge-to-edge' || cfg?.theme === 'win11-bar');
+    const isFull = (styleLower === 'full' || styleLower === 'edge-to-edge');
     const isConnected = styleLower === 'connected';
     const isDock = (!isIslands && !isFull && !isConnected) || isMacTahoe;
     const cr = Number(lgRaw.cornerRadius !== undefined ? lgRaw.cornerRadius : 22);
@@ -6694,7 +6661,7 @@
     }
 
     // Update only already-mounted popup surfaces; closed popups unmount or lazy-mount on open
-    const popSpecs = { qs: 16, ccMain: 22, ncCard: 20, hover: 14, winFlyout: 16, tray: 16, notif: 16, activity: 16 };
+    const popSpecs = { qs: 16, ccMain: 22, ncCard: 20, hover: 14, winFlyout: 16, tray: 16, notif: 22, search: 22, activity: 16 };
     Object.entries(popSpecs).forEach(([k, r]) => {
       if (tbGlassHandles[k]) {
         if (!glassActive) {
@@ -7172,9 +7139,8 @@
 
   if (!IS_POPUP_ROLE) {
     window.taskbar?.onPopupStateChanged?.((st) => {
-      if (typeof st?.popupHovered === 'boolean') {
-        barRemotePopupHovered = st.popupHovered;
-      }
+      if (!st?.open || st.ownerKey !== barRemotePopupState.ownerKey) barRemotePopupHovered = false;
+      if (st?.open && typeof st.popupHovered === 'boolean') barRemotePopupHovered = st.popupHovered;
       barRemotePopupState = {
         open: Boolean(st?.open),
         kind: String(st?.kind || ''),
@@ -7208,7 +7174,7 @@
         hoverState = 'HIDDEN';
         activeHoverGroup = null;
         lastHoverOwnerKey = '';
-        lastHoverWinCount = -1;
+        lastHoverSignature = '';
       }
       if (!barRemotePopupState.open && macNotchHoverState !== 'IDLE') {
         clearMacNotchHoverTimers();
@@ -7244,8 +7210,9 @@
         hideAllPopups();
       }
       if (!isSelfFocus) {
+        const changed = String(nextHwnd || '') !== String(currentFrontHwnd || '');
         currentFrontHwnd = nextHwnd;
-        renderAppStrip();
+        if (changed) renderAppStrip();
       }
     });
   }
@@ -7297,6 +7264,8 @@
     const centerBox = macActivityBay && !macActivityBay.classList.contains('hidden') ? macActivityBay.getBoundingClientRect() : null;
     const rightBox = islandTray?.getBoundingClientRect();
     if (!leftBox || !rightBox) return false;
+    if ([tbDockMainClusterEl, islandTray, tahoeMenu].some(el =>
+      el && el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)) return true;
     if (leftBox.right + 6 > rightBox.left) return true;
     if (centerBox && centerBox.width > 0) {
       if (leftBox.right + 6 > centerBox.left) return true;
@@ -7314,8 +7283,8 @@
     if (barW <= 0) return;
 
     let tier = 0;
-    if (barW < 620) tier = 3;
-    else if (barW < 880) tier = 2;
+    if (barW < 720) tier = 3;
+    else if (barW < 960) tier = 2;
     else if (barW < 1140) tier = 1;
 
     applyMacBarCompactTier(tier);
@@ -7349,6 +7318,7 @@
   if (window.taskbar?.onDisplayInfo) {
     window.taskbar.onDisplayInfo((info) => {
       currentDisplayInfo = info;
+      lastReportedRectsSig = '';
       if (info && typeof info.nativeFallback === 'boolean') {
         nativeFallbackActive = info.nativeFallback;
       }
@@ -7494,10 +7464,17 @@
   }
   if (window.taskbar?.onNotificationsUpdated) {
     window.taskbar.onNotificationsUpdated((list) => {
-      cachedNotifs = Array.isArray(list) ? list : [];
+      const next = Array.isArray(list) ? list : [];
+      const prevSig = JSON.stringify((cachedNotifs || []).map(n => `${n.id}:${n.title}`));
+      const nextSig = JSON.stringify(next.map(n => `${n.id}:${n.title}`));
+      cachedNotifs = next;
       renderNotifBadge();
-      if (notificationSection?.parentElement === qsMainView || (notifCalFlyout && !notifCalFlyout.classList.contains('hidden'))) {
+      const inMacCcHost = Boolean(notificationSection?.parentElement === quickSettingsFlyout || notificationSection?.parentElement === qsMainView);
+      if (nextSig !== prevSig && (inMacCcHost || (notifCalFlyout && !notifCalFlyout.classList.contains('hidden')))) {
         renderNotifList();
+        if (notifCalFlyout && !notifCalFlyout.classList.contains('hidden')) {
+          schedulePopupResize(notifCalFlyout, 344);
+        }
       }
     });
   }
@@ -7505,7 +7482,7 @@
     window.taskbar.getNotifications().then((list) => {
       cachedNotifs = Array.isArray(list) ? list : [];
       renderNotifBadge();
-      if (notificationSection?.parentElement === qsMainView) renderNotifList();
+      if (notificationSection?.parentElement === quickSettingsFlyout || notificationSection?.parentElement === qsMainView) renderNotifList();
     }).catch((err) => { console.warn('[Taskbar UI] init getNotifications failed:', err?.message || err); });
   }
 
@@ -7531,7 +7508,9 @@
   }
 
   if (window.taskbar?.getSettings) {
-    window.taskbar.getSettings().then(applySettings).catch((err) => { console.warn('[Taskbar] getSettings failed:', err?.message || err); });
+    window.taskbar.getSettings().then(cfg => {
+      if (!activeSettings) applySettings(cfg);
+    }).catch((err) => { console.warn('[Taskbar] getSettings failed:', err?.message || err); });
   }
   if (!IS_MAC_DOCK_ROLE && window.taskbar?.getVolume) {
     window.taskbar.getVolume().then(syncVolumeState).catch((err) => { console.warn('[Taskbar] getVolume failed:', err?.message || err); });

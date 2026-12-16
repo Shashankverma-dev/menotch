@@ -180,42 +180,17 @@
       <div class="tb-divider" id="tbDividerTray"></div>
 
       <!-- =====================================================================
-           MERGED CENTER ACTIVITY BAY (Animated Eye Pet + Live Activity -> Original Notch)
+           MERGED CENTER ACTIVITY BAY (Clean Integrated Eye Pet -> Original Notch)
            ===================================================================== -->
-      <div class="tb-mac-activity-bay hidden" id="tbMacActivityBay" role="region" aria-label="MeNotch Eye Pet and Live Activity">
-        <button type="button" class="tb-mac-act-trigger" id="tbMacActTrigger" title="Hover or Click to Expand Notch">
+      <div class="tb-mac-activity-bay is-idle hidden" id="tbMacActivityBay" role="region" aria-label="MeNotch Eye Pet">
+        <button type="button" class="tb-mac-act-trigger" id="tbMacActTrigger" title="Hover or Click to Open MeNotch">
           <div class="tb-mac-eye-pet-wrap" id="tbMacEyePetWrap" aria-hidden="true">
             <div class="chai-eye-pet-visor is-bar-pet" id="tbMacEyePet">
               <div class="chai-eye left"></div>
               <div class="chai-eye right"></div>
             </div>
           </div>
-          <div class="tb-mac-act-art-wrap hidden" id="tbMacActArtWrap">
-            <img class="tb-mac-act-art hidden" id="tbMacActArtImg" src="" alt="" />
-            <span class="tb-mac-act-art-fallback" id="tbMacActArtFallback">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-            </span>
-          </div>
-          <div class="tb-mac-act-text hidden" id="tbMacActText">
-            <span class="tb-mac-act-title" id="tbMacActTitle"></span>
-            <span class="tb-mac-act-sub" id="tbMacActSub"></span>
-          </div>
-          <div class="tb-mac-act-progress hidden" id="tbMacActProgressWrap"><div class="tb-mac-act-progress-fill" id="tbMacActProgressFill"></div></div>
-          <div class="tb-mac-act-wave hidden" id="tbMacActWave" aria-hidden="true">
-            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-          </div>
         </button>
-        <div class="tb-mac-act-controls" id="tbMacActControls">
-          <button type="button" class="tb-mac-act-ctrl" id="tbMacActPrev" title="Previous track" aria-label="Previous track">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="4" y="5" width="2.4" height="14" rx="1"/></svg>
-          </button>
-          <button type="button" class="tb-mac-act-ctrl is-play" id="tbMacActPlay" title="Play / Pause" aria-label="Play or Pause">
-            <svg id="tbMacActPlaySvg" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-          </button>
-          <button type="button" class="tb-mac-act-ctrl" id="tbMacActNext" title="Next track" aria-label="Next track">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="17.6" y="5" width="2.4" height="14" rx="1"/></svg>
-          </button>
-        </div>
       </div>
 
       <!-- =====================================================================
@@ -474,6 +449,14 @@
   <!-- Style Preset Picker Flyout -->
   <div class="tb-style-picker-flyout hidden" id="tbStylePickerFlyout">
     <div class="tb-style-picker-title">Choose taskbar style</div>
+    <button class="tb-style-card" id="tbStyleIslands" data-theme="floating-island" data-style="islands">
+      <div class="tb-style-preview tb-style-preview-glass"></div>
+      <div class="tb-style-card-info">
+        <span class="tb-style-name">Islands</span>
+        <span class="tb-style-desc">Separate Start, apps and system tray</span>
+      </div>
+      <div class="tb-style-check hidden">✓</div>
+    </button>
     <button class="tb-style-card" id="tbStyleLiquidGlass" data-theme="liquid-glass" data-style="dock">
       <div class="tb-style-preview tb-style-preview-liquid"></div>
       <div class="tb-style-card-info">
@@ -486,7 +469,7 @@
       <div class="tb-style-preview tb-style-preview-glass"></div>
       <div class="tb-style-card-info">
         <span class="tb-style-name">Dark Glass Dock</span>
-        <span class="tb-style-desc">Frosted dark pill with live media &amp; timer (Ref 1)</span>
+        <span class="tb-style-desc">Live media and timer in a dark Dock</span>
       </div>
       <div class="tb-style-check hidden" id="tbStyleCheckGlass">✓</div>
     </button>
@@ -494,7 +477,7 @@
       <div class="tb-style-preview tb-style-preview-pastel"></div>
       <div class="tb-style-card-info">
         <span class="tb-style-name">Pastel Squircle Dock</span>
-        <span class="tb-style-desc">Warm frosted pill &amp; pastel app tiles (Ref 2)</span>
+        <span class="tb-style-desc">Warm glass and pastel app tiles</span>
       </div>
       <div class="tb-style-check hidden" id="tbStyleCheckPastel">✓</div>
     </button>
@@ -502,7 +485,7 @@
       <div class="tb-style-preview tb-style-preview-menotch"></div>
       <div class="tb-style-card-info">
         <span class="tb-style-name">Minimal Context Dock</span>
-        <span class="tb-style-desc">Clean obsidian pill with Start &amp; Search (Ref 3)</span>
+        <span class="tb-style-desc">Compact Dock with Start and Search</span>
       </div>
       <div class="tb-style-check hidden" id="tbStyleCheckMeNotch">✓</div>
     </button>
@@ -1134,6 +1117,10 @@
     </div>
     <div class="tb-nc-divider"></div>
     <div class="tb-nc-calendar-section">
+      <div class="tb-nc-date-banner">
+        <span class="tb-nc-date-full" id="tbCalFullDate">Today</span>
+        <span class="tb-nc-date-time" id="tbCalTimeLive"></span>
+      </div>
       <div class="tb-nc-cal-header">
         <div style="display:flex;align-items:center;gap:8px;">
           <span class="tb-nc-cal-month" id="tbCalMonthLabel">November 2026</span>
@@ -1205,7 +1192,7 @@
         <circle cx="11" cy="11" r="7.5"/>
         <line x1="16.5" y1="16.5" x2="21" y2="21"/>
       </svg>
-      <input type="text" class="tb-search-input" id="tbSearchInput" placeholder="Search apps, files, and Windows settings..." autocomplete="off" spellcheck="false" />
+      <input type="text" class="tb-search-input" id="tbSearchInput" placeholder="Spotlight Search — Apps, Files & Settings..." autocomplete="off" spellcheck="false" />
       <button class="tb-search-clear hidden" id="tbSearchClear" type="button" title="Clear search" aria-label="Clear search">
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><line x1="3.5" y1="3.5" x2="12.5" y2="12.5"/><line x1="12.5" y1="3.5" x2="3.5" y2="12.5"/></svg>
       </button>

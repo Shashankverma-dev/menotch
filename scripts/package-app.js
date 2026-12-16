@@ -37,9 +37,9 @@ async function packageApp() {
   console.log('[1/2] Staging MeNotch standalone distribution...');
   await buildGlass();
 
-  // Terminate any running instance to release file locks on MeNotch.exe
+  // Terminate any running MeNotch instance without disturbing unrelated Electron apps
   try {
-    execSync('taskkill /F /IM MeNotch.exe /IM electron.exe 2>nul || exit 0', { stdio: 'ignore', shell: true });
+    execSync('taskkill /F /IM MeNotch.exe 2>nul || exit 0', { stdio: 'ignore', shell: true });
     execSync('powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \'*media-session.ps1*\' -or $_.CommandLine -like \'*notification-watch.ps1*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" 2>nul || exit 0', { stdio: 'ignore', shell: true });
   } catch {}
 

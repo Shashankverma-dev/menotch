@@ -67,16 +67,7 @@ body {
   cursor: default !important;
 }
 
-.taskbar-wrapper.native-fallback-overlay .taskbar-container.look-full {
-  width: max-content !important;
-  max-width: calc(100vw - 380px) !important;
-  border-radius: var(--tb-radius, 18px) !important;
-  margin-bottom: 8px !important;
-}
-
-.taskbar-wrapper.native-fallback-overlay .taskbar-island-tray {
-  margin-right: 8px;
-}
+/* The window controller already positions Full above the Windows taskbar. */
 
 .taskbar-wrapper .taskbar-container {
   transition: transform 0.24s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.18s ease;
@@ -127,7 +118,7 @@ body {
   grid-template-columns: 1fr auto 1fr !important;
   align-items: center !important;
   gap: 12px !important;
-  margin: 0 auto 6px !important;
+  margin: 0 auto 4px !important;
   pointer-events: none !important;
   cursor: default !important;
 }
@@ -197,7 +188,7 @@ body {
   grid-template-columns: 1fr auto 1fr !important;
   align-items: center !important;
   gap: 12px !important;
-  margin: 0 auto 6px !important;
+  margin: 0 auto 4px !important;
   pointer-events: none !important;
   cursor: default !important;
 }
@@ -3981,6 +3972,9 @@ body.show-desktop-hidden .tb-show-desktop-btn {
    STYLE PRESET PICKER FLYOUT
    ============================================================================= */
 .tb-style-picker-flyout {
+  max-height: min(100%, var(--popup-max-h, 520px));
+  overflow-y: auto;
+  scrollbar-width: thin;
   position: fixed;
   z-index: 999999;
   border-radius: 16px;
@@ -4009,6 +4003,7 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 }
 
 .tb-style-card {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -6302,10 +6297,25 @@ body.role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-taho
   background: var(--lg-surface-bg) !important;
   backdrop-filter: var(--lg-blur) !important;
   -webkit-backdrop-filter: var(--lg-blur) !important;
-  box-shadow: none !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
   color: var(--menu-ink) !important;
   pointer-events: auto !important;
   overflow: hidden !important;
+}
+
+body.role-bar.position-top.mac-desktop-enabled[data-mac-glass-mode="clear"] #taskbarContainer.look-macos-tahoe-dock {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(16, 22, 36, 0.34) 100%) !important;
+  border-color: rgba(255, 255, 255, 0.26) !important;
+}
+
+body.role-bar.position-top.mac-desktop-enabled[data-mac-glass-mode="tinted"] #taskbarContainer.look-macos-tahoe-dock {
+  background: linear-gradient(180deg, rgba(30, 64, 118, 0.54) 0%, rgba(15, 28, 56, 0.64) 100%) !important;
+  border-color: rgba(147, 197, 253, 0.36) !important;
+}
+
+body.role-bar.position-top.mac-desktop-enabled[data-mac-glass-mode="pearl"] #taskbarContainer.look-macos-tahoe-dock,
+body.role-bar.position-top.mac-desktop-enabled.light-theme #taskbarContainer.look-macos-tahoe-dock {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 16px rgba(15, 23, 42, 0.10) !important;
 }
 
 body.role-bar.mac-desktop-enabled .tb-dock-main-cluster {
@@ -6394,12 +6404,13 @@ body.role-bar.mac-desktop-enabled #tbTahoeMenu button:is(:hover, :focus-visible,
   justify-self: center;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  gap: 0;
   height: 26px;
-  min-width: 176px;
-  max-width: min(44vw, 440px);
-  padding: 0 10px;
-  border-radius: 8px;
+  min-width: 58px;
+  max-width: 96px;
+  padding: 0 8px;
+  border-radius: 999px;
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
@@ -6409,12 +6420,12 @@ body.role-bar.mac-desktop-enabled #tbTahoeMenu button:is(:hover, :focus-visible,
 }
 
 .tb-mac-activity-bay.is-idle {
-  min-width: 72px;
-  padding: 0 10px;
+  min-width: 58px;
+  padding: 0 8px;
   justify-content: center;
 }
 
-.tb-mac-activity-bay.is-idle:hover {
+.tb-mac-activity-bay:hover {
   background: var(--menu-hover) !important;
 }
 
@@ -6426,33 +6437,56 @@ body.role-bar.mac-desktop-enabled #tbTahoeMenu button:is(:hover, :focus-visible,
 }
 
 .tb-mac-eye-pet-wrap .chai-eye-pet-visor.is-bar-pet {
-  width: 44px;
-  height: 18px;
-  background: rgba(15, 23, 42, 0.22);
+  width: 38px;
+  height: 16px;
+  background: transparent !important;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 6px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  transition: transform 160ms ease, background-color 160ms ease;
+  gap: 7px;
+  padding: 0 4px;
+  box-shadow: none !important;
+  border: 0 !important;
+  transition: transform 160ms ease;
 }
 
-.tb-mac-activity-bay.is-idle:hover .chai-eye-pet-visor.is-bar-pet {
-  background: rgba(255, 255, 255, 0.14);
-  transform: scale(1.04);
+.tb-mac-activity-bay:hover .chai-eye-pet-visor.is-bar-pet {
+  background: transparent !important;
+  transform: scale(1.06);
 }
 
 .tb-mac-eye-pet-wrap .chai-eye {
   width: 7.5px;
-  height: 10px;
+  height: 10.5px;
   background: var(--pet-eye-color, #e0f2fe);
   border-radius: 999px;
-  box-shadow: 0 0 7px color-mix(in srgb, var(--pet-eye-color, #38bdf8) 55%, transparent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--pet-eye-color, #38bdf8) 65%, transparent), 0 1px 2px rgba(0, 0, 0, 0.45);
   transform-origin: center center;
+  translate: var(--eye-gaze-x, 0px) var(--eye-gaze-y, 0px);
+  transition: translate 95ms cubic-bezier(0.22, 1, 0.36, 1);
   animation: macChaiBlink 4.8s ease-in-out infinite;
+}
+
+.tb-mac-eye-pet-wrap .chai-eye-pet-visor.no-glow .chai-eye {
+  box-shadow: none !important;
+}
+
+.tb-mac-eye-pet-wrap .chai-eye-pet-visor.no-blink .chai-eye,
+.tb-mac-eye-pet-wrap .chai-eye-pet-visor.no-anim .chai-eye,
+body[data-window-paused="1"] .tb-mac-eye-pet-wrap .chai-eye,
+body[data-window-paused="1"] .tb-mac-act-wave span,
+body[data-window-paused="1"] * {
+  animation-play-state: paused !important;
+}
+
+.tb-mac-eye-pet-wrap .chai-eye-pet-visor[data-pet-expr="calm"] .chai-eye {
+  height: 7.5px;
+}
+
+.tb-mac-eye-pet-wrap .chai-eye-pet-visor[data-pet-expr="happy"] .chai-eye {
+  border-radius: 8px 8px 3px 3px;
+  height: 8.5px;
 }
 
 .tb-mac-eye-pet-wrap .chai-eye.right {
@@ -6467,8 +6501,14 @@ body.role-bar.mac-desktop-enabled #tbTahoeMenu button:is(:hover, :focus-visible,
 
 body.light-theme .tb-mac-eye-pet-wrap .chai-eye-pet-visor.is-bar-pet,
 body[data-liquid-finish="pearl"] .tb-mac-eye-pet-wrap .chai-eye-pet-visor.is-bar-pet {
-  background: rgba(15, 23, 42, 0.72);
-  border-color: rgba(15, 23, 42, 0.22);
+  background: transparent;
+  border-color: transparent;
+}
+
+body.light-theme .tb-mac-eye-pet-wrap .chai-eye-pet-visor.is-bar-pet .chai-eye,
+body[data-liquid-finish="pearl"] .tb-mac-eye-pet-wrap .chai-eye-pet-visor.is-bar-pet .chai-eye {
+  background: #0f172a;
+  box-shadow: 0 0 4px rgba(15, 23, 42, 0.22);
 }
 
 @keyframes macChaiBlink {
@@ -6804,6 +6844,16 @@ body.role-bar.mac-desktop-enabled .tb-mac-act-trigger {
   min-width: 0;
   overflow: hidden;
 }
+body.role-bar.mac-desktop-enabled #tbMacActivityBay.is-idle .tb-mac-act-trigger {
+  justify-content: center;
+}
+body.role-bar.mac-desktop-enabled #tbMacEyePetWrap.hidden {
+  display: none !important;
+}
+body.role-bar.mac-desktop-enabled #tbMacEyePet {
+  border: none;
+  box-shadow: none;
+}
 body.role-bar.mac-desktop-enabled .tb-mac-act-controls {
   flex: none;
 }
@@ -6901,14 +6951,51 @@ body.role-bar.mac-desktop-enabled[data-mac-bar-compact="3"] .tb-mac-act-controls
 /* =============================================================================
    MAC STYLE CONTROL CENTER & NOTIFICATION CENTER (Matching Reference 5-Row Grid)
    ============================================================================= */
-body.role-popup.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-mac-menu, .tb-context-menu, .tb-search-flyout, .tb-style-picker-flyout, .tb-hover-preview) {
-  background: var(--lg-surface-deep-bg) !important;
+/* Single authoritative material backend on Mac popups: WebGL hosts own glass when mounted; CSS handles non-WebGL menus/fallbacks without double-blurring */
+body.role-popup.mac-desktop-enabled :is(.tb-mac-menu, .tb-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-window-flyout, .tb-system-tray-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-search-flyout, .tb-hover-preview) {
+  background: var(--lg-surface-deep-bg);
+  border: 1px solid var(--lg-rim-border);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  box-shadow: var(--lg-specular), var(--lg-shadow);
+  color: var(--lg-text-primary);
+  border-radius: var(--glass-radius-large);
+}
+
+body.role-popup.mac-desktop-enabled.has-rdev-glass :is(.tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-search-flyout, .tb-system-tray-flyout, .tb-hover-preview, .tb-window-flyout):has(> .mn-lg-mount canvas) {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid var(--lg-rim-border) !important;
-  backdrop-filter: var(--lg-blur) !important;
-  -webkit-backdrop-filter: var(--lg-blur) !important;
-  box-shadow: var(--lg-specular), var(--lg-shadow) !important;
+  box-shadow: var(--lg-shadow) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-system-tray-flyout {
+  position: relative !important;
+  overflow: hidden !important;
+  padding: 10px 11px !important;
   color: var(--lg-text-primary) !important;
-  border-radius: var(--glass-radius-large) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-tray-flyout-header {
+  border-bottom-color: var(--lg-tile-border);
+}
+
+body.role-popup.mac-desktop-enabled .tb-tray-flyout-title,
+body.role-popup.mac-desktop-enabled .tb-tray-hover-name {
+  color: var(--lg-text-primary);
+}
+
+body.role-popup.mac-desktop-enabled .tb-tray-app-item,
+body.role-popup.mac-desktop-enabled .tb-tray-refresh-btn {
+  background: var(--lg-tile-bg);
+  border: 1px solid var(--lg-tile-border);
+  color: var(--lg-text-primary);
+}
+
+body.role-popup.mac-desktop-enabled .tb-tray-app-item:hover,
+body.role-popup.mac-desktop-enabled .tb-tray-refresh-btn:hover {
+  background: var(--lg-tile-hover);
 }
 
 /* Native Windows SWCA Acrylic + DWMWCP_ROUND (flush hardware corners, zero double-box halo) */
@@ -6972,7 +7059,7 @@ body.role-popup .tb-hover-preview .tb-hover-thumbnail {
   max-height: 152px;
 }
 
-body.role-popup.mac-desktop-enabled[data-popup-kind="quick-settings"] .tb-quick-settings-flyout {
+body.role-popup.mac-desktop-enabled[data-popup-kind="quick-settings"] .tb-quick-settings-flyout:not(.hidden) {
   width: 100% !important;
   box-sizing: border-box !important;
   padding: 0 !important;
@@ -6993,10 +7080,22 @@ body.role-popup.mac-desktop-enabled .tb-quick-settings-flyout {
 }
 
 body.role-popup.mac-desktop-enabled .tb-qs-sublist {
-  min-height: 76px;
+  min-height: min(148px, max(64px, calc(var(--popup-max-h, 520px) - 160px)));
   max-height: min(310px, calc(var(--popup-max-h, 520px) - 140px)) !important;
   overflow-y: auto !important;
   overflow-x: hidden !important;
+}
+
+body.role-popup.mac-desktop-enabled[data-popup-kind="quick-settings"] #tbQsGlassHost {
+  display: none !important;
+}
+
+body.role-popup.mac-desktop-enabled[data-popup-kind="quick-settings"] .tb-qs-subview:not(.hidden) {
+  flex: 0 0 auto;
+  height: auto !important;
+  overflow-y: auto !important;
+  max-height: calc(var(--popup-max-h, 520px) - 18px) !important;
+  scrollbar-width: thin;
 }
 
 body.role-popup.mac-desktop-enabled[data-popup-kind="quick-settings"] #qsMainView,
@@ -7009,7 +7108,14 @@ body.role-popup.mac-desktop-enabled[data-popup-kind="quick-settings"] .tb-qs-sub
   backdrop-filter: blur(36px) saturate(185%) !important;
   -webkit-backdrop-filter: blur(36px) saturate(185%) !important;
   border: 1px solid var(--lg-rim-border) !important;
-  box-shadow: inset 0 1px 0 var(--lg-rim-highlight), 0 12px 30px rgba(0, 0, 0, 0.28) !important;
+  box-shadow: var(--lg-specular), var(--lg-shadow) !important;
+}
+
+body.role-popup.mac-desktop-enabled[data-popup-kind="quick-settings"] #qsMainView:has(> .mn-lg-mount canvas) {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--lg-shadow) !important;
 }
 
 body.role-popup.mac-desktop-enabled #qsMainView > *:not(.mn-lg-mount),
@@ -7289,10 +7395,17 @@ body.role-popup.mac-desktop-enabled #qsMainView .tb-nc-section {
   backdrop-filter: blur(36px) saturate(185%) !important;
   -webkit-backdrop-filter: blur(36px) saturate(185%) !important;
   border: 1px solid var(--lg-rim-border) !important;
-  box-shadow: inset 0 1px 0 var(--lg-rim-highlight), 0 12px 30px rgba(0, 0, 0, 0.28) !important;
+  box-shadow: var(--lg-specular), var(--lg-shadow) !important;
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+body.role-popup.mac-desktop-enabled .tb-quick-settings-flyout > .tb-nc-section:has(> .mn-lg-mount canvas) {
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: var(--lg-shadow) !important;
 }
 
 body.role-popup.mac-desktop-enabled .tb-quick-settings-flyout > .tb-nc-section .tb-nc-notif-list,
@@ -7354,11 +7467,163 @@ body:not(.mac-desktop-enabled) .tb-mac-only-tile {
   display: none !important;
 }
 
-/* Mac Notification Center */
+/* Mac Notification & Calendar Center */
 body.role-popup.mac-desktop-enabled .tb-notif-calendar-flyout {
+  position: relative !important;
+  overflow: hidden !important;
   width: 100% !important;
   box-sizing: border-box !important;
   padding: 14px !important;
+  gap: 10px !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-notif-calendar-flyout > :not(.mn-lg-mount),
+body.role-popup.mac-desktop-enabled .tb-search-flyout > :not(.mn-lg-mount) {
+  position: relative;
+  z-index: 2;
+}
+
+body.role-popup.mac-desktop-enabled #tbNotifCalendarFlyout #tbNcCardGlassHost {
+  display: none !important;
+}
+
+body.role-popup.mac-desktop-enabled #tbNotifCalendarFlyout .tb-nc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tb-nc-date-banner {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 6px;
+}
+
+.tb-nc-date-full {
+  font: 650 13px/1.25 var(--mac-font-display);
+  color: var(--lg-text-primary, #f8fafc);
+}
+
+.tb-nc-date-time {
+  font: 600 11.5px/1.2 var(--mac-font-sans);
+  color: var(--lg-text-secondary, #94a3b8);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-divider {
+  height: 1px;
+  background: var(--lg-tile-border);
+  margin: 2px 0;
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-cal-month {
+  font: 650 12.5px/1.2 var(--mac-font-sans);
+  color: var(--lg-text-primary) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-weekdays span {
+  color: var(--lg-text-muted) !important;
+  font: 600 10.5px/1.3 var(--mac-font-sans);
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-day {
+  color: var(--lg-text-primary) !important;
+  font: 500 11.5px/1 var(--mac-font-sans);
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-day.is-muted {
+  color: var(--lg-text-muted) !important;
+  opacity: 0.58;
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-day:hover {
+  background: var(--lg-tile-hover) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-day.is-today {
+  background: var(--accent-active) !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 10px rgba(22, 136, 255, 0.36);
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-cal-btn {
+  background: var(--lg-tile-bg) !important;
+  border: 1px solid var(--lg-tile-border) !important;
+  color: var(--lg-text-primary) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-cal-btn:hover {
+  background: var(--lg-tile-hover) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-nc-cal-today-btn {
+  border-color: rgba(22, 136, 255, 0.45) !important;
+  background: var(--accent-active-soft) !important;
+  color: var(--lg-text-primary) !important;
+}
+
+/* Spotlight Search Adaptive Liquid Glass */
+body.role-popup.mac-desktop-enabled .tb-search-flyout {
+  overflow: hidden !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-input-row {
+  background: var(--lg-tile-bg) !important;
+  border-color: var(--lg-tile-border) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-input-row:focus-within {
+  border-color: var(--accent-active) !important;
+  background: var(--lg-tile-hover) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-glyph,
+body.role-popup.mac-desktop-enabled .tb-search-item-icon {
+  color: var(--lg-text-secondary) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-input,
+body.role-popup.mac-desktop-enabled .tb-search-item-title {
+  color: var(--lg-text-primary) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-input::placeholder,
+body.role-popup.mac-desktop-enabled .tb-search-item-sub,
+body.role-popup.mac-desktop-enabled .tb-search-section-label,
+body.role-popup.mac-desktop-enabled .tb-search-empty,
+body.role-popup.mac-desktop-enabled .tb-search-footer {
+  color: var(--lg-text-secondary) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-tab {
+  background: var(--lg-tile-bg) !important;
+  border-color: var(--lg-tile-border) !important;
+  color: var(--lg-text-secondary) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-tab:hover {
+  background: var(--lg-tile-hover) !important;
+  color: var(--lg-text-primary) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-tab.active {
+  background: var(--accent-active) !important;
+  border-color: var(--accent-active) !important;
+  color: #ffffff !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-item:hover,
+body.role-popup.mac-desktop-enabled .tb-search-item.is-selected {
+  background: var(--lg-tile-hover) !important;
+  border-color: var(--lg-tile-border) !important;
+}
+
+body.role-popup.mac-desktop-enabled .tb-search-item-icon {
+  background: var(--lg-tile-bg) !important;
+  border: 1px solid var(--lg-tile-border) !important;
 }
 
 body.role-popup.mac-desktop-enabled .tb-nc-notif-item {
@@ -7548,8 +7813,8 @@ body.role-popup.mac-desktop-enabled .tb-qs-util-btn {
   background: linear-gradient(135deg, #1e293b, #0f172a);
 }
 
-body.role-popup.mac-desktop-enabled .tb-nc-divider,
-body.role-popup.mac-desktop-enabled .tb-nc-calendar-section {
+body.role-popup.mac-desktop-enabled #tbQuickSettingsFlyout .tb-nc-divider,
+body.role-popup.mac-desktop-enabled #tbQuickSettingsFlyout .tb-nc-calendar-section {
   display: none !important;
 }
 

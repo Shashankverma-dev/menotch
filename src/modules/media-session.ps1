@@ -212,7 +212,6 @@ namespace TwoCode {
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
     [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool GetLayeredWindowAttributes(IntPtr hwnd, out uint crKey, out byte bAlpha, out uint dwFlags);
-    [DllImport("psapi.dll")] public static extern bool EmptyWorkingSet(IntPtr hProcess);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern int GetApplicationUserModelId(IntPtr hProcess, ref uint appUserModelIdLength, System.Text.StringBuilder appUserModelId);
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)]
@@ -1298,32 +1297,19 @@ namespace TwoCode {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, uint flags, System.Text.StringBuilder s, ref int size);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
 
-    public static void TrimWorkingSet() {
-      try {
-        System.GC.Collect(1, System.GCCollectionMode.Optimized);
-      } catch {}
-    }
-
-    public static void TrimPid(uint pid) {
-      // Intentionally no-op to avoid hard page faults and desktop stuttering
-    }
-
     [StructLayout(LayoutKind.Sequential)]
-    public struct PROCESS_POWER_THROTTLING_STATE {
-      public uint Version;
-      public uint ControlMask;
-      public uint StateMask;
+    private struct PROCESS_POWER_THROTTLING_STATE {
+      public uint Version, ControlMask, StateMask;
     }
-
     [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool SetProcessInformation(IntPtr hProcess, int ProcessInformationClass, ref PROCESS_POWER_THROTTLING_STATE ProcessInformation, uint ProcessInformationSize);
-
+    private static extern bool SetProcessInformation(IntPtr process, int infoClass, ref PROCESS_POWER_THROTTLING_STATE state, uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool SetPriorityClass(IntPtr hProcess, uint dwPriorityClass);
+    private static extern bool SetPriorityClass(IntPtr process, uint priority);
 
     public static void SetEfficiencyMode(uint pid, bool enable) {
+      IntPtr h = IntPtr.Zero;
       try {
-        IntPtr h = (pid == 0) ? GetCurrentProcess() : OpenProcess(0x1F0FFF, false, pid);
+        h = (pid == 0) ? GetCurrentProcess() : OpenProcess(0x0200, false, pid);
         if (h != IntPtr.Zero) {
           SetPriorityClass(h, enable ? 0x40u : 0x8000u);
           PROCESS_POWER_THROTTLING_STATE state = new PROCESS_POWER_THROTTLING_STATE();
@@ -1331,9 +1317,10 @@ namespace TwoCode {
           state.ControlMask = 5;
           state.StateMask = enable ? 5u : 0u;
           SetProcessInformation(h, 4, ref state, (uint)Marshal.SizeOf(state));
-          if (pid != 0) CloseHandle(h);
         }
-      } catch {}
+      } catch {} finally {
+        if (pid != 0 && h != IntPtr.Zero) CloseHandle(h);
+      }
     }
 
     public static string GetProcessPath(uint pid) {
@@ -1972,11 +1959,7 @@ namespace TwoCode {
           return "OK|" + cp + "|" + matName + "|cached";
         }
 
-        // Only clear GDI clip region when enabling full-HWND native Acrylic; otherwise leave any explicit clip region intact
-        if (enable) {
-          SetWindowRgn(hWnd, IntPtr.Zero, false);
-          _clipRgnCache.Remove(hWnd);
-        }
+        // Do not wipe SetWindowRgn here: popup region clipping matching CSS border-radius is managed explicitly.
         try { DwmSetWindowAttribute(hWnd, 33, ref cp, 4); } catch {}
         // Suppress Windows 11 native 1px window border accent/stroke (DWMWA_BORDER_COLOR = 34, DWMWA_COLOR_NONE = 0xFFFFFFFE)
         if (Environment.OSVersion.Version.Build >= 22000) {
@@ -2506,7 +2489,7 @@ namespace TwoCode {
             }
             ForceForeground(target);
             Thread.Sleep(20);
-            ok = !IsIconic(target);
+            ok = !IsIconic(target) && GetForegroundWindow() == target;
             if (!ok) localReason = "focus_blocked_by_os";
             return;
           }
@@ -2562,7 +2545,7 @@ namespace TwoCode {
               }
             }
             ForceForeground(target);
-            ok = !IsIconic(target);
+            ok = !IsIconic(target) && (wasIconic || !wasZoomed || !IsZoomed(target));
             if (!ok) localReason = "restore_not_confirmed";
             return;
           }
@@ -4580,7 +4563,6 @@ $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput())
 $pending = $reader.ReadLineAsync()
 $last = ''; $lastArt = ''; $nextLook = [DateTime]::MinValue; $lastPos = 0; $lastAt = [DateTime]::UtcNow; $lastPlaying = $false; $notifAt = [DateTime]::UtcNow.AddSeconds(4)
 $gcAt = [DateTime]::UtcNow.AddSeconds(15)
-try { [TwoCode.Front]::TrimWorkingSet() } catch {}
 try {
   $transReg = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'EnableTransparency' -ErrorAction SilentlyContinue
   $transEnabled = if ($null -ne $transReg -and $null -ne $transReg.EnableTransparency) { ([int]$transReg.EnableTransparency -ne 0) } else { $true }
@@ -4886,32 +4868,75 @@ while ($true) {
       Reply $script:curReqId $wcOk @{ vk = $parts[1] } $wcWhy
       $pending = $reader.ReadLineAsync(); continue
     }
-    if ($parts[0] -eq 'search_index' -and $parts.Count -ge 3) {
-      $reqId = $parts[1]
+    if ($parts[0] -eq 'search_index' -and $parts.Count -ge 2) {
+      $b64Arg = if ($parts.Count -ge 3) { $parts[2] } else { $parts[1] }
       $qRaw = ""
-      try { $qRaw = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[2])) } catch {}
+      try { $qRaw = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64Arg)) } catch {}
       $items = @()
-      $safeQ = ($qRaw -replace "[^a-zA-Z0-9\s\.\-_]", " ").Trim()
+      $safeQ = ($qRaw -replace "[^\p{L}\p{N}\s\.\-_]", " ").Trim()
       if ($safeQ.Length -ge 2) {
         try {
           $conn = New-Object System.Data.OleDb.OleDbConnection("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
           $conn.Open()
           $cmd = $conn.CreateCommand()
           $esc = $safeQ -replace "'", "''"
-          $cmd.CommandText = "SELECT TOP 12 System.ItemName, System.ItemPathDisplay, System.Kind FROM SystemIndex WHERE System.ItemName LIKE '%$esc%' ORDER BY System.DateModified DESC"
+          $cmd.CommandText = "SELECT TOP 24 System.ItemName, System.ItemPathDisplay, System.Kind FROM SystemIndex WHERE System.ItemName LIKE '%$esc%' ORDER BY System.DateModified DESC"
           $rdr = $cmd.ExecuteReader()
           while ($rdr.Read()) {
             $name = if ($rdr.IsDBNull(0)) { "" } else { [string]$rdr.GetValue(0) }
             $p = if ($rdr.IsDBNull(1)) { "" } else { [string]$rdr.GetValue(1) }
             $kind = if ($rdr.IsDBNull(2)) { "" } else { [string]$rdr.GetValue(2) }
-            if ($p -and -not $p.StartsWith("\\{")) {
-              $items += @{ name = $name; path = $p; kind = $kind }
-            }
+            if (-not $p -or -not $name) { continue }
+            if ($p.StartsWith("\\{") -or $p -match '\\(WinSxS|Package Cache|\.git|node_modules)\\' -or $p -match '\\AppData\\Local\\(Temp|Packages)\\') { continue }
+            if ($name -match '^\{[0-9a-fA-F\-]{8,}\}$') { continue }
+            $items += @{ name = $name; path = $p; kind = $kind }
+            if ($items.Count -ge 12) { break }
           }
           $conn.Close()
         } catch {}
       }
-      Say @{ search_index_results = @{ reqId = $reqId; items = $items } }
+      Reply $script:curReqId $true @{ items = $items } ''
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'get_start_apps') {
+      $appItems = @()
+      $seenApps = @{}
+      try {
+        if (Get-Command Get-StartApps -ErrorAction SilentlyContinue) {
+          foreach ($sa in (Get-StartApps)) {
+            $nm = [string]$sa.Name
+            $aid = [string]$sa.AppID
+            if (-not $nm -or -not $aid) { continue }
+            $nmTrim = $nm.Trim()
+            if (-not $nmTrim) { continue }
+            if ($nmTrim -match '^(ms-resource:|@\{)' -or $nmTrim -match '^\{[0-9a-fA-F\-]{8,}\}$' -or $nmTrim -match 'uninstall') { continue }
+            $k = $nmTrim.ToLowerInvariant()
+            if ($seenApps.ContainsKey($k)) { continue }
+            $seenApps[$k] = $true
+            $appItems += @{ name = $nmTrim; appId = $aid }
+          }
+        }
+      } catch {}
+      if ($appItems.Count -eq 0) {
+        try {
+          $sh = New-Object -ComObject Shell.Application
+          $folder = $sh.NameSpace("shell:AppsFolder")
+          if ($folder) {
+            foreach ($it in $folder.Items()) {
+              $nm = [string]$it.Name
+              $aid = [string]$it.Path
+              if (-not $nm -or -not $aid) { continue }
+              $nmTrim = $nm.Trim()
+              if (-not $nmTrim -or $nmTrim -match '^(ms-resource:|@\{)' -or $nmTrim -match '^\{[0-9a-fA-F\-]{8,}\}$') { continue }
+              $k = $nmTrim.ToLowerInvariant()
+              if ($seenApps.ContainsKey($k)) { continue }
+              $seenApps[$k] = $true
+              $appItems += @{ name = $nmTrim; appId = $aid }
+            }
+          }
+        } catch {}
+      }
+      Reply $script:curReqId ($appItems.Count -gt 0) @{ items = $appItems } $(if ($appItems.Count -gt 0) { '' } else { 'start_apps_empty' })
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'mute') { try { [TwoCodeVolume.Audio]::Mute($parts[1] -eq '1') } catch {}; $volAt = [DateTime]::MinValue; Reply $script:curReqId $true @{ muted = ($parts[1] -eq '1') } ''; $pending = $reader.ReadLineAsync(); continue }
@@ -5334,7 +5359,6 @@ while ($true) {
       if (-not $pending.IsCompleted) { GetRunningWindows }
       continue
     }
-    if ($parts[0] -eq 'trim' -and $parts.Count -ge 2) { try { [TwoCode.Front]::TrimPid([uint32]$parts[1]) } catch {}; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'eco' -and $parts.Count -ge 3) { try { [TwoCode.Front]::SetEfficiencyMode([uint32]$parts[1], $parts[2] -eq '1') } catch {}; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'window_glass' -and $parts.Count -ge 3) {
       try {

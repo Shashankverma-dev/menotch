@@ -306,8 +306,15 @@ class MediaSessionController extends EventEmitter {
     const q = String(query || '').trim();
     if (q.length < 2) return Promise.resolve([]);
     const b64 = Buffer.from(q, 'utf8').toString('base64');
-    return this._sendRequest(`search_index ${this._nextReqId('sq')} ${b64}`, 1500, [], 'sq')
-      .then((res) => (Array.isArray(res?.data) ? res.data : []));
+    return this._sendRequest(`search_index ${b64}`, 2400, { items: [] }, 'sq')
+      .then((res) => {
+        if (Array.isArray(res?.data?.items)) return res.data.items;
+        return Array.isArray(res?.data) ? res.data : [];
+      });
+  }
+  getStartAppsAsync() {
+    return this._sendRequest('get_start_apps', 6500, { items: [] }, 'apps')
+      .then((res) => (Array.isArray(res?.data?.items) ? res.data.items : []));
   }
   triggerChevron() { this.sendCommand(`win_chord ${0x42}`); }
   triggerChevronAsync() { return this._sendRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev'); }
@@ -587,7 +594,6 @@ class MediaSessionController extends EventEmitter {
     return this._sendRequest(`power_set ${mode}`, 1500, { success: false, mode }, 'pm_s')
       .then((res) => res.data || { success: false, mode });
   }
-  trimWorkingSet(pid) { if (pid) this.sendCommand(`trim ${pid}`); }
   setEfficiencyMode(pid, enable) { if (pid !== undefined) this.sendCommand(`eco ${pid} ${enable ? 1 : 0}`); }
   getAudioDevices() { this.sendCommand('endpoints'); }
   getAudioDevicesAsync(timeoutMs = 1500) {

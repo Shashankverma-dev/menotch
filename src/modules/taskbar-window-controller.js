@@ -106,7 +106,7 @@ class TaskbarWindowController {
     const baseH = Math.max(36, Math.min(72, Math.round(Number.isFinite(rawH) && rawH > 0 ? rawH : DEFAULT_BAR_HEIGHT)));
     const styleStr = String(tbCfg?.style || tbCfg?.look || 'dock').toLowerCase();
     const isFull = (styleStr === 'full' || styleStr === 'edge-to-edge') && !opts?.nativeFallbackOverlay;
-    const outerPad = isFull ? 8 : 16;
+    const outerPad = isFull ? 4 : 8;
     return Math.min(MAX_BAR_WINDOW_HEIGHT, baseH + outerPad);
   }
 
@@ -233,19 +233,15 @@ class TaskbarWindowController {
         }
       } catch (_) {}
     }
-    return {
-      x: base.x,
-      y: Math.max(Math.round(display.bounds.y), Math.min(Math.round(display.bounds.y + display.bounds.height - barH), isTop ? Math.round(display.bounds.y) : Math.round(display.bounds.y + display.bounds.height - barH))),
-      width: base.width,
-      height: barH
-    };
+    return base;
   }
 
   computePopupBounds(display, barBounds, popupReq = {}) {
     if (!display || !display.bounds) return null;
     const db = display.bounds;
     const bb = barBounds || this.computeBarBounds(display, { position: popupReq?.position || 'bottom' });
-    const isTop = (popupReq?.position === 'top') || (bb ? (bb.y <= db.y + Math.round(db.height * 0.25)) : false);
+    const isTop = popupReq.position === 'top' || (popupReq.position !== 'bottom' &&
+      bb && bb.y <= db.y + Math.round(db.height * 0.25));
     const padX = 8;
     const gapY = Math.max(2, Math.min(20, Math.round(Number(popupReq?.gapY ?? 6))));
 

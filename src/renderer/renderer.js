@@ -726,6 +726,20 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
+    const isInternalTabSwitch = Boolean(isExpanded && (notchFsmState === 'EXPANDED' || (currentH > 80 && !notchContainer?.classList.contains('transition-active'))));
+    if (isInternalTabSwitch) {
+      notchContainer.style.setProperty('width', target.w + 'px', 'important');
+      notchContainer.style.setProperty('height', target.h + 'px', 'important');
+      lastMeasuredW = target.w;
+      lastMeasuredH = target.h;
+      setNotchFsmState('EXPANDED');
+      notchContainer.classList.remove('transition-active', 'is-opening', 'is-closing');
+      notchContainer.dataset.uiState = 'expanded';
+      updateNotchContour(false, target.w, target.h);
+      syncSettledGlassGeometry(true, target.w, target.h);
+      return;
+    }
+
     const fromExpanded = (currentH > 80 || notchContainer?.classList.contains('is-opening') || notchFsmState === 'EXPANDED' || notchFsmState === 'EXPANDING');
     const durationMs = isExpanded
       ? motion.expandMs
@@ -1181,15 +1195,16 @@ document.addEventListener('DOMContentLoaded', async () => {
         lastHandledMainEpoch = mainEpoch;
       }
       const nextExpanded = Boolean(expanded);
+      const wasExpandedState = Boolean(isExpanded);
       isExpanded = nextExpanded;
       if (nextExpanded) {
         // Yield any active transient notification cleanly when user expands the Notch
         if (currentNotchMode === 'notification') {
           if (toastTimer) {
-      clearTimeout(toastTimer);
-      toastTimer = null;
-    }
-    clearAllNotifTimers();
+            clearTimeout(toastTimer);
+            toastTimer = null;
+          }
+          clearAllNotifTimers();
           notchContainer.classList.remove('notif-seq-alert', 'notif-seq-reaction', 'notif-seq-transition', 'notif-seq-active', 'notif-seq-return', 'notif-stage-appear', 'notif-stage-expanded', 'mode-notification');
           currentNotchMode = getPersistentNotchMode();
           window.notch?.setNotificationState?.(false);
@@ -1197,23 +1212,25 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.body.classList.remove('app-idle');
         notchContainer.classList.remove('collapsed', 'is-closing');
         notchContainer.classList.add('expanded');
-        if (requestedTabFromIPC) {
-          switchTab(requestedTabFromIPC, null, true);
-        } else if (liveMediaState && (liveMediaState.playing || liveMediaState.title)) {
-          switchTab('tab-music', null, true);
-        } else {
-          switchTab(currentActiveTabId || 'tab-music', null, true);
+        if (!wasExpandedState) {
+          if (requestedTabFromIPC) {
+            switchTab(requestedTabFromIPC, null, true);
+          } else if (!currentActiveTabId && liveMediaState && (liveMediaState.playing || liveMediaState.title)) {
+            switchTab('tab-music', null, true);
+          } else {
+            switchTab(currentActiveTabId || ((liveMediaState && (liveMediaState.playing || liveMediaState.title)) ? 'tab-music' : 'tab-home'), null, true);
+          }
+          playHapticPop();
+          applyVisibilityState(true);
+          startContourTransition();
+          setTimeout(() => {
+            if (!isExpanded) return;
+            updateScreenTime();
+            renderWorldClocks();
+            if (typeof updateDeckArrows === 'function') updateDeckArrows();
+            if (typeof updateShelfArrows === 'function') updateShelfArrows();
+          }, 60);
         }
-        playHapticPop();
-        applyVisibilityState(true);
-        startContourTransition();
-        setTimeout(() => {
-          if (!isExpanded) return;
-          updateScreenTime();
-          renderWorldClocks();
-          if (typeof updateDeckArrows === 'function') updateDeckArrows();
-          if (typeof updateShelfArrows === 'function') updateShelfArrows();
-        }, 60);
       } else {
         notchContainer.classList.remove('expanded', 'is-opening');
         notchContainer.classList.add('collapsed');
@@ -2842,8 +2859,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       const curW = lastMeasuredW || (notchContainer ? notchContainer.offsetWidth : 0);
       const curH = lastMeasuredH || (notchContainer ? notchContainer.offsetHeight : 0);
       const targetBounds = typeof getNotchTargetBounds === 'function' ? getNotchTargetBounds() : null;
-      if (!targetBounds || Math.abs(curW - targetBounds.w) > 2 || Math.abs(curH - targetBounds.h) > 2) {
-        startContourTransition();
+      if (targetBounds && (Math.abs(curW - targetBounds.w) > 2 || Math.abs(curH - targetBounds.h) > 2)) {
+        if (notchFsmState === 'EXPANDED') {
+          notchContainer.style.setProperty('width', targetBounds.w + 'px', 'important');
+          notchContainer.style.setProperty('height', targetBounds.h + 'px', 'important');
+          lastMeasuredW = targetBounds.w;
+          lastMeasuredH = targetBounds.h;
+          updateNotchContour(false, targetBounds.w, targetBounds.h);
+        } else {
+          startContourTransition();
+        }
       }
     }
 

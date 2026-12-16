@@ -5862,18 +5862,16 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
 .tab-panel.active {
   display: flex;
   flex-direction: column;
-  animation: panelSlideIn 0.28s var(--ease-apple-spring);
+  animation: panelSlideIn 0.13s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 @keyframes panelSlideIn {
   from {
-    opacity: 0;
-    transform: translateY(4px);
+    opacity: 0.35;
   }
 
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -13020,14 +13018,10 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
 .notch-container.expanded.tab-tools-active:not(.transition-active),
 .notch-container.expanded.tab-drop-active:not(.transition-active),
 .notch-container.expanded.tab-audio-active:not(.transition-active),
-.notch-container.expanded.tab-home-active:not(.transition-active) {
-  width: 420px;
-  height: 215px;
-}
-
+.notch-container.expanded.tab-home-active:not(.transition-active),
 .notch-container.expanded.tab-system-active:not(.transition-active) {
   width: 420px;
-  height: 254px;
+  height: 250px;
 }
 
 /* Ensure NotchPixel Top Dock is the single universal navigation bar on ALL tabs */

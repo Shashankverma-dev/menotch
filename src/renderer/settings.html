@@ -687,8 +687,8 @@
              =================================================================== -->
         <section id="panel-taskbar" class="settings-panel">
           <div class="panel-header">
-            <h1 class="panel-title">Windows Taskbar Dock</h1>
-            <p class="panel-subtitle">Customizable floating dock, trending themes & zero-lag Windows taskbar replacement</p>
+            <h1 class="panel-title">Taskbar &amp; Dock</h1>
+            <p class="panel-subtitle">Choose a layout, then adjust its appearance and behavior on each display.</p>
           </div>
 
           <!-- Live Interactive Dock Preview -->
@@ -779,10 +779,11 @@
             </div>
           </div>
 
-          <!-- Master Enable & Placement Card -->
-          <div class="settings-section">
-            <h3 class="section-label">TASKBAR CONFIGURATION</h3>
-
+          <!-- =================================================================
+               1. GENERAL
+               ================================================================= -->
+          <div class="settings-section" id="tbSecGeneral">
+            <h3 class="section-label">GENERAL</h3>
             <div class="setting-card">
               <div class="setting-row">
                 <div class="setting-info">
@@ -797,13 +798,13 @@
 
               <div class="setting-row">
                 <div class="setting-info">
-                  <span class="setting-title">Windows Native Taskbar Action</span>
-                  <span class="setting-desc">How to handle the default Windows taskbar while MeNotch taskbar is active</span>
+                  <span class="setting-title">Windows taskbar</span>
+                  <span class="setting-desc">macOS mode requests Hide. Use Restore Now to return to Windows.</span>
                 </div>
                 <div class="setting-control" style="display:flex;align-items:center;gap:8px;">
                   <select id="selNativeTaskbarBehavior" class="setting-select">
-                    <option value="hide" selected>Hide native taskbar completely (Exclusive Single Taskbar)</option>
-                    <option value="auto-hide">Auto-hide native taskbar (Smooth &amp; Safe)</option>
+                    <option value="hide" selected>Hide Windows taskbar</option>
+                    <option value="auto-hide">Auto-hide at screen edge</option>
                     <option value="keep">Keep both taskbars active</option>
                   </select>
                   <button type="button" class="btn btn-secondary btn-sm" id="btnTbEmergencyRestore" title="Immediately restore default Windows taskbar & work area">Restore Now</button>
@@ -812,31 +813,41 @@
 
               <div class="setting-row">
                 <div class="setting-info">
-                  <span class="setting-title">Taskbar Position</span>
-                  <span class="setting-desc">Dock along the bottom or top screen edge</span>
+                  <span class="setting-title">Show on All Displays</span>
+                  <span class="setting-desc">Turn off to show MeNotch only on your primary display.</span>
                 </div>
-                <div class="segmented-control" id="segTaskbarPosition">
-                  <button class="seg-btn active" data-val="bottom">Bottom</button>
-                  <button class="seg-btn" data-val="top">Top</button>
-                </div>
+                <label class="toggle-pill-switch" title="Toggle Multi-Display Taskbar">
+                  <input type="checkbox" id="chkTbAllDisplays" checked>
+                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
+                </label>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="tbRowMultiDisplayFilter">
                 <div class="setting-info">
-                  <span class="setting-title">Taskbar Alignment</span>
-                  <span class="setting-desc">Center-aligned icons (Windows 11) or Left-aligned icons (Classic Windows)</span>
+                  <span class="setting-title">Multi-Display App Filtering</span>
+                  <span class="setting-desc">Which window icons to display on secondary monitor taskbars</span>
                 </div>
-                <div class="segmented-control" id="segTaskbarAlign">
-                  <button class="seg-btn active" data-val="center">Center</button>
-                  <button class="seg-btn" data-val="left">Left</button>
+                <div class="setting-control">
+                  <select id="selTbMultiDisplayFilter" class="setting-select">
+                    <option value="all" selected>All taskbars show all open windows</option>
+                    <option value="active-display">Main taskbar and taskbar where window is open</option>
+                  </select>
                 </div>
               </div>
+            </div>
+          </div>
 
+          <!-- =================================================================
+               2. LAYOUT
+               ================================================================= -->
+          <div class="settings-section" id="tbSecLayout">
+            <h3 class="section-label">LAYOUT</h3>
+            <div class="setting-card">
               <div class="setting-row tb-style-selector-row">
                 <div class="tb-style-header-bar">
                   <div class="setting-info">
                     <span class="setting-title">Taskbar Style</span>
-                    <span class="setting-desc">Four customizable Liquid Glass layouts — switches instantaneously</span>
+                    <span class="setting-desc">Four customizable Liquid Glass layouts — switches instantaneously without restart</span>
                   </div>
                   <div class="segmented-control" id="segTaskbarStyle">
                     <button class="seg-btn" data-val="islands">Islands</button>
@@ -891,9 +902,32 @@
                     </div>
                   </button>
                 </div>
+                <div class="tb-cap-note hidden" id="tbStyleCapNote"></div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="tbRowPosition">
+                <div class="setting-info">
+                  <span class="setting-title">Taskbar Position</span>
+                  <span class="setting-desc">Dock along the bottom or top screen edge</span>
+                </div>
+                <div class="segmented-control" id="segTaskbarPosition">
+                  <button class="seg-btn active" data-val="bottom">Bottom</button>
+                  <button class="seg-btn" data-val="top">Top</button>
+                </div>
+              </div>
+
+              <div class="setting-row" id="tbRowAlignment">
+                <div class="setting-info">
+                  <span class="setting-title">Taskbar Alignment</span>
+                  <span class="setting-desc">Center-aligned icons (Windows 11) or Left-aligned icons (Classic Windows)</span>
+                </div>
+                <div class="segmented-control" id="segTaskbarAlign">
+                  <button class="seg-btn active" data-val="center">Center</button>
+                  <button class="seg-btn" data-val="left">Left</button>
+                </div>
+              </div>
+
+              <div class="setting-row" id="tbRowDockSize">
                 <div class="setting-info">
                   <span class="setting-title">Dock Sizing</span>
                   <span class="setting-desc">Adjust height and icon scaling of the taskbar</span>
@@ -904,8 +938,16 @@
                   <button class="seg-btn" data-val="roomy">Roomy (56px)</button>
                 </div>
               </div>
+            </div>
+          </div>
 
-              <div class="setting-row">
+          <!-- =================================================================
+               3. BEHAVIOR
+               ================================================================= -->
+          <div class="settings-section" id="tbSecBehavior">
+            <h3 class="section-label">BEHAVIOR</h3>
+            <div class="setting-card">
+              <div class="setting-row" id="tbRowAutoHide">
                 <div class="setting-info">
                   <span class="setting-title">Automatically hide the taskbar</span>
                   <span class="setting-desc">Hide custom taskbar when cursor leaves; touch screen edge to reveal</span>
@@ -927,24 +969,24 @@
                 </label>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="tbRowWorkArea">
                 <div class="setting-info">
                   <span class="setting-title">Display Work Area Mode</span>
                   <span class="setting-desc">How maximized apps and windows interact with the desktop display area</span>
                 </div>
                 <div class="setting-control">
                   <select id="selTbWorkAreaMode" class="setting-select">
-                    <option value="full-screen" selected>Full-Screen Immersion (Apps fill 100% display, zero gaps)</option>
-                    <option value="reserved">Reserved Desktop Space (Apps stop cleanly above dock)</option>
+                    <option value="full-screen">Let apps fill the display</option>
+                    <option value="reserved" selected>Reserve space for the taskbar</option>
                     <option value="overlay">Floating Overlay (Default native work area)</option>
                   </select>
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="tbRowSensitivity">
                 <div class="setting-info">
                   <span class="setting-title">Reveal Edge Sensitivity</span>
-                  <span class="setting-desc">Touch depth along bottom screen edge required to reveal dock</span>
+                  <span class="setting-desc">Touch depth along screen edge required to reveal dock</span>
                 </div>
                 <div class="segmented-control" id="segTbSensitivity">
                   <button class="seg-btn" data-val="2">Compact (2px)</button>
@@ -953,7 +995,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="tbRowHideDelay">
                 <div class="setting-info">
                   <span class="setting-title">Auto-Hide Conceal Delay</span>
                   <span class="setting-desc">How quickly the dock retreats off-screen when cursor moves into apps</span>
@@ -962,30 +1004,6 @@
                   <button class="seg-btn" data-val="0">Instant (0ms)</button>
                   <button class="seg-btn active" data-val="400">Standard (400ms)</button>
                   <button class="seg-btn" data-val="800">Relaxed (800ms)</button>
-                </div>
-              </div>
-
-              <div class="setting-row">
-                <div class="setting-info">
-                  <span class="setting-title">Show on All Displays</span>
-                  <span class="setting-desc">Display custom taskbar dock across all connected monitors</span>
-                </div>
-                <label class="toggle-pill-switch" title="Toggle Multi-Display Taskbar">
-                  <input type="checkbox" id="chkTbAllDisplays" checked>
-                  <span class="toggle-track"><span class="toggle-thumb"></span></span>
-                </label>
-              </div>
-
-              <div class="setting-row">
-                <div class="setting-info">
-                  <span class="setting-title">Multi-Display App Filtering</span>
-                  <span class="setting-desc">Which window icons to display on secondary monitor taskbars</span>
-                </div>
-                <div class="setting-control">
-                  <select id="selTbMultiDisplayFilter" class="setting-select">
-                    <option value="all" selected>All taskbars show all open windows</option>
-                    <option value="active-display">Main taskbar and taskbar where window is open</option>
-                  </select>
                 </div>
               </div>
 
@@ -1002,19 +1020,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
-                <div class="setting-info">
-                  <span class="setting-title">Start Button Logo Style</span>
-                  <span class="setting-desc">Choose between authentic Windows 11 Fluent blue panes, monochrome, or squircle grid</span>
-                </div>
-                <div class="segmented-control" id="segTbStartIcon">
-                  <button class="seg-btn active" data-val="windows11">Win11 Blue</button>
-                  <button class="seg-btn" data-val="monochrome">Monochrome</button>
-                  <button class="seg-btn" data-val="minimal">Squircle</button>
-                </div>
-              </div>
-
-              <div class="setting-row">
+              <div class="setting-row" id="tbRowCombine">
                 <div class="setting-info">
                   <span class="setting-title">Combine Taskbar Buttons</span>
                   <span class="setting-desc">Group multiple open windows belonging to the same app</span>
@@ -1043,18 +1049,6 @@
 
               <div class="setting-row">
                 <div class="setting-info">
-                  <span class="setting-title">Preview Hover Delay</span>
-                  <span class="setting-desc">Wait time before opening live window thumbnail previews</span>
-                </div>
-                <div class="segmented-control" id="segTbPreviewDelay">
-                  <button class="seg-btn" data-val="100">Fast (100ms)</button>
-                  <button class="seg-btn active" data-val="150">Balanced (150ms)</button>
-                  <button class="seg-btn" data-val="300">Relaxed (300ms)</button>
-                </div>
-              </div>
-
-              <div class="setting-row">
-                <div class="setting-info">
                   <span class="setting-title">Hover Window Thumbnails</span>
                   <span class="setting-desc">Show live miniature window previews and minimize/maximize/close controls on hover</span>
                 </div>
@@ -1064,7 +1058,39 @@
                 </label>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="tbRowPreviewDelay">
+                <div class="setting-info">
+                  <span class="setting-title">Preview Hover Delay</span>
+                  <span class="setting-desc">Wait time before opening live window thumbnail previews</span>
+                </div>
+                <div class="segmented-control" id="segTbPreviewDelay">
+                  <button class="seg-btn" data-val="100">Fast (100ms)</button>
+                  <button class="seg-btn active" data-val="150">Balanced (150ms)</button>
+                  <button class="seg-btn" data-val="300">Relaxed (300ms)</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- =================================================================
+               4. APPEARANCE CONTROLS
+               ================================================================= -->
+          <div class="settings-section" id="tbSecAppearanceBasic">
+            <h3 class="section-label">APPEARANCE CONTROLS</h3>
+            <div class="setting-card">
+              <div class="setting-row" id="tbRowStartIcon">
+                <div class="setting-info">
+                  <span class="setting-title">Start Button Logo Style</span>
+                  <span class="setting-desc">Choose between authentic Windows 11 Fluent blue panes, monochrome, or squircle grid</span>
+                </div>
+                <div class="segmented-control" id="segTbStartIcon">
+                  <button class="seg-btn active" data-val="windows11">Win11 Blue</button>
+                  <button class="seg-btn" data-val="monochrome">Monochrome</button>
+                  <button class="seg-btn" data-val="minimal">Squircle</button>
+                </div>
+              </div>
+
+              <div class="setting-row" id="tbRowPromotedTray">
                 <div class="setting-info">
                   <span class="setting-title">Promoted System Tray Icons</span>
                   <span class="setting-desc">How many active tray icons stay visible directly next to the chevron</span>
@@ -1077,7 +1103,7 @@
                 </div>
               </div>
 
-              <div class="setting-row">
+              <div class="setting-row" id="tbRowShowDesktop">
                 <div class="setting-info">
                   <span class="setting-title">Show Desktop Edge Strip</span>
                   <span class="setting-desc">Display thin corner peek strip to minimize all windows</span>
@@ -1101,9 +1127,11 @@
             </div>
           </div>
 
-          <!-- Optional macOS Tahoe Desktop Customization Section -->
+          <!-- =================================================================
+               5. MAC DESKTOP
+               ================================================================= -->
           <div class="settings-section" id="sectionMacOsDockConfig">
-            <h3 class="section-label">MACOS TAHOE DESKTOP (OPTIONAL PRESET)</h3>
+            <h3 class="section-label">MAC DESKTOP</h3>
             <div class="setting-card">
               <div class="setting-row">
                 <div class="setting-info">
@@ -1614,9 +1642,11 @@
             </div>
           </div>
 
-          <!-- Dynamic Island Widgets on Taskbar -->
-          <div class="settings-section">
-            <h3 class="section-label">DYNAMIC ISLAND LIVE WIDGETS</h3>
+          <!-- =================================================================
+               6. ADVANCED — WIDGETS & SYSTEM CONTROLS
+               ================================================================= -->
+          <div class="settings-section" id="tbSecAdvanced">
+            <h3 class="section-label">ADVANCED — WIDGETS &amp; SYSTEM CONTROLS</h3>
 
             <div class="setting-card">
               <div class="setting-row">

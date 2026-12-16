@@ -464,6 +464,18 @@ function normalizeSettings(raw, currentBase = null) {
       // taskbar after an upgrade.
       const macPos = 'top';
       const macAlign = rawTb.macDockAlignment === 'left' ? 'left' : 'center';
+      // Mac owns the top edge. Keep Windows layout preferences across restarts
+      // and restore them when leaving Mac from any settings entry point.
+      const isMac = resolvedTbStyle === 'macos-tahoe-dock';
+      const previous = currentBase?.customTaskbar;
+      const wasMac = previous?.style === 'macos-tahoe-dock';
+      const saved = rawTb.windowsLayout || (wasMac ? previous.windowsLayout : previous);
+      const source = ((isMac || wasMac) && saved) || { ...baseTb, ...rawTb };
+      const windowsLayout = {
+        autoHide: source.autoHide === true,
+        nativeTaskbar: ['hide','keep','auto-hide'].includes(source.nativeTaskbar) ? source.nativeTaskbar : 'hide',
+        workAreaMode: ['reserved','overlay','full-screen'].includes(source.workAreaMode) ? source.workAreaMode : 'reserved'
+      };
       const macGlassMode = ['clear', 'tinted', 'adaptive', 'pearl'].includes(rawTb.macDockGlassMode) ? rawTb.macDockGlassMode : 'adaptive';
       return {
         ...baseTb,
@@ -510,15 +522,11 @@ function normalizeSettings(raw, currentBase = null) {
             }
           };
         })(),
-        nativeTaskbar: resolvedTbStyle === 'macos-tahoe-dock'
-          ? 'hide'
-          : (['hide', 'auto-hide', 'keep'].includes(rawTb.nativeTaskbar) ? rawTb.nativeTaskbar : (baseTb.nativeTaskbar || 'hide')),
-        // A Tahoe top menu bar must always reserve its thin top edge; allowing
-        // full-screen/overlay here lets normal application title bars render
-        // underneath it.
-        workAreaMode: resolvedTbStyle === 'macos-tahoe-dock'
-          ? 'reserved'
-          : (['reserved', 'full-screen', 'overlay'].includes(rawTb.workAreaMode) ? rawTb.workAreaMode : (baseTb.workAreaMode || 'reserved')),
+        windowsLayout,
+        searchMode: (rawTb.searchMode ?? baseTb.searchMode) === 'native' ? 'native' : 'integrated',
+        autoHide: isMac ? false : windowsLayout.autoHide,
+        nativeTaskbar: isMac ? 'hide' : windowsLayout.nativeTaskbar,
+        workAreaMode: isMac ? 'reserved' : windowsLayout.workAreaMode,
         barHeight: clamp(rawTb.barHeight ?? baseTb.barHeight ?? 48, 38, 64),
         barWidth: rawTb.barWidth > 0 ? clamp(rawTb.barWidth, 520, 1800) : 0,
         iconSize: iconSz,

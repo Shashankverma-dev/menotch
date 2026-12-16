@@ -163,12 +163,13 @@ class GlassBackend {
 
     const rec = this._getOrCreateState(hwnd);
     const caps = this.probeCapabilities(tbCfg);
-    // Win32/Chromium clamps frameless 32-DIP bar BrowserWindows to 64px physical height and SWCA
-    // AccentState=4 ignores SetWindowRgn on DirectComposition HWNDs, painting an extra ~30px dark slab
-    // over Chrome tabs. Keep native SWCA strictly for >=64px popup surfaces; role='bar' renders 32-DIP
-    // optical glass inside its exact Chromium viewport + SetWindowRgn hit-test clip.
-    const shouldEnable = Boolean(caps.nativeAcrylicAvailable && role === 'popup');
-    const cp = caps.supportsDwmRoundCorners ? 2 : 0;
+    // Win32/Chromium DWM frames rounded 12px-24px transparent popups with an 8px corner radius
+    // under SWCA AccentState=4, leaving dark rectangular slabs at the four corners. Render both
+    // optical bar/dock surfaces and rounded popups via Chromium transparent alpha + optical glass
+    // unless MENOTCH_NATIVE_ACRYLIC=1 explicitly opts in.
+    const nativePopupOptIn = process.env.MENOTCH_NATIVE_ACRYLIC === '1';
+    const shouldEnable = Boolean(nativePopupOptIn && caps.nativeAcrylicAvailable && role === 'popup');
+    const cp = shouldEnable && caps.supportsDwmRoundCorners ? 2 : 0;
     const hex = shouldEnable ? this.resolveAbgrTint(role, tbCfg, backdropTone) : '00000000';
     const desiredSig = shouldEnable ? `1|${cp}|${hex}` : 'off';
 
@@ -194,7 +195,7 @@ class GlassBackend {
 
     const executeOne = async (targetWin, targetHwnd, targetRole, targetCfg, targetTone) => {
       const c = this.probeCapabilities(targetCfg);
-      const enable = Boolean(c.nativeAcrylicAvailable && targetRole === 'popup');
+      const enable = Boolean(process.env.MENOTCH_NATIVE_ACRYLIC === '1' && c.nativeAcrylicAvailable && targetRole === 'popup');
 
       if (!enable) {
         rec.requestedSignature = 'off';

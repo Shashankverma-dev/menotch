@@ -271,6 +271,11 @@ contextBridge.exposeInMainWorld('taskbar', {
     ipcRenderer.on('taskbar:backdrop-tone-updated', handler);
     return () => ipcRenderer.removeListener('taskbar:backdrop-tone-updated', handler);
   },
+  onEyeGaze: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:eye-gaze', handler);
+    return () => ipcRenderer.removeListener('taskbar:eye-gaze', handler);
+  },
   onPowerResumed: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('system:power-resumed', handler);

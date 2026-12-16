@@ -21,7 +21,7 @@ try {
 // Standard Chromium switches for lean transparent desktop overlays (zero forced GC or unsafe flags)
 app.commandLine.appendSwitch('disable-extensions');
 app.commandLine.appendSwitch('disable-component-extensions-with-background-pages');
-app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess,SpareRendererForSitePerProcess,Translate,OptimizationHints,MediaRouter,InterestFeedContentSuggestions');
+app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess,SpareRendererForSitePerProcess,Translate,OptimizationHints,MediaRouter,InterestFeedContentSuggestions,CalculateNativeWinOcclusion');
 app.commandLine.appendSwitch('disk-cache-size', '16777216');
 app.commandLine.appendSwitch('disable-breakpad');
 app.commandLine.appendSwitch('disable-component-update');
@@ -485,9 +485,8 @@ let macNotchHoverAnchorOpened = false;
 function getTargetDisplay() {
   const displays = screen.getAllDisplays();
   const primary = screen.getPrimaryDisplay();
-  if (isMacStyleDesktopActive() && macNotchOverrideDisplayId != null) {
-    const macMatch = displays.find(d => String(d.id) === String(macNotchOverrideDisplayId));
-    if (macMatch) return macMatch;
+  if (isMacStyleDesktopActive()) {
+    return primary;
   }
   const pref = appSettings.display || 'primary';
 
@@ -536,7 +535,8 @@ function getBounds(expanded = isExpanded) {
     const targetDisplay = getTargetDisplay();
     if (targetDisplay && targetDisplay.bounds && targetDisplay.bounds.width > 0) {
       const x = Math.round(targetDisplay.bounds.x + (targetDisplay.bounds.width - w) / 2);
-      const yOffset = (isMacStyleDesktopActive() && expanded) ? 34 : 0;
+      const yOffset = (isMacStyleDesktopActive() && expanded)
+        ? (taskbarManager?.getWorkAreaReserveHeight(appSettings.customTaskbar) ?? 36) : 0;
       const y = targetDisplay.bounds.y + yOffset;
       return { x, y, width: w, height: h };
     }
@@ -732,6 +732,7 @@ function createWindow() {
     height: bounds.height,
     frame: false,
     transparent: true,
+    roundedCorners: false,
     backgroundColor: '#00000000',
     alwaysOnTop: true,
     resizable: false,
@@ -851,7 +852,7 @@ function createWindow() {
     }
     // Only collapse on blur when window genuinely held focus while expanded, past initial settle grace, and cursor is outside
     if (!isExpanded || !wasFocusedWhileExpanded) return;
-    if (Date.now() - Math.max(lastExpandedAt, lastFocusedWhileExpandedAt) < 600) return;
+    if (Date.now() - Math.max(lastExpandedAt, lastFocusedWhileExpandedAt, lastTabSwitchAt) < 750) return;
     try {
       const cursor = screen.getCursorScreenPoint();
       const b = cachedWindowBounds || mainWindow.getBounds();
@@ -862,7 +863,9 @@ function createWindow() {
       const expRight = expLeft + expW + pad;
       const wx = cursor.x - b.x;
       const wy = cursor.y - b.y;
-      const cursorInsideExpanded = (wx >= expLeft && wx <= expRight && wy >= -12 && wy <= (expH + pad));
+      const topPad = isMacStyleDesktopActive() ? -42 : -12;
+      const botBound = Math.max(b.height, expH + pad);
+      const cursorInsideExpanded = (wx >= expLeft && wx <= expRight && wy >= topPad && wy <= botBound);
       if (cursorInsideExpanded) return;
     } catch (err) {
       console.warn('[MeNotch] always-on-top update failed:', err?.message || err);
@@ -923,6 +926,7 @@ function createWindow() {
   peekLeaveTimer = null;
   let restingLeaveTimer = null;
   let restingEnterTimer = null;
+  let lastTaskbarCursorSync = 0;
   let lastCursorX = -1;
   let lastCursorY = -1;
   let lastCursorDeltaSq = 0;
@@ -932,7 +936,7 @@ function createWindow() {
   currentIgnoreMouse = null;
 
   let cursorTimer = null;
-  let lastCursorMovedAt = Date.now();
+  let lastCursorMovedAt = 0;
   const scheduleNextCursorTick = (delay = 32) => {
     if (!mainWindow || mainWindow.isDestroyed()) return;
     cursorTimer = setTimeout(cursorTick, delay);
@@ -957,10 +961,11 @@ function createWindow() {
       const cursor = screen.getCursorScreenPoint();
       const hasMoved = (cursor.x !== lastCursorX || cursor.y !== lastCursorY);
       if (hasMoved) {
-        lastCursorMovedAt = Date.now();
-        const dx = lastCursorX >= 0 ? (cursor.x - lastCursorX) : 0;
-        const dy = lastCursorY >= 0 ? (cursor.y - lastCursorY) : 0;
+        nextDelay = isOnBatteryPower ? 32 : 20;
+        const dx = lastCursorMovedAt > 0 ? (cursor.x - lastCursorX) : 0;
+        const dy = lastCursorMovedAt > 0 ? (cursor.y - lastCursorY) : 0;
         lastCursorDeltaSq = dx * dx + dy * dy;
+        lastCursorMovedAt = Date.now();
         lastCursorX = cursor.x;
         lastCursorY = cursor.y;
       } else {
@@ -969,12 +974,14 @@ function createWindow() {
           nextDelay = isOnBatteryPower ? 96 : 64;
         }
       }
-      if (hasMoved && taskbarManager) {
+      if (taskbarManager && appSettings.customTaskbar?.enabled &&
+          (hasMoved || Date.now() - lastTaskbarCursorSync >= 400)) {
+        lastTaskbarCursorSync = Date.now();
         taskbarManager.onCursorPoint(cursor);
       }
       if (isMacStyleDesktopActive() && !isExpanded) {
         setWindowIgnoreMouse(true);
-        nextDelay = isOnBatteryPower ? 200 : 120;
+        if (!hasMoved && Date.now() - lastCursorMovedAt > 500) nextDelay = isOnBatteryPower ? 96 : 64;
         return;
       }
       if (notchFullscreen) return;
@@ -1066,7 +1073,9 @@ function createWindow() {
 
       // Fast path: if not expanded and cursor is far below the notch window, skip all hit tests
       if (!isExpanded && windowY > 480) {
-        nextDelay = hasMoved ? 100 : 320;
+        nextDelay = appSettings.customTaskbar?.enabled
+          ? (hasMoved ? (isOnBatteryPower ? 32 : 20) : 80)
+          : (hasMoved ? 100 : 320);
         if (hoverExpandTimer) {
           clearTimeout(hoverExpandTimer);
           hoverExpandTimer = null;
@@ -1366,9 +1375,9 @@ function createWindow() {
         const safetyBuffer = 12;
         const expLeft = (b.width - (expW + safetyBuffer)) / 2;
         const expRight = expLeft + expW + safetyBuffer;
-        const inOpenGrace = (Date.now() - lastExpandedAt) < 420;
-        const macTopBridge = isMacStyleDesktopActive() ? -38 : -6;
-        const isInsideExpanded = (windowX >= expLeft && windowX <= expRight && windowY >= macTopBridge && windowY <= (expH + safetyBuffer));
+        const inOpenGrace = (Date.now() - Math.max(lastExpandedAt, lastTabSwitchAt)) < 450;
+        const macTopBridge = isMacStyleDesktopActive() ? -42 : -6;
+        const isInsideExpanded = (windowX >= expLeft && windowX <= expRight && windowY >= macTopBridge && windowY <= Math.max(b.height, expH + safetyBuffer));
 
         if (isInsideExpanded) {
           // Preserve isExplicitExpand when opened by click/tray/hotkey so moving the cursor inside never causes unexpected auto-collapse
@@ -1424,6 +1433,7 @@ function trimAllProcessesMemory() {
 
 let isExplicitExpand = false;
 let lastExpandedAt = 0;
+let lastTabSwitchAt = 0;
 let wasFocusedWhileExpanded = false;
 let lastFocusedWhileExpandedAt = 0;
 let collapseBoundsTimer = null;
@@ -1445,15 +1455,20 @@ function expandWindow(isExplicit = true, opts = {}) {
     clearTimeout(hoverLeaveTimer);
     hoverLeaveTimer = null;
   }
-  isExplicitExpand = explicitFlag;
-  macNotchHoverAnchorOpened = Boolean(normalizedOpts.fromHover && !explicitFlag);
-  if (normalizedOpts.displayId !== undefined && normalizedOpts.displayId !== null) {
-    macNotchOverrideDisplayId = normalizedOpts.displayId;
-  }
-  lastExpandedAt = Date.now();
-  wasFocusedWhileExpanded = false;
-  lastFocusedWhileExpandedAt = 0;
+  const wasExplicitClick = isExplicitExpand && !macNotchHoverAnchorOpened;
   if (isExpanded && !isRetracting) {
+    if (normalizedOpts.toggleIfExplicit && explicitFlag && wasExplicitClick && !normalizedOpts.tab) {
+      collapseWindow(true);
+      return;
+    }
+    if (explicitFlag) {
+      isExplicitExpand = true;
+      macNotchHoverAnchorOpened = false;
+    }
+    if (normalizedOpts.displayId !== undefined && normalizedOpts.displayId !== null) {
+      macNotchOverrideDisplayId = normalizedOpts.displayId;
+    }
+    lastExpandedAt = Date.now();
     if (isMacStyleDesktopActive()) {
       cachedWindowBounds = getBounds(true);
       setMainBoundsIfChanged(cachedWindowBounds);
@@ -1462,9 +1477,18 @@ function expandWindow(isExplicit = true, opts = {}) {
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
       } catch {}
     }
+    setWindowIgnoreMouse(false);
     if (normalizedOpts.tab) sendToRenderer('notch:open-tab', normalizedOpts.tab);
     return;
   }
+  isExplicitExpand = explicitFlag;
+  macNotchHoverAnchorOpened = Boolean(normalizedOpts.fromHover && !explicitFlag);
+  if (normalizedOpts.displayId !== undefined && normalizedOpts.displayId !== null) {
+    macNotchOverrideDisplayId = normalizedOpts.displayId;
+  }
+  lastExpandedAt = Date.now();
+  wasFocusedWhileExpanded = false;
+  lastFocusedWhileExpandedAt = 0;
   const myEpoch = ++transitionEpoch;
   if (expandedLeaveIgnoreTimer) {
     clearTimeout(expandedLeaveIgnoreTimer);
@@ -1719,6 +1743,7 @@ function createTray() {
             click: (item) => {
               appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), enabled: item.checked };
               taskbarManager?.updateSettings(appSettings);
+              global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
             }
           },
@@ -1728,7 +1753,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'liquid-glass',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'liquid-glass', style: 'dock' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'liquid-glass' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -1739,7 +1764,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'floating-island',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'floating-island', style: 'dock' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'floating-island' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -1750,7 +1775,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'pastel-dock',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'pastel-dock', style: 'dock' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'pastel-dock' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -1761,7 +1786,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'menotch-dark',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'menotch-dark', style: 'dock' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'menotch-dark' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -1772,7 +1797,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'win11-bar',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'win11-bar', style: 'full' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'win11-bar' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -1784,7 +1809,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'cyber-status',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'cyber-status', style: 'full' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'cyber-status' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -1795,7 +1820,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'cupertino',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'cupertino', style: 'dock' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'cupertino' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -1806,7 +1831,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'fluent',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'fluent', style: 'dock' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'fluent' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -1817,7 +1842,7 @@ function createTray() {
             type: 'radio',
             checked: appSettings.customTaskbar?.theme === 'retrobar',
             click: () => {
-              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'retrobar', style: 'dock' };
+              appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), theme: 'retrobar' };
               taskbarManager?.updateSettings(appSettings);
               global.notifySettingsUpdated?.(appSettings);
               persistSettingsAsync();
@@ -2471,6 +2496,7 @@ app.whenReady().then(() => {
     displayChangeTimer = setTimeout(() => {
       displayChangeTimer = null;
       cachedWindowBounds = null;
+      macNotchOverrideDisplayId = null;
       positionWindow();
       widgetManager?.sync?.(appSettings);
       syncMainNotchSuppressionForMacMode();
@@ -2540,6 +2566,8 @@ app.whenReady().then(() => {
     sendToRenderer('notch:open-spotlight');
   });
   ipcMain.on('tab:switched', (_e, tabId) => {
+    lastTabSwitchAt = Date.now();
+    resourceManager?.touchActivity?.();
     systemMonitor?.setCurrentTab(tabId);
   });
   ipcMain.on('notch:set-ignore-mouse-events', (_e, ignore) => {
@@ -2554,10 +2582,11 @@ app.whenReady().then(() => {
     if (dims && typeof dims.w === 'number' && typeof dims.h === 'number') {
       const nextW = Math.max(200, Math.min(640, Math.round(dims.w)));
       const nextH = Math.max(40, Math.min(390, Math.round(dims.h)));
+      const isRecentTabSwitch = isExpanded && (Date.now() - lastTabSwitchAt) < 600;
       const changed = (nextW !== currentExpandedW || nextH !== currentExpandedH);
-      currentExpandedW = nextW;
-      currentExpandedH = nextH;
-      if (changed && isExpanded && mainWindow && !mainWindow.isDestroyed()) {
+      currentExpandedW = isRecentTabSwitch ? Math.max(currentExpandedW, nextW) : nextW;
+      currentExpandedH = isRecentTabSwitch ? Math.max(currentExpandedH, nextH) : nextH;
+      if (changed && isExpanded && !isRecentTabSwitch && mainWindow && !mainWindow.isDestroyed()) {
         cachedWindowBounds = getBounds(true);
         setMainBoundsIfChanged(cachedWindowBounds);
       }
@@ -2569,15 +2598,18 @@ app.whenReady().then(() => {
       finalizeCollapsedBounds(transitionEpoch);
     }
     if (geom && geom.settled && geom.w && geom.h && isExpanded && mainWindow && !mainWindow.isDestroyed()) {
+      const isRecentTabSwitch = (Date.now() - lastTabSwitchAt) < 600;
       const tightW = Math.max(360, Math.min(720, Math.round(Number(geom.w)) + 64));
       const tightH = Math.max(140, Math.min(390, Math.round(Number(geom.h)) + 12));
       currentExpandedW = Math.round(Number(geom.w));
       currentExpandedH = Math.round(Number(geom.h));
       const td = getTargetDisplay();
-      if (td && td.bounds) {
+      if (td && td.bounds && !isRecentTabSwitch) {
+        const yOffset = (isMacStyleDesktopActive() && isExpanded)
+          ? (taskbarManager?.getWorkAreaReserveHeight(appSettings.customTaskbar) ?? 36) : 0;
         const tightBounds = {
           x: Math.round(td.bounds.x + (td.bounds.width - tightW) / 2),
-          y: td.bounds.y,
+          y: td.bounds.y + yOffset,
           width: tightW,
           height: tightH
         };

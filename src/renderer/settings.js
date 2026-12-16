@@ -1311,7 +1311,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     currentSettings.customTaskbar.liquidGlass = { ...ensureTbLiquidGlass(), ...shared };
     document.body.dataset.theme = 'liquid-glass';
-    syncUi();
+    syncTaskbarStyleSelectionUI(currentSettings.customTaskbar.style);
     updatePreviewContour();
     updateTaskbarLivePreview();
     syncLiquidGlassStudiosUi();
@@ -1709,10 +1709,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           setTimeout(() => { btnTbEmergencyRestore.textContent = 'Restore Now'; }, 1800);
           return;
         }
-        if (selNativeTaskbarBehavior) selNativeTaskbarBehavior.value = 'keep';
+        if (chkCustomTaskbarActive) chkCustomTaskbarActive.checked = false;
         if (!currentSettings.customTaskbar) currentSettings.customTaskbar = {};
-        currentSettings.customTaskbar.nativeTaskbar = 'keep';
-        btnTbEmergencyRestore.textContent = 'Restored';
+        currentSettings.customTaskbar.enabled = false;
+        btnTbEmergencyRestore.textContent = 'Restore requested';
         setTimeout(() => { btnTbEmergencyRestore.textContent = 'Restore Now'; }, 1800);
       } catch (err) {
         console.warn('[MeNotch Settings] emergencyRestoreNativeTaskbar error:', err?.message || err);
@@ -1762,13 +1762,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     const tb = currentSettings.customTaskbar || {};
     const theme = tb.theme || 'floating-island';
     let style = (tb.style || 'dock').toLowerCase();
-    if (theme === 'win11-bar' || theme === 'cyber-status') style = 'full';
     const styleClass = style === 'islands'
       ? 'look-islands'
       : ((style === 'full' || style === 'edge-to-edge') ? 'look-full' : (style === 'macos-tahoe-dock' ? 'look-macos-tahoe-dock' : 'look-dock'));
+    const alignClass = tb.alignment === 'left' && style !== 'macos-tahoe-dock' ? ' align-left' : '';
+    const posClass = (tb.position === 'top' || style === 'macos-tahoe-dock') ? ' position-top' : '';
     const lgFinish = tb.liquidGlass?.finish || 'adaptive';
     const lgExtra = theme === 'liquid-glass' ? ` lg-${lgFinish}` : '';
-    prevDock.className = `tb-preview-dock theme-${theme} ${styleClass}${lgExtra}`;
+    prevDock.className = `tb-preview-dock theme-${theme} ${styleClass}${alignClass}${posClass}${lgExtra}`;
 
     if (prevMedia) prevMedia.style.display = tb.widgets?.media !== false ? 'flex' : 'none';
     if (prevTimer) prevTimer.style.display = tb.widgets?.stopwatch !== false ? 'flex' : 'none';
@@ -1912,6 +1913,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     chkTbHoverPreviews.addEventListener('change', (e) => {
       if (!currentSettings.customTaskbar) currentSettings.customTaskbar = {};
       currentSettings.customTaskbar.showHoverPreviews = e.target.checked;
+      syncTaskbarCapabilityVisibility();
       saveSettings();
     });
   }
@@ -2171,12 +2173,52 @@ document.addEventListener('DOMContentLoaded', async () => {
       chkMacDockEnabled.checked = (norm === 'macos-tahoe-dock');
     }
   }
+  const syncTaskbarCapabilityVisibility = (styleOverride = null) => {
+    const tb = currentSettings.customTaskbar || {};
+    const style = String(styleOverride || tb.style || 'dock').toLowerCase();
+    const isMac = style === 'macos-tahoe-dock';
+    if (selNativeTaskbarBehavior) {
+      selNativeTaskbarBehavior.disabled = isMac;
+      selNativeTaskbarBehavior.value = isMac ? 'hide' : (tb.nativeTaskbar || 'hide');
+    }
+    const allDisplays = tb.allDisplays !== false;
+    const autoHide = tb.autoHide !== false;
+    const hoverPreviews = tb.showHoverPreviews !== false;
+    const setHidden = (id, hide) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle('tb-setting-hidden', Boolean(hide));
+    };
+    setHidden('sectionMacOsDockConfig', !isMac);
+    setHidden('tbRowPosition', isMac);
+    setHidden('tbRowAlignment', isMac);
+    setHidden('tbRowDockSize', isMac);
+    setHidden('tbRowWorkArea', isMac);
+    setHidden('tbRowStartIcon', isMac);
+    setHidden('tbRowAutoHide', isMac);
+    setHidden('tbRowMultiDisplayFilter', !allDisplays);
+    setHidden('tbRowSensitivity', isMac || !autoHide);
+    setHidden('tbRowHideDelay', isMac || !autoHide);
+    setHidden('tbRowPreviewDelay', !hoverPreviews);
+    const capNote = document.getElementById('tbStyleCapNote');
+    if (capNote) {
+      if (isMac) {
+        capNote.textContent = 'Mac mode uses a top menu bar and a floating Dock. Change Dock size and appearance under Mac Desktop. Your Windows layout is saved.';
+        capNote.classList.remove('hidden');
+      } else {
+        capNote.textContent = '';
+        capNote.classList.add('hidden');
+      }
+    }
+  };
+
   const applyTaskbarStyleChoice = (val) => {
     const norm = (val === 'islands' || val === 'full' || val === 'macos-tahoe-dock') ? val : 'dock';
     if (!currentSettings.customTaskbar) currentSettings.customTaskbar = {};
     if (norm === 'macos-tahoe-dock') {
       const curStyle = String(currentSettings.customTaskbar.style || 'dock').toLowerCase();
       if (curStyle !== 'macos-tahoe-dock') {
+        const tb = currentSettings.customTaskbar;
+        tb.windowsLayout = { autoHide: tb.autoHide === true, nativeTaskbar: tb.nativeTaskbar || 'hide', workAreaMode: tb.workAreaMode || 'reserved' };
         currentSettings.customTaskbar.macDockPreviousStyle = (curStyle === 'islands' || curStyle === 'full') ? curStyle : 'dock';
       }
       currentSettings.customTaskbar.macDockEnabled = true;
@@ -2185,12 +2227,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       currentSettings.customTaskbar.autoHide = false;
       currentSettings.customTaskbar.workAreaMode = 'reserved';
     } else {
+      const tb = currentSettings.customTaskbar;
+      if (tb.style === 'macos-tahoe-dock' && tb.windowsLayout) {
+        tb.autoHide = tb.windowsLayout.autoHide;
+        tb.nativeTaskbar = tb.windowsLayout.nativeTaskbar;
+        tb.workAreaMode = tb.windowsLayout.workAreaMode;
+      }
       currentSettings.customTaskbar.macDockEnabled = false;
       currentSettings.customTaskbar.macDockPreviousStyle = norm;
     }
-    syncTaskbarStyleSelectionUI(norm);
     currentSettings.customTaskbar.style = norm;
-    saveSettings();
+    if (chkTbAutoHide) chkTbAutoHide.checked = currentSettings.customTaskbar.autoHide === true;
+    if (selTbWorkAreaMode) selTbWorkAreaMode.value = currentSettings.customTaskbar.workAreaMode || 'reserved';
+    syncTaskbarStyleSelectionUI(norm);
+    syncTaskbarCapabilityVisibility(norm);
+    saveSettings(true);
     updateTaskbarLivePreview();
     syncLiquidGlassStudiosUi();
   };
@@ -2212,10 +2263,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       card.classList.add('active');
       if (!currentSettings.customTaskbar) currentSettings.customTaskbar = {};
       currentSettings.customTaskbar.theme = card.dataset.tbtheme;
-      if (card.dataset.tbstyle) {
-        currentSettings.customTaskbar.style = card.dataset.tbstyle;
-        syncTaskbarStyleSelectionUI(card.dataset.tbstyle);
-      }
+      // Color selection must not silently switch the window layout.
       saveSettings();
       updateTaskbarLivePreview();
     syncLiquidGlassStudiosUi();
@@ -2410,6 +2458,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     chkTbAutoHide.addEventListener('change', (e) => {
       if (!currentSettings.customTaskbar) currentSettings.customTaskbar = {};
       currentSettings.customTaskbar.autoHide = e.target.checked;
+      syncTaskbarCapabilityVisibility();
       saveSettings();
     });
   }
@@ -2428,6 +2477,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     chkTbAllDisplays.addEventListener('change', (e) => {
       if (!currentSettings.customTaskbar) currentSettings.customTaskbar = {};
       currentSettings.customTaskbar.allDisplays = e.target.checked;
+      syncTaskbarCapabilityVisibility();
       saveSettings();
     });
   }
@@ -4577,6 +4627,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     updateTaskbarLivePreview();
     syncLiquidGlassStudiosUi();
+    syncTaskbarCapabilityVisibility();
 
     applyPetAppearanceToUI();
     updateMessageMockAndInputs();
