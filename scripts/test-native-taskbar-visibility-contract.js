@@ -65,7 +65,7 @@ assert.match(schema, /workAreaMode: resolvedTbStyle === 'macos-tahoe-dock'\s*\? 
   'the Tahoe preset must persist a reserved work area');
 assert.match(windowController, /if \(this\.isMacTahoeDock\(tbCfg\)\) \{\s*return 'top';/,
   'native placement must force the Tahoe preset to the top edge');
-assert.match(windowController, /if \(this\.isMacTahoeDock\(tbCfg\)\) \{\s*\/\/ macOS Tahoe menu bar:[\s\S]{0,160}return 44;/,
+assert.match(windowController, /if \(this\.isMacTahoeDock\(tbCfg\)\) \{\s*return MAC_MENU_BAR_METRICS\.topInset \+ MAC_MENU_BAR_METRICS\.height \+ MAC_MENU_BAR_METRICS\.bottomClearance;/,
   'the Tahoe top bar must reserve only its slim menu edge');
 assert.doesNotMatch(taskbarHtml, /id="tbBtnNotch"/,
   'the Tahoe tray must not render the former round MeNotch orb');

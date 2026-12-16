@@ -39,20 +39,20 @@ function resolveNotchScrimBoost(resolved: LiquidGlassSurfaceConfig, role: 'taskb
   const autoDim = resolved.autoDimming !== false;
   const bt = resolved.backdropTone || 'dark';
   if (role === 'taskbar') {
-    if (isLight) return bt === 'light' ? 0.80 : (bt === 'busy' ? 0.78 : 0.70);
+    if (isLight) return bt === 'light' ? 0.68 : (bt === 'busy' ? 0.64 : 0.56);
     if (bt === 'light') {
-      if (resolved.finish === 'clear') return autoDim ? 0.48 : 0.30;
-      if (resolved.finish === 'tinted') return 0.64;
-      return autoDim ? 0.62 : 0.42;
+      if (resolved.finish === 'clear') return autoDim ? 0.36 : 0.24;
+      if (resolved.finish === 'tinted') return 0.52;
+      return autoDim ? 0.46 : 0.34;
     }
     if (bt === 'busy') {
-      if (resolved.finish === 'clear') return autoDim ? 0.42 : 0.26;
-      if (resolved.finish === 'tinted') return 0.58;
-      return autoDim ? 0.56 : 0.38;
+      if (resolved.finish === 'clear') return autoDim ? 0.34 : 0.22;
+      if (resolved.finish === 'tinted') return 0.48;
+      return autoDim ? 0.44 : 0.32;
     }
-    if (resolved.finish === 'clear') return autoDim ? 0.24 : 0.16;
-    if (resolved.finish === 'tinted') return 0.42;
-    return autoDim ? 0.36 : 0.26;
+    if (resolved.finish === 'clear') return autoDim ? 0.20 : 0.14;
+    if (resolved.finish === 'tinted') return 0.36;
+    return autoDim ? 0.30 : 0.22;
   }
   if (role === 'popup') {
     if (isLight) return bt === 'light' ? 0.92 : 0.88;
@@ -98,25 +98,25 @@ function resolveNotchScrimBoost(resolved: LiquidGlassSurfaceConfig, role: 'taskb
 function resolveTintTuple(resolved: LiquidGlassSurfaceConfig, role: 'taskbar' | 'notch' | 'popup'): [number, number, number, number] {
   const isLight = resolved.overLight || resolved.finish === 'pearl';
   // Balanced translucent optical glass floor: clear enough for background colors, readable over bright white
-  const darkFloor = role === 'popup' ? 0.56 : 0.24;
+  const darkFloor = role === 'popup' ? 0.48 : 0.18;
   const rgb = resolved.tintColor ? parseHexToTuple(resolved.tintColor) : null;
   if (rgb) {
-    return [rgb[0], rgb[1], rgb[2], Math.min(0.86, Math.max(darkFloor, resolved.tintOpacity))];
+    return [rgb[0], rgb[1], rgb[2], Math.min(role === 'taskbar' ? 0.58 : 0.84, Math.max(darkFloor, resolved.tintOpacity))];
   }
   if (isLight) {
-    return [0.97, 0.98, 1.0, Math.min(0.88, Math.max(role === 'notch' ? 0.72 : 0.48, resolved.tintOpacity))];
+    return [0.97, 0.98, 1.0, Math.min(0.84, Math.max(role === 'notch' ? 0.72 : 0.44, resolved.tintOpacity))];
   }
   if (resolved.finish === 'tinted') {
     return role === 'notch'
-      ? [0.05, 0.08, 0.14, Math.min(0.84, Math.max(darkFloor, resolved.tintOpacity))]
-      : [0.06, 0.13, 0.25, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))];
+      ? [0.05, 0.08, 0.14, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))]
+      : [0.06, 0.13, 0.25, Math.min(0.60, Math.max(darkFloor, resolved.tintOpacity))];
   }
   if (resolved.finish === 'clear') {
-    return [0.04, 0.06, 0.10, Math.min(0.72, Math.max(0.12, resolved.tintOpacity))];
+    return [0.04, 0.06, 0.10, Math.min(0.46, Math.max(0.10, resolved.tintOpacity))];
   }
   return role === 'notch'
-    ? [0.04, 0.055, 0.09, Math.min(0.84, Math.max(darkFloor, resolved.tintOpacity))]
-    : [0.06, 0.08, 0.13, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))];
+    ? [0.04, 0.055, 0.09, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))]
+    : [0.06, 0.09, 0.16, Math.min(0.56, Math.max(darkFloor, resolved.tintOpacity))];
 }
 
 function tupleToRgba(t: [number, number, number, number], alphaScale = 1): string {

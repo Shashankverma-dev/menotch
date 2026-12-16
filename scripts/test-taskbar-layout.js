@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const Module = require('node:module');
 const displays = [[0,0,1920,1080,1],[-1536,0,1536,864,1.25],[0,-960,1080,960,1.5]]
   .map(([x,y,width,height,scaleFactor],id) => ({ id: id+1, bounds:{x,y,width,height},
-    scaleFactor, workArea:{x,y:y+44,width,height:height-44} }));
+    scaleFactor, workArea:{x,y:y+36,width,height:height-36} }));
 const screen = { getAllDisplays:()=>displays, getPrimaryDisplay:()=>displays[0] };
 const load = Module._load;
 Module._load = function(id,...args) {
@@ -24,7 +24,8 @@ const m = Object.assign(Object.create(Manager.prototype),{
 });
 for(const d of displays) {
   const bar=c.computeBarBounds(d,cfg,{avoidNativeWorkArea:true});
-  assert.equal(bar.y,d.bounds.y);
+  assert.equal(bar.y,d.bounds.y+2);
+  assert.equal(bar.height,32);
   let current={...bar,y:d.workArea.y};
   const win={isDestroyed:()=>false,getNativeWindowHandle:()=>Buffer.alloc(8),getBounds:()=>current,setBounds:r=>{current=r}};
   c.commitBounds(d.id,win,bar,d);
@@ -54,8 +55,8 @@ m.mediaController={async syncAppBarsAsync(specs){
   assert.equal((await first).ok,true);
   assert.equal(requests.length,1);
   assert.deepEqual(requests[0].map(s=>s.edge),[1,1,1]);
-  assert.equal(requests[0][1].bottom,55);
-  assert.equal(requests[0][2].bottom,-1374);
+  assert.equal(requests[0][1].bottom,45);
+  assert.equal(requests[0][2].bottom,-1386);
   const visible=[true,true,true];
   Object.assign(m,{macDockPeek:new Set(),macDockCovered:new Set(),lastFullscreenByDisplay:new Map(),
     openPopupDisplays:new Set(),macDockWindows:new Map(displays.map((d,i)=>[d.id,{

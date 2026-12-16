@@ -13,6 +13,12 @@
   if (document.body) {
     document.body.classList.add(IS_POPUP_ROLE ? 'role-popup' : (IS_MAC_DOCK_ROLE ? 'role-mac-dock' : 'role-bar'));
   }
+  const MAX_OPTIONAL_MAGNIFICATION = 1.12;
+  const MAC_CONTROL_CENTER_WIDTH = 372;
+  function getQsTargetWidth() {
+    return document.body?.classList.contains('mac-desktop-enabled') ? MAC_CONTROL_CENTER_WIDTH : 376;
+  }
+
   let barRemotePopupState = { open: false, kind: '', ownerKey: '' };
   let barRemotePopupHovered = false;
   let suppressRemoteCloseDepth = 0;
@@ -724,7 +730,7 @@
     if (IS_POPUP_ROLE && quickSettingsFlyout && !quickSettingsFlyout.classList.contains('hidden')) {
       popupResizeCount = 0;
       lastPopupFitSig = '';
-      schedulePopupResize(quickSettingsFlyout, 376);
+      schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
     }
   }
 
@@ -1161,7 +1167,7 @@
 
   function applyMacDockMagnificationFrame() {
     macMagRaf = null;
-    if (isWindowSuspended || !isMacTahoeDock() || activeSettings?.macDockMagnificationEnabled === false || activeSettings?.macDockPerformanceMode || isAnyPopupOpen()) {
+    if (isWindowSuspended || !isMacTahoeDock() || activeSettings?.macDockMagnificationEnabled !== true || activeSettings?.macDockPerformanceMode || isAnyPopupOpen()) {
       clearMacDockMagnification();
       return;
     }
@@ -1176,19 +1182,11 @@
     const rootCluster = document.getElementById('tbDockMainCluster');
     if (!rootCluster) return;
 
-    const iconPx = Math.max(28, Math.min(64, Number(activeSettings?.macDockIconSize) || 44));
-    let maxScale = Math.max(1.0, Math.min(1.75, Number(activeSettings?.macDockMagnificationScale) || 1.42));
+    const iconPx = Math.max(28, Math.min(64, Number(activeSettings?.macDockIconSize) || 42));
+    const maxScale = Math.max(1.0, Math.min(MAX_OPTIONAL_MAGNIFICATION, Number(activeSettings?.macDockMagnificationScale) || MAX_OPTIONAL_MAGNIFICATION));
     const radius = Math.max(60, Math.min(240, Number(activeSettings?.macDockMagnificationRadius) || 125));
     const items = Array.from(rootCluster.querySelectorAll('#tbPinnedApps .tb-app-btn:not(.is-overflowed), #tbRecentApps .tb-app-btn, #tbBtnTrash:not(.hidden), #tbIslandStart .tb-item:not(.hidden)'));
     if (items.length === 0) return;
-
-    // Clamp max magnification softly if dock width approaches display bounds
-    const clusterRect = rootCluster.getBoundingClientRect();
-    const trayRect = islandTray ? islandTray.getBoundingClientRect() : null;
-    const maxAvail = Math.max(200, (window.innerWidth - 36) - (trayRect && trayRect.width > 10 ? trayRect.width + 24 : 0));
-    if (clusterRect.width >= maxAvail * 0.88) {
-      maxScale = Math.min(maxScale, 1.18);
-    }
 
     const isTop = getEffectiveTaskbarPosition() === 'top';
     const liftDir = isTop ? 1 : -1;
@@ -1202,22 +1200,17 @@
       if (dist < radius) {
         const k = 0.5 * (1 + Math.cos(Math.PI * (dist / radius)));
         const s = 1 + (maxScale - 1) * k;
-        const liftPx = liftDir * Math.round((s - 1) * iconPx * 0.42);
-        const spreadPx = Math.round((s - 1) * iconPx * 0.24);
+        const liftPx = liftDir * Math.round((s - 1) * iconPx * 0.28);
         el.style.setProperty('--mac-scale', s.toFixed(3));
         el.style.setProperty('--mac-lift', `${liftPx}px`);
-        el.style.setProperty('--mac-spread', `${spreadPx}px`);
-        if (s > 1.02) anyZoomed = true;
+        if (s > 1.01) anyZoomed = true;
       } else {
         el.style.setProperty('--mac-scale', '1');
         el.style.setProperty('--mac-lift', '0px');
-        el.style.setProperty('--mac-spread', '0px');
       }
     }
-    const prevActive = macMagActive;
     macMagActive = anyZoomed;
     rootCluster.classList.toggle('is-magnifying', anyZoomed);
-    if (prevActive !== anyZoomed) scheduleReportDockGeometry();
   }
 
   function updateTrashUi(info) {
@@ -1381,7 +1374,8 @@
   }
 
   function renderAppStrip(forceRender = false) {
-    if (!pinnedAppsEl) return;
+    if (!pinnedAppsEl || IS_POPUP_ROLE) return;
+    if (WINDOW_ROLE === 'bar' && document.body?.classList?.contains('mac-desktop-enabled')) return;
 
     const showPinned = activeSettings?.showPinnedApps !== false;
     const showRunning = activeSettings?.showRunningApps !== false;
@@ -1846,25 +1840,35 @@
 
   function schedulePopupResize(el, widthOverride = null) {
     if (!IS_POPUP_ROLE || !el || el.classList.contains('hidden')) return;
-    // A preview gets one size at open. Live thumbnails fit inside its cards.
-    if (el === hoverPreview || !popupCommand) return;
-    if (popupResizeCount >= 4) return;
+    // A preview gets one fixed size at open; ResizeObserver must never stretch it.
+    if (el === hoverPreview || !popupCommand || popupCommand.kind === 'hover-preview') return;
+    if (popupResizeCount >= 3) return;
     const command = popupCommand;
     if (popupFitTimer) cancelAnimationFrame(popupFitTimer);
     popupFitTimer = requestAnimationFrame(() => {
       popupFitTimer = null;
       if (command !== popupCommand || el.classList.contains('hidden')) return;
+      const bodyCS = getComputedStyle(document.body);
+      const bodyPadX = Math.round((parseFloat(bodyCS.paddingLeft) || 0) + (parseFloat(bodyCS.paddingRight) || 0));
+      const bodyPadY = Math.round((parseFloat(bodyCS.paddingTop) || 0) + (parseFloat(bodyCS.paddingBottom) || 0));
+      const prevH = el.style.height;
+      const prevMinH = el.style.minHeight;
+      el.style.height = 'auto';
+      el.style.minHeight = '0px';
       const innerQs = (el === quickSettingsFlyout) ? el.querySelector('.tb-qs-view:not(.hidden)') : null;
       const rawContentH = Math.max(
         el.scrollHeight || 0,
-        el.offsetHeight || 0,
-        innerQs ? ((innerQs.scrollHeight || 0) + 22) : 0
+        innerQs ? ((innerQs.scrollHeight || 0) + 26) : 0
       );
+      el.style.height = prevH;
+      el.style.minHeight = prevMinH;
+
       const isTooltip = Boolean(command?.asTooltip || el === tooltipEl);
-      const isNativeMac = Boolean(document.body?.dataset?.nativeAcrylic === 'on' && document.body?.classList?.contains('mac-desktop-enabled'));
-      const padMargin = isTooltip ? 0 : (isNativeMac ? 4 : 12);
-      const measuredW = widthOverride ? Math.round(widthOverride + padMargin) : command.width;
-      const measuredH = Math.max(isTooltip ? 28 : 44, Math.ceil(rawContentH + padMargin));
+      const measuredW = widthOverride ? Math.round(widthOverride + bodyPadX) : command.width;
+      const maxViewportH = Number(command?.displayBounds?.height) > 160
+        ? Math.max(120, Math.round(command.displayBounds.height - 64))
+        : 720;
+      const measuredH = Math.min(maxViewportH, Math.max(isTooltip ? 28 : 44, Math.ceil(rawContentH + bodyPadY)));
       const curW = Math.round(window.innerWidth || 0);
       const curH = Math.round(window.innerHeight || 0);
       if (curW > 0 && curH > 0 && Math.abs(measuredW - curW) <= 2 && Math.abs(measuredH - curH) <= 2) {
@@ -2019,12 +2023,6 @@
       }
     }
     if (rects.length > 0) {
-      if (isMacTahoe && macMagActive && tbDockMainClusterEl && rects[0]) {
-        const extraZoom = Math.min(48, Math.round((Number(activeSettings?.macDockIconSize) || 44) * ((Number(activeSettings?.macDockMagnificationScale) || 1.42) - 1)) + 10);
-        if (isTop) rects[0].bottom = Math.min(vh, rects[0].bottom + extraZoom);
-        else rects[0].top = Math.max(0, rects[0].top - extraZoom);
-        rects[0].height = Math.max(20, rects[0].bottom - rects[0].top);
-      }
       const sig = JSON.stringify(rects);
       if (sig === lastReportedRectsSig) return;
       lastReportedRectsSig = sig;
@@ -4045,12 +4043,16 @@
       if (macActControls) macActControls.classList.add('hidden');
       if (macActWave) macActWave.classList.add('hidden');
     } else {
-      // Clean idle integration: subtle center continuity without black cutout or dummy text
+      // Clean idle integration: subtle interactive center notch hover target without cutout or fake text
       macActivityBay.classList.remove('hidden');
       macActivityBay.classList.add('is-idle');
       if (macActTitle) macActTitle.textContent = '';
       if (macActSub) macActSub.textContent = '';
       if (macActArtImg) macActArtImg.classList.add('hidden');
+      if (macActArtFallback) {
+        macActArtFallback.classList.remove('hidden');
+        macActArtFallback.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M7.5 12a4.5 4.5 0 0 1 9 0"/><path d="M4.5 12a7.5 7.5 0 0 1 15 0" opacity="0.55"/></svg>';
+      }
       if (macActProgressWrap) macActProgressWrap.classList.add('hidden');
       if (macActControls) macActControls.classList.add('hidden');
       if (macActWave) macActWave.classList.add('hidden');
@@ -4369,7 +4371,7 @@
     }
     syncMacActivityBay();
     if (IS_POPUP_ROLE && quickSettingsFlyout && !quickSettingsFlyout.classList.contains('hidden')) {
-      schedulePopupResize(quickSettingsFlyout, document.body?.classList.contains('mac-desktop-enabled') ? 404 : 376);
+      schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
     }
   }
 
@@ -4766,7 +4768,7 @@
     }
     if (IS_POPUP_ROLE) {
       window.taskbar?.setFocusable?.(false);
-      schedulePopupResize(quickSettingsFlyout, 376);
+      schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
     }
   }
 
@@ -4793,7 +4795,7 @@
       qsWifiAuthConnect.textContent = 'Connect';
     }
     qsWifiAuthBox.classList.remove('hidden');
-    schedulePopupResize(quickSettingsFlyout, 376);
+    schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
     window.taskbar?.setFocusable?.(true)?.then?.(() => {
       setTimeout(() => qsWifiPassInput?.focus(), 30);
     }).catch?.((err) => { console.warn('[Taskbar UI] Wi-Fi auth setFocusable failed:', err?.message || err); });
@@ -4870,7 +4872,7 @@
     if (IS_POPUP_ROLE && quickSettingsFlyout && !quickSettingsFlyout.classList.contains('hidden')) {
       popupResizeCount = 0;
       lastPopupFitSig = '';
-      schedulePopupResize(quickSettingsFlyout, 376);
+      schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
     }
   }
 
@@ -5308,7 +5310,7 @@
     if (!quickSettingsFlyout) return;
     const target = anchorEl || btnVolume || tbWifiItem;
     const isMacCc = Boolean(document.body?.classList.contains('mac-desktop-enabled'));
-    const qsW = isMacCc ? 404 : 376;
+    const qsW = isMacCc ? MAC_CONTROL_CENTER_WIDTH : 376;
     if (!IS_POPUP_ROLE) {
       requestRemotePopup('quick-settings', target, {
         ownerKey: 'quick-settings',
@@ -6251,13 +6253,13 @@
 
     if (document.documentElement?.style) {
       if (isMacTahoe) {
-        const macIco = Math.max(28, Math.min(64, Number(cfg.macDockIconSize) || 44));
-        const macGap = Math.max(2, Math.min(18, Number(cfg.macDockIconSpacing ?? 6)));
+        const macIco = Math.max(28, Math.min(64, Number(cfg.macDockIconSize) || 42));
+        const macGap = Math.max(2, Math.min(18, Number(cfg.macDockIconSpacing ?? 12)));
         const macSpeed = Math.max(80, Math.min(360, Number(cfg.macDockAnimationSpeed) || 160));
         const macSpring = Math.max(0.2, Math.min(1.0, Number(cfg.macDockSpringStrength) || 0.65));
         const springOver = (1 + macSpring * 0.48).toFixed(2);
-        const dockRadius = Math.max(18, Math.min(28, Math.round(macIco * 0.48)));
-        const macH = Math.min(78, Math.max(48, macIco + 16));
+        const dockRadius = Math.max(18, Math.min(26, Math.round(macIco * 0.56)));
+        const macH = Math.min(76, Math.max(54, macIco + 26));
         const macOp = Math.max(0.35, Math.min(0.95, Number(cfg.macDockOpacity ?? 68) / 100));
         document.documentElement.style.setProperty('--mac-icon-size', `${macIco}px`);
         document.documentElement.style.setProperty('--mac-icon-gap', `${macGap}px`);
@@ -6424,21 +6426,36 @@
       (isMacTahoe || cfg?.theme === 'liquid-glass' || lgInput.enabled === true) && (isMacTahoe || lgInput.enabled !== false));
     if (!api) return;
 
+    const macMode = isMacTahoe ? (cfg?.macDockGlassMode || 'adaptive') : '';
+    const explicitFinish = isMacTahoe
+      ? (macMode === 'clear' ? 'clear' : (macMode === 'tinted' ? 'tinted' : (macMode === 'pearl' ? 'pearl' : 'adaptive')))
+      : String(cfg?.liquidGlass?.finish || 'adaptive');
+    if (document.body) {
+      document.body.dataset.liquidFinish = explicitFinish;
+    }
+
     let macOverride = {};
     if (isMacTahoe) {
-      const macMode = cfg?.macDockGlassMode || 'adaptive';
-      const macOp = Math.max(0.35, Math.min(0.95, Number(cfg?.macDockOpacity ?? 68) / 100));
+      const macOpRaw = Number(cfg?.macDockOpacity ?? 68) / 100;
       const macIco = Math.max(28, Math.min(64, Number(cfg?.macDockIconSize) || 44));
       const macRadius = Math.max(18, Math.min(28, Math.round(macIco * 0.48)));
       const macPerf = Boolean(cfg?.macDockPerformanceMode);
       const macFinish = macMode === 'clear'
         ? 'clear'
-        : (macMode === 'tinted' ? 'tinted' : (liveBackdropTone.tone === 'light' ? 'pearl' : 'adaptive'));
+        : (macMode === 'tinted' ? 'tinted' : (macMode === 'pearl' ? 'pearl' : 'adaptive'));
+      // Normalize opacity into translucent crystal glass range — never opaque white over bright wallpapers
+      const translucentOp = macMode === 'clear'
+        ? Math.max(0.10, Math.min(0.32, macOpRaw * 0.30))
+        : (macMode === 'tinted'
+          ? Math.max(0.24, Math.min(0.56, macOpRaw * 0.56))
+          : (macMode === 'pearl'
+            ? Math.max(0.40, Math.min(0.76, macOpRaw * 0.78))
+            : Math.max(0.18, Math.min(0.46, macOpRaw * 0.44))));
       macOverride = {
         finish: macFinish,
-        overLight: macMode === 'adaptive' && liveBackdropTone.tone === 'light',
+        overLight: macMode === 'pearl',
         tintColor: (macMode === 'tinted' && cfg?.macDockTintColor) ? cfg.macDockTintColor : (lgInput.tintColor || ''),
-        tintOpacity: macMode === 'clear' ? Math.max(0.10, macOp * 0.45) : macOp,
+        tintOpacity: translucentOp,
         cornerRadius: macRadius,
         performanceMode: Boolean(lgInput.performanceMode || macPerf),
         backdropSrc: IS_MAC_DOCK_ROLE ? (macDockWallpaperBackdrop?.dataUrl || '') : '',
@@ -6568,7 +6585,7 @@
       container.classList.toggle('has-rdev-glass', glassActive);
     }
     const barHVal = isMacTahoe
-      ? `${Math.min(78, Math.max(48, Math.max(28, Math.min(64, Number(cfg?.macDockIconSize) || 44)) + 16))}px`
+      ? `${Math.min(76, Math.max(54, Math.max(28, Math.min(64, Number(cfg?.macDockIconSize) || 42)) + 26))}px`
       : (cfg?.barHeight ? `${Math.max(38, Math.min(64, Number(cfg.barHeight)))}px` : '');
     if (tbDockMainClusterEl) {
       tbDockMainClusterEl.style.borderRadius = (isDock) ? `${cr}px` : '';
@@ -6852,13 +6869,13 @@
 
   if (IS_POPUP_ROLE && typeof ResizeObserver !== 'undefined') {
     const popupResizeMap = [
-      [quickSettingsFlyout, 376],
-      [qsMainView, 376],
-      [qsWifiView, 376],
-      [qsBtView, 376],
-      [qsAudioView, 376],
-      [qsVpnView, 376],
-      [qsA11yView, 376],
+      [quickSettingsFlyout, getQsTargetWidth()],
+      [qsMainView, getQsTargetWidth()],
+      [qsWifiView, getQsTargetWidth()],
+      [qsBtView, getQsTargetWidth()],
+      [qsAudioView, getQsTargetWidth()],
+      [qsVpnView, getQsTargetWidth()],
+      [qsA11yView, getQsTargetWidth()],
       [notifCalFlyout, 344],
       [macActivityFlyout, 356],
       [searchFlyout, 440],
@@ -6982,7 +6999,7 @@
           if (macNotchHoverState === 'OPEN_REQUESTED' || macNotchHoverState === 'OPENING' || macNotchHoverState === 'EXPANDING') {
             macNotchHoverState = 'EXPANDED';
           }
-        } else if (macNotchHoverState === 'EXPANDED' || macNotchHoverState === 'OPEN_REQUESTED' || macNotchHoverState === 'OPENING' || macNotchHoverState === 'CLOSE_PENDING') {
+        } else if (['EXPANDED', 'OPEN_REQUESTED', 'OPENING', 'COLLAPSE_PENDING', 'COLLAPSING'].includes(macNotchHoverState)) {
           macNotchHoverState = 'IDLE';
           macNotchOpenedByHover = false;
         }
@@ -7029,7 +7046,7 @@
     const dockMagHost = document.getElementById('tbDockMainCluster');
     if (dockMagHost) {
       dockMagHost.addEventListener('pointermove', (e) => {
-        if (!isMacTahoeDock() || activeSettings?.macDockMagnificationEnabled === false || activeSettings?.macDockPerformanceMode || isWindowSuspended) return;
+        if (!isMacTahoeDock() || activeSettings?.macDockMagnificationEnabled !== true || activeSettings?.macDockPerformanceMode || isWindowSuspended) return;
         macMagPointerClientX = e.clientX;
         if (!macMagRaf) {
           macMagRaf = requestAnimationFrame(applyMacDockMagnificationFrame);

@@ -404,6 +404,11 @@ namespace TwoCode {
     private static volatile bool _abRegistered = false;
     private static volatile bool _shellTaskbarRecreated = false;
     private static volatile bool _nativeTaskbarShown = false;
+    private static volatile bool _interactiveMoveActive = false;
+    private static volatile bool _interactiveMoveDirty = false;
+    private static IntPtr _interactiveMoveHwnd = IntPtr.Zero;
+    private static long _interactiveMoveStartedAtMs = 0;
+    private static string _interactiveMoveScreen = "";
     private static long _nativeShownCooldownTicks = 0;
     private static volatile bool _suppressNativePrimary = false;
     private static volatile bool _suppressNativeSecondary = false;
@@ -433,11 +438,18 @@ namespace TwoCode {
     private static AppBarResult[] _lastAppBarResults = new AppBarResult[0];
     private static readonly ManualResetEventSlim _abSyncDone = new ManualResetEventSlim(true);
     private static volatile bool _suppressSelfAppBarNotify = false;
-    private static long _suppressSelfAppBarUntilTicks = 0;
+    private static long _suppressSelfAppBarUntilMs = 0;
     private static IntPtr _fgHook = IntPtr.Zero;
     private static IntPtr _minHook = IntPtr.Zero;
+    private static IntPtr _moveSizeHook = IntPtr.Zero;
     private static IntPtr _objHook = IntPtr.Zero;
     private static IntPtr _cloakHook = IntPtr.Zero;
+
+    private static long NowMs() {
+      long freq = System.Diagnostics.Stopwatch.Frequency;
+      if (freq <= 0) freq = 10000000L;
+      return (System.Diagnostics.Stopwatch.GetTimestamp() * 1000L) / freq;
+    }
 
     private static IntPtr SlotWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) {
       if (_wmTaskbarCreated != 0 && msg == _wmTaskbarCreated) {
@@ -480,7 +492,7 @@ namespace TwoCode {
       }
       if (msg == 0x8010) { // WM_APP_PERMON_AB_NOTIFY
         int abCode = (int)wParam;
-        if (abCode == 1 && !_suppressSelfAppBarNotify && Environment.TickCount >= _suppressSelfAppBarUntilTicks) { // ABN_POSCHANGED
+        if (abCode == 1 && !_suppressSelfAppBarNotify && NowMs() >= _suppressSelfAppBarUntilMs) { // ABN_POSCHANGED
           _appBarDirty = true;
           lock (_wakeLock) {
             if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
@@ -521,10 +533,47 @@ namespace TwoCode {
       }
 
       // Ignore child widgets inside apps (only wake on root top-level HWNDs)
-      if (GetAncestor(hwnd, 2) != hwnd) return;
+      IntPtr root = GetAncestor(hwnd, 2);
+      if (root != hwnd) {
+        if (ev != 0x000A && ev != 0x000B) return;
+        if (root == IntPtr.Zero) return;
+        hwnd = root;
+      }
       uint pid = 0;
       GetWindowThreadProcessId(hwnd, out pid);
       if (ParentPid > 0 && pid == (uint)ParentPid) return;
+
+      if (ev == 0x000A) { // EVENT_SYSTEM_MOVESIZESTART
+        _interactiveMoveHwnd = hwnd;
+        _interactiveMoveStartedAtMs = NowMs();
+        _interactiveMoveScreen = GetScreenCoords(hwnd);
+        _interactiveMoveActive = true;
+        _interactiveMoveDirty = true;
+        lock (_wakeLock) {
+          if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) _wakeTcs.TrySetResult(true);
+        }
+        return;
+      }
+      if (ev == 0x000B) { // EVENT_SYSTEM_MOVESIZEEND
+        _interactiveMoveActive = false;
+        _interactiveMoveHwnd = IntPtr.Zero;
+        _interactiveMoveStartedAtMs = 0;
+        _interactiveMoveDirty = true;
+        _winEventDirty = true;
+        lock (_wakeLock) {
+          if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) _wakeTcs.TrySetResult(true);
+        }
+        return;
+      }
+      if (_interactiveMoveActive && hwnd == _interactiveMoveHwnd && (ev == 0x8001 || ev == 0x8003 || ev == 0x8017)) {
+        _interactiveMoveActive = false;
+        _interactiveMoveHwnd = IntPtr.Zero;
+        _interactiveMoveStartedAtMs = 0;
+        _interactiveMoveDirty = true;
+      }
+      // During active drag/move, do not churn window list on transient preview/Snap Assist objects
+      if (_interactiveMoveActive) return;
+
       _winEventDirty = true;
       lock (_wakeLock) {
         if (_coalesceTimer == null) {
@@ -667,6 +716,7 @@ namespace TwoCode {
           }
           _winEventProcRef = new WinEventDelegate(WinEventCallback);
           _fgHook = SetWinEventHook(0x0003, 0x0003, IntPtr.Zero, _winEventProcRef, 0, 0, 0x0002); // EVENT_SYSTEM_FOREGROUND
+          _moveSizeHook = SetWinEventHook(0x000A, 0x000B, IntPtr.Zero, _winEventProcRef, 0, 0, 0x0002); // MOVESIZESTART..END
           _minHook = SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, _winEventProcRef, 0, 0, 0x0002); // MINIMIZESTART..END
           _objHook = SetWinEventHook(0x8000, 0x8003, IntPtr.Zero, _winEventProcRef, 0, 0, 0x0002); // CREATE..HIDE only (excludes LOCATION/NAME/VALUE spam)
           _cloakHook = SetWinEventHook(0x8017, 0x8018, IntPtr.Zero, _winEventProcRef, 0, 0, 0x0002); // CLOAKED..UNCLOAKED
@@ -751,7 +801,7 @@ namespace TwoCode {
       IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
       if (hDef != IntPtr.Zero) { try { SetThreadDesktop(hDef); } catch {} }
       _suppressSelfAppBarNotify = true;
-      _suppressSelfAppBarUntilTicks = unchecked(Environment.TickCount + 1200L);
+      _suppressSelfAppBarUntilMs = NowMs() + 2200L;
       try {
         List<AppBarSlot> existingSlots;
         lock (_abLock) { existingSlots = new List<AppBarSlot>(_appBarSlots); }
@@ -1044,7 +1094,7 @@ namespace TwoCode {
         if (oldDpi != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(oldDpi); } catch {} }
         _appBarDirty = false;
         _suppressSelfAppBarNotify = false;
-        _suppressSelfAppBarUntilTicks = unchecked(Environment.TickCount + 900L);
+        _suppressSelfAppBarUntilMs = NowMs() + 1800L;
         _abSyncDone.Set();
       }
     }
@@ -1108,6 +1158,29 @@ namespace TwoCode {
       }, 600);
       reason = localReason;
       return ok;
+    }
+
+    public static bool IsInteractiveMoveActive() {
+      if (!_interactiveMoveActive) return false;
+      long ageMs = (_interactiveMoveStartedAtMs > 0) ? (NowMs() - _interactiveMoveStartedAtMs) : 0;
+      if (ageMs > 15000L || (_interactiveMoveHwnd != IntPtr.Zero && !IsWindow(_interactiveMoveHwnd))) {
+        _interactiveMoveActive = false;
+        _interactiveMoveHwnd = IntPtr.Zero;
+        _interactiveMoveStartedAtMs = 0;
+        _interactiveMoveDirty = true;
+        return false;
+      }
+      return true;
+    }
+
+    public static bool ConsumeInteractiveMoveDirty(out bool active, out string hwndStr, out string screenStr) {
+      IsInteractiveMoveActive();
+      active = _interactiveMoveActive;
+      hwndStr = (_interactiveMoveHwnd != IntPtr.Zero) ? _interactiveMoveHwnd.ToInt64().ToString() : "";
+      screenStr = _interactiveMoveScreen ?? "";
+      if (!_interactiveMoveDirty) return false;
+      _interactiveMoveDirty = false;
+      return true;
     }
 
     public static bool ConsumeWinEventDirty() {
@@ -2832,12 +2905,24 @@ namespace TwoCodeMon {
       }
     }
     public static bool Covers() {
+      if (TwoCode.Front.IsInteractiveMoveActive()) return false;
       IntPtr old = IntPtr.Zero;
       try { old = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
       try {
         IntPtr h = GetForegroundWindow(); if (h == IntPtr.Zero) return false;
+        if (!TwoCode.Front.IsWindowVisible(h)) return false;
+        int cloaked = 0;
+        try { TwoCode.Front.DwmGetWindowAttribute(h, 14, out cloaked, 4); } catch {}
+        if (cloaked != 0) return false;
+        uint pid = 0;
+        TwoCode.Front.GetWindowThreadProcessId(h, out pid);
+        if (TwoCode.Front.ParentPid > 0 && pid == (uint)TwoCode.Front.ParentPid) return false;
         var sb = new System.Text.StringBuilder(64); GetClassName(h, sb, 64); string c = sb.ToString();
-        if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd") return false;
+        if (c == "Progman" || c == "WorkerW" || c == "Shell_TrayWnd" || c == "Shell_SecondaryTrayWnd" ||
+            c == "EdgeUiInputTopWndClass" || c == "TopLevelWindowForOverflowXamlIsland" ||
+            c == "MultitaskingViewFrame" || c == "XamlExplorerHostWindow" || c == "SnapAssist") return false;
+        int exStyle = TwoCode.Front.GetWindowLong(h, -20);
+        if ((exStyle & 0x00000080) != 0 && (exStyle & 0x00040000) == 0) return false;
         INFO i = new INFO(); i.Size = Marshal.SizeOf(typeof(INFO));
         if (!GetMonitorInfo(MonitorFromWindow(h, 2), ref i)) return false;
         RECT r; if (!GetWindowRect(h, out r)) return false;
@@ -5335,6 +5420,7 @@ while ($true) {
           if ($null -ne $props.SystemUsesLightTheme) { $curSys = [int]$props.SystemUsesLightTheme }
         }
         $isDark = ($curApps -eq 0)
+        $isSysDark = ($curSys -eq 0)
         $dmOk = $true
         if ($parts[0] -eq 'dark_mode_set') {
           $req = $parts[1].ToLower().Trim()
@@ -5344,12 +5430,13 @@ while ($true) {
           Set-ItemProperty -LiteralPath $persKey -Name "AppsUseLightTheme" -Value $lightVal -Type DWord -ErrorAction Stop
           Set-ItemProperty -LiteralPath $persKey -Name "SystemUsesLightTheme" -Value $lightVal -Type DWord -ErrorAction Stop
           $isDark = $wantDark
+          $isSysDark = $wantDark
           try {
             $tmp = [IntPtr]::Zero
             [void][TwoCode.Front]::SendMessageTimeout([IntPtr]0xFFFF, 0x001A, [IntPtr]::Zero, [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni("ImmersiveColorSet"), 2, 120, [ref]$tmp)
           } catch {}
         }
-        $dmRes = @{ ok = $dmOk; dark = $isDark }
+        $dmRes = @{ ok = $dmOk; dark = $isDark; systemDark = $isSysDark }
         Say @{ dark_mode = $dmRes }
         Reply $script:curReqId $dmOk $dmRes ''
       } catch {
@@ -5538,10 +5625,17 @@ while ($true) {
   if ([TwoCode.Front]::ConsumeNativeTaskbarShown()) {
     Say @{ native_taskbar_shown = $true }
   }
+  [bool]$mvActive = $false
+  [string]$mvHwnd = ''
+  [string]$mvScreen = ''
+  if ([TwoCode.Front]::ConsumeInteractiveMoveDirty([ref]$mvActive, [ref]$mvHwnd, [ref]$mvScreen)) {
+    Say @{ interactive_move = @{ active = $mvActive; hwnd = $mvHwnd; screen = $mvScreen } }
+  }
+  $movingNow = [TwoCode.Front]::IsInteractiveMoveActive()
   if ([TwoCode.Front]::ConsumeAppBarDirty()) {
     Say @{ appbar_pos_changed = $true }
   }
-  if ([TwoCode.Front]::ConsumeWinEventDirty()) {
+  if (-not $movingNow -and [TwoCode.Front]::ConsumeWinEventDirty()) {
     $nowWe = [DateTime]::UtcNow
     if (($nowWe - $script:lastWinEventPush).TotalMilliseconds -ge 140) {
       $script:lastWinEventPush = $nowWe

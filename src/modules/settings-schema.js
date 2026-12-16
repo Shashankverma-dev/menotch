@@ -137,10 +137,10 @@ function createDefaultSettings() {
       macDockEnabled: false,
       macDockPosition: 'top',
       macDockAlignment: 'center',
-      macDockIconSize: 44,
-      macDockIconSpacing: 6,
-      macDockMagnificationEnabled: true,
-      macDockMagnificationScale: 1.42,
+      macDockIconSize: 42,
+      macDockIconSpacing: 12,
+      macDockMagnificationEnabled: false,
+      macDockMagnificationScale: 1.12,
       macDockMagnificationRadius: 125,
       macDockSpringStrength: 0.65,
       macDockAnimationSpeed: 160,
@@ -464,7 +464,7 @@ function normalizeSettings(raw, currentBase = null) {
       // taskbar after an upgrade.
       const macPos = 'top';
       const macAlign = rawTb.macDockAlignment === 'left' ? 'left' : 'center';
-      const macGlassMode = ['clear', 'tinted', 'adaptive'].includes(rawTb.macDockGlassMode) ? rawTb.macDockGlassMode : 'adaptive';
+      const macGlassMode = ['clear', 'tinted', 'adaptive', 'pearl'].includes(rawTb.macDockGlassMode) ? rawTb.macDockGlassMode : 'adaptive';
       return {
         ...baseTb,
         ...rawTb,
@@ -474,10 +474,10 @@ function normalizeSettings(raw, currentBase = null) {
         macDockPreviousStyle: prevStyle,
         macDockPosition: macPos,
         macDockAlignment: macAlign,
-        macDockIconSize: clamp(rawTb.macDockIconSize ?? baseTb.macDockIconSize ?? 44, 28, 64),
-        macDockIconSpacing: clamp(rawTb.macDockIconSpacing ?? baseTb.macDockIconSpacing ?? 6, 2, 18),
-        macDockMagnificationEnabled: rawTb.macDockMagnificationEnabled !== undefined ? Boolean(rawTb.macDockMagnificationEnabled) : (baseTb.macDockMagnificationEnabled !== false),
-        macDockMagnificationScale: clamp(rawTb.macDockMagnificationScale ?? baseTb.macDockMagnificationScale ?? 1.42, 1.0, 1.75),
+        macDockIconSize: clamp(rawTb.macDockIconSize ?? baseTb.macDockIconSize ?? 42, 28, 64),
+        macDockIconSpacing: clamp(rawTb.macDockIconSpacing ?? baseTb.macDockIconSpacing ?? 12, 2, 18),
+        macDockMagnificationEnabled: rawTb.macDockMagnificationEnabled !== undefined ? Boolean(rawTb.macDockMagnificationEnabled) : Boolean(baseTb.macDockMagnificationEnabled),
+        macDockMagnificationScale: clamp(rawTb.macDockMagnificationScale ?? baseTb.macDockMagnificationScale ?? 1.12, 1.0, 1.12),
         macDockMagnificationRadius: clamp(rawTb.macDockMagnificationRadius ?? baseTb.macDockMagnificationRadius ?? 125, 60, 240),
         macDockSpringStrength: clamp(rawTb.macDockSpringStrength ?? baseTb.macDockSpringStrength ?? 0.65, 0.2, 1.0),
         macDockAnimationSpeed: clamp(rawTb.macDockAnimationSpeed ?? baseTb.macDockAnimationSpeed ?? 160, 80, 360),

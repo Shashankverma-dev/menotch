@@ -5921,13 +5921,13 @@ body.light-theme .taskbar-container.look-macos-tahoe-dock:not([data-mac-glass-mo
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn,
 .taskbar-container.look-macos-tahoe-dock #tbIslandStart .tb-item {
-  width: calc(var(--mac-icon-size, 44px) + 6px);
-  height: calc(var(--mac-icon-size, 44px) + 12px);
+  width: calc(var(--mac-icon-size, 42px) + 6px);
+  height: calc(var(--mac-icon-size, 42px) + 12px);
   padding: 2px 0 9px 0;
   border-radius: 13px;
   overflow: visible !important;
-  margin: 0 var(--mac-spread, 0px);
-  transition: margin var(--mac-anim-speed, 160ms) ease-out, background-color 120ms ease;
+  margin: 0;
+  transition: background-color 120ms ease;
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn:hover {
@@ -5937,8 +5937,16 @@ body.light-theme .taskbar-container.look-macos-tahoe-dock:not([data-mac-glass-mo
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-visual {
   transform: translateY(var(--mac-lift, 0px)) scale(var(--mac-scale, 1));
   transform-origin: center bottom;
-  transition: transform var(--mac-anim-speed, 160ms) var(--mac-spring-curve, cubic-bezier(0.22, 1.32, 0.36, 1));
+  transition: transform 150ms cubic-bezier(.2, .8, .2, 1), opacity 120ms ease;
   will-change: transform;
+}
+
+.taskbar-container.look-macos-tahoe-dock:not(.is-magnifying) .tb-app-btn:hover .tb-app-visual {
+  transform: translateY(-2px) scale(1.03);
+}
+
+.taskbar-container.look-macos-tahoe-dock .tb-app-btn:active .tb-app-visual {
+  transform: scale(0.96);
 }
 
 body.position-top .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-visual {
@@ -5952,23 +5960,23 @@ body.position-top .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-v
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-icon img,
 .taskbar-container.look-macos-tahoe-dock .tb-app-icon svg {
-  width: var(--mac-icon-size, 44px);
-  height: var(--mac-icon-size, 44px);
-  border-radius: calc(var(--mac-icon-size, 44px) * 0.22);
-  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.32));
+  width: var(--mac-icon-size, 42px);
+  height: var(--mac-icon-size, 42px);
+  border-radius: calc(var(--mac-icon-size, 42px) * 0.22);
+  filter: none;
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-indicator {
   bottom: 2px;
-  transition: transform 140ms ease, opacity 140ms ease;
+  transition: opacity 120ms ease;
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-running .tb-app-indicator {
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.88);
-  box-shadow: 0 0 5px rgba(255, 255, 255, 0.42);
+  box-shadow: none;
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-running.is-all-minimized .tb-app-indicator {
@@ -5976,11 +5984,11 @@ body.position-top .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-v
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-active .tb-app-indicator {
-  width: 6px;
-  height: 6px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow: 0 0 8px rgba(255, 255, 255, 0.94);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.72);
 }
 
 body.light-theme .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-running .tb-app-indicator {
@@ -6050,8 +6058,8 @@ body.mac-desktop-enabled {
   --menu-hover: var(--lg-tile-hover);
 }
 
-body.mac-desktop-enabled[data-surface-tone="light"],
-body.mac-desktop-enabled.light-theme {
+body.mac-desktop-enabled.light-theme,
+body.mac-desktop-enabled[data-liquid-finish="pearl"] {
   --menu-ink: rgba(15, 23, 42, 0.94);
   --menu-muted: rgba(30, 41, 59, 0.76);
   --menu-hover: rgba(15, 23, 42, 0.08);
@@ -6062,7 +6070,13 @@ body.mac-desktop-enabled.light-theme {
 body.role-mac-dock .taskbar-wrapper {
   box-sizing: border-box;
   align-items: flex-end !important;
-  padding: 0 0 14px !important;
+  padding: 0 0 12px !important;
+  --motion-fast: 110ms;
+  --motion-hover: 150ms;
+  --motion-standard: 180ms;
+  --motion-panel: 220ms;
+  --motion-exit: 150ms;
+  --motion-easing: cubic-bezier(.2, .8, .2, 1);
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock {
@@ -6070,7 +6084,6 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock {
   max-width: calc(100vw - 24px) !important;
 }
 
-body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-start,
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-divider,
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-tray,
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-tahoe-menu,
@@ -6078,17 +6091,82 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-mac-activity-bay
   display: none !important;
 }
 
+body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-start {
+  display: flex !important;
+  align-items: flex-end !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 0 !important;
+  margin: 0 var(--mac-icon-gap, 8px) 0 0 !important;
+  overflow: visible !important;
+}
+
+body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-start > :not(#tbBtnStart) {
+  display: none !important;
+}
+
+body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart {
+  width: calc(var(--mac-icon-size, 42px) + 6px);
+  height: calc(var(--mac-icon-size, 42px) + 12px);
+  padding: 2px 0 9px 0 !important;
+  margin: 0;
+  border-radius: 13px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: transparent !important;
+  overflow: visible !important;
+}
+
+body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart .tb-start-icon-wrap {
+  width: var(--mac-icon-size, 42px);
+  height: var(--mac-icon-size, 42px);
+  border-radius: calc(var(--mac-icon-size, 42px) * 0.24);
+  background: linear-gradient(155deg, rgba(56, 189, 248, 0.28), rgba(14, 165, 233, 0.14));
+  border: 1px solid rgba(125, 211, 252, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 150ms cubic-bezier(.2, .8, .2, 1), opacity 120ms ease;
+  transform-origin: center bottom;
+}
+
+body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart:hover .tb-start-icon-wrap {
+  transform: translateY(-2px) scale(1.03);
+}
+
+body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart:active .tb-start-icon-wrap {
+  transform: scale(0.96);
+}
+
+body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart .tb-start-icon {
+  width: calc(var(--mac-icon-size, 42px) * 0.56);
+  height: calc(var(--mac-icon-size, 42px) * 0.56);
+}
+
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-dock-main-cluster {
+  position: relative;
   min-height: var(--mac-dock-height, 68px);
   height: auto !important;
   max-width: calc(100vw - 24px);
-  padding: 7px 16px 10px !important;
+  padding: 8px 18px !important;
   border-radius: var(--mac-dock-radius, 24px) !important;
   background: var(--lg-surface-deep-bg) !important;
   border: 1px solid var(--lg-rim-border) !important;
   backdrop-filter: var(--lg-blur) !important;
   -webkit-backdrop-filter: var(--lg-blur) !important;
   box-shadow: var(--lg-specular), var(--lg-shadow) !important;
+  overflow: visible !important;
+}
+
+body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-dock-main-cluster > .mn-lg-mount {
+  border-radius: inherit !important;
+  overflow: hidden !important;
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-dock-main-cluster:has(.mn-lg-webgl-canvas) {
@@ -6103,13 +6181,13 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-apps
   align-items: flex-end !important;
   gap: 8px !important;
   min-width: 0;
+  overflow: visible !important;
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-pinned-apps {
   min-width: 0;
-  max-width: calc(100vw - 120px) !important;
-  overflow-x: auto !important;
-  overflow-y: visible !important;
+  max-width: calc(100vw - 140px) !important;
+  overflow: visible !important;
   scrollbar-width: none;
   gap: var(--mac-icon-gap, 10px);
 }
@@ -6126,22 +6204,23 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-btn {
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-btn:hover {
   background: transparent !important;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.28));
+  filter: none !important;
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-indicator {
-  bottom: 1px !important;
-  width: 5px !important;
-  height: 5px !important;
+  bottom: 2px !important;
+  width: 4px !important;
+  height: 4px !important;
   border-radius: 999px !important;
   background: rgba(255, 255, 255, 0.86) !important;
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
+  box-shadow: none !important;
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-active .tb-app-indicator {
-  width: 6px !important;
+  width: 4px !important;
+  height: 4px !important;
   background: #ffffff !important;
-  box-shadow: 0 0 8px rgba(96, 165, 250, 0.72);
+  box-shadow: 0 0 6px rgba(96, 165, 250, 0.65) !important;
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-badge {
@@ -6166,8 +6245,7 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-mac-separator {
 }
 
 body.role-mac-dock.light-theme .taskbar-container.look-macos-tahoe-dock .tb-mac-separator,
-body.role-mac-dock[data-surface-tone="light"] .taskbar-container.look-macos-tahoe-dock .tb-mac-separator,
-body.role-mac-dock[data-backdrop-tone="light"] .taskbar-container.look-macos-tahoe-dock .tb-mac-separator {
+body.role-mac-dock[data-liquid-finish="pearl"] .taskbar-container.look-macos-tahoe-dock .tb-mac-separator {
   background: rgba(15, 23, 42, 0.20);
 }
 
@@ -6184,10 +6262,16 @@ body.role-mac-dock .taskbar-wrapper.is-hidden .taskbar-container {
    ============================================================================= */
 body.role-bar.position-top.mac-desktop-enabled .taskbar-wrapper {
   inset: 0 0 auto !important;
-  height: 44px !important;
+  height: 32px !important;
   padding: 0 !important;
   align-items: stretch !important;
   box-sizing: border-box !important;
+  --motion-fast: 110ms;
+  --motion-hover: 150ms;
+  --motion-standard: 180ms;
+  --motion-panel: 220ms;
+  --motion-exit: 150ms;
+  --motion-easing: cubic-bezier(.2, .8, .2, 1);
 }
 
 body.role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-tahoe-dock {
@@ -6196,15 +6280,15 @@ body.role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-taho
   --menu-hover: var(--lg-tile-hover);
   width: 100% !important;
   max-width: 100vw !important;
-  height: 44px !important;
-  min-height: 44px !important;
+  height: 32px !important;
+  min-height: 32px !important;
   display: grid !important;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) !important;
   align-items: center !important;
-  gap: 10px !important;
-  border-radius: 0 !important;
-  border: none !important;
-  padding: 0 18px !important;
+  gap: 8px !important;
+  border-radius: 14px !important;
+  border: 1px solid var(--lg-rim-border) !important;
+  padding: 0 14px !important;
   margin: 0 !important;
   background: var(--lg-surface-bg) !important;
   backdrop-filter: var(--lg-blur) !important;
@@ -6214,20 +6298,20 @@ body.role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-taho
   pointer-events: auto !important;
 }
 
-/* Native Windows SWCA Acrylic active on full-width top menu bar: zero hard divider */
+/* Native Windows SWCA Acrylic active + DWMWA_COLOR_NONE: single seamless rounded surface, zero extra bottom border */
 body[data-native-acrylic="on"].role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-tahoe-dock {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0.01) 100%) !important;
+  border-radius: 10px !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0.01) 100%) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   border: none !important;
-  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.06) !important;
+  box-shadow: none !important;
 }
 
-body[data-native-acrylic="on"][data-surface-tone="light"].role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-tahoe-dock,
-body[data-native-acrylic="on"][data-backdrop-tone="light"].role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-tahoe-dock,
-body[data-native-acrylic="on"].light-theme.role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-tahoe-dock {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.06) 100%) !important;
-  box-shadow: inset 0 -1px 0 rgba(15, 23, 42, 0.07) !important;
+body[data-native-acrylic="on"].light-theme.role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-tahoe-dock,
+body[data-native-acrylic="on"][data-liquid-finish="pearl"].role-bar.position-top.mac-desktop-enabled #taskbarContainer.look-macos-tahoe-dock {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 100%) !important;
+  box-shadow: none !important;
 }
 
 body.role-bar.mac-desktop-enabled .tb-dock-main-cluster {
@@ -6235,8 +6319,8 @@ body.role-bar.mac-desktop-enabled .tb-dock-main-cluster {
   justify-self: start !important;
   width: auto !important;
   max-width: min(46vw, 740px) !important;
-  height: 36px !important;
-  min-height: 36px !important;
+  height: 28px !important;
+  min-height: 28px !important;
   padding: 0 !important;
   gap: 4px !important;
   border: 0 !important;
@@ -6250,14 +6334,14 @@ body.role-bar.mac-desktop-enabled .tb-dock-main-cluster {
 
 body.role-bar.mac-desktop-enabled .taskbar-island-start,
 body.role-bar.mac-desktop-enabled .taskbar-island-apps {
-  height: 32px;
+  height: 26px;
   gap: 3px;
 }
 
 body.role-bar.mac-desktop-enabled .tb-tahoe-menu:not(.hidden) {
   display: flex !important;
   align-items: center;
-  height: 30px;
+  height: 26px;
   gap: 2px;
   white-space: nowrap;
 }
@@ -6276,7 +6360,7 @@ body.role-bar.mac-desktop-enabled #taskbarContainer :is(.tb-tahoe-menu-item, .ta
 
 body.role-bar.mac-desktop-enabled #tbTahoeMenu {
   align-items: center !important;
-  height: 30px !important;
+  height: 26px !important;
   gap: 2px !important;
 }
 
@@ -6289,12 +6373,12 @@ body.role-bar.mac-desktop-enabled #tbTahoeMenu button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  height: 26px;
+  gap: 5px;
+  height: 23px;
   font: 500 12.5px/1 var(--mac-font-sans);
-  padding: 0 clamp(7px, 0.58vw, 11px);
+  padding: 0 clamp(7px, 0.56vw, 10px);
   border-radius: 7px;
-  transition: background-color var(--animation-fast) ease;
+  transition: background-color 110ms ease;
 }
 
 body.role-bar.mac-desktop-enabled #tbTahoeMenu button>* {
@@ -6317,37 +6401,38 @@ body.role-bar.mac-desktop-enabled #tbTahoeMenu button:is(:hover, :focus-visible,
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
+  height: 26px;
+  min-width: 176px;
   max-width: min(44vw, 440px);
-  padding: 0 8px;
+  padding: 0 10px;
   border-radius: 8px;
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
-  transition: opacity var(--animation-standard) ease;
-}
-
-body[data-surface-tone="light"] .tb-mac-activity-bay,
-body[data-backdrop-tone="light"] .tb-mac-activity-bay,
-body.light-theme .tb-mac-activity-bay {
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
+  cursor: pointer;
+  pointer-events: auto !important;
+  transition: background-color 150ms cubic-bezier(.2, .8, .2, 1), opacity 180ms ease;
 }
 
 .tb-mac-activity-bay.is-idle {
-  min-width: 180px;
-  background: transparent !important;
-  border: 0 !important;
-  box-shadow: none !important;
+  min-width: 176px;
   justify-content: center;
 }
 
+.tb-mac-activity-bay.is-idle:hover {
+  background: var(--menu-hover) !important;
+}
+
 .tb-mac-activity-bay.is-idle .tb-mac-act-art-wrap {
-  width: 0 !important;
-  height: 0 !important;
-  opacity: 0 !important;
-  overflow: hidden !important;
+  width: 16px !important;
+  height: 16px !important;
+  background: transparent !important;
+  opacity: 0.48;
+  transition: opacity 150ms ease;
+}
+
+.tb-mac-activity-bay.is-idle:hover .tb-mac-act-art-wrap {
+  opacity: 0.92;
 }
 
 .tb-mac-activity-bay.is-idle:hover,
@@ -6363,29 +6448,19 @@ body.light-theme .tb-mac-activity-bay {
   color: var(--menu-ink);
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-width: 0;
+  width: 100%;
+  height: 100%;
   padding: 0;
   cursor: pointer;
 }
 
-.tb-mac-act-art-wrap {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: rgba(255, 255, 255, 0.10);
-}
-
-.tb-mac-activity-bay.is-idle .tb-mac-act-art-wrap {
-  width: 18px;
-  height: 18px;
-  background: transparent;
-  opacity: 0.72;
+body.role-bar.mac-desktop-enabled .taskbar-island-tray .tb-tray-btn svg,
+body.role-bar.mac-desktop-enabled .taskbar-island-tray .tb-tray-item svg {
+  width: 15px;
+  height: 15px;
 }
 
 .tb-mac-act-art {
@@ -6666,23 +6741,40 @@ body[data-native-acrylic="on"].role-popup.mac-desktop-enabled :is(.tb-quick-sett
   border-radius: 10px !important;
 }
 
-body[data-native-acrylic="on"][data-surface-tone="light"].role-popup.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-mac-menu, .tb-context-menu, .tb-search-flyout, .tb-style-picker-flyout, .tb-hover-preview),
-body[data-native-acrylic="on"][data-backdrop-tone="light"].role-popup.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-mac-menu, .tb-context-menu, .tb-search-flyout, .tb-style-picker-flyout, .tb-hover-preview),
-body[data-native-acrylic="on"].light-theme.role-popup.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-mac-menu, .tb-context-menu, .tb-search-flyout, .tb-style-picker-flyout, .tb-hover-preview) {
+body[data-native-acrylic="on"].light-theme.role-popup.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-mac-menu, .tb-context-menu, .tb-search-flyout, .tb-style-picker-flyout, .tb-hover-preview),
+body[data-native-acrylic="on"][data-liquid-finish="pearl"].role-popup.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-mac-menu, .tb-context-menu, .tb-search-flyout, .tb-style-picker-flyout, .tb-hover-preview) {
   background: linear-gradient(160deg, rgba(255, 255, 255, 0.42), rgba(240, 245, 255, 0.28)) !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.88) !important;
+}
+
+body.role-popup .tb-hover-preview {
+  height: var(--preview-height, auto);
+  max-height: var(--preview-height, calc(100vh - 12px)) !important;
+  overflow: hidden !important;
+}
+
+body.role-popup .tb-hover-preview .tb-hover-card {
+  height: 152px;
+  max-height: 152px;
+  overflow: hidden;
+}
+
+body.role-popup .tb-hover-preview .tb-hover-thumbnail {
+  height: 152px;
+  max-height: 152px;
 }
 
 body.role-popup.mac-desktop-enabled .tb-quick-settings-flyout {
   width: 100% !important;
   box-sizing: border-box !important;
-  padding: 14px !important;
+  padding: 12px !important;
+  border-radius: 22px !important;
 }
 
 body.role-popup.mac-desktop-enabled #qsMainView:not(.hidden) {
   display: grid !important;
   grid-template-columns: 1fr 1fr !important;
-  gap: 10px !important;
+  gap: 8px !important;
   align-items: stretch !important;
 }
 
@@ -6782,10 +6874,10 @@ body.role-popup.mac-desktop-enabled #qsMainView .tb-qs-bright-note {
 body.role-popup.mac-desktop-enabled #qsMainView .tb-qs-slider-row {
   background: var(--lg-tile-bg) !important;
   border: 1px solid var(--lg-tile-border) !important;
-  border-radius: 15px !important;
-  padding: 8px 12px !important;
+  border-radius: 14px !important;
+  padding: 6px 12px !important;
   gap: 10px !important;
-  min-height: 38px !important;
+  min-height: 42px !important;
 }
 
 body.role-popup.mac-desktop-enabled #qsMainView .tb-qs-range {
@@ -6879,12 +6971,12 @@ body.role-popup.mac-desktop-enabled #tbQsUtilLocation {
 
 body.role-popup.mac-desktop-enabled #qsMainView .tb-cc-mini-tile,
 body.role-popup.mac-desktop-enabled #qsMainView .tb-qs-util-btn {
-  min-height: 64px !important;
-  border-radius: 15px !important;
+  min-height: 60px !important;
+  border-radius: 14px !important;
   background: var(--lg-tile-bg) !important;
   border: 1px solid var(--lg-tile-border) !important;
   justify-content: center !important;
-  transition: background-color var(--animation-fast) ease, border-color var(--animation-fast) ease !important;
+  transition: background-color 110ms ease, border-color 110ms ease !important;
 }
 
 body.role-popup.mac-desktop-enabled #qsMainView .tb-cc-mini-tile.is-active {
@@ -6983,21 +7075,25 @@ body.role-popup.mac-desktop-enabled #qsMainView .tb-cc-mini-subdot {
   color: var(--lg-text-secondary) !important;
 }
 
-body.role-mac-dock[data-surface-tone="light"] .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-running .tb-app-indicator {
+body.role-mac-dock.light-theme .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-running .tb-app-indicator,
+body.role-mac-dock[data-liquid-finish="pearl"] .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-running .tb-app-indicator {
   background: rgba(15, 23, 42, 0.72) !important;
   box-shadow: none !important;
 }
 
-body.role-mac-dock[data-surface-tone="light"] .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-active .tb-app-indicator {
+body.role-mac-dock.light-theme .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-active .tb-app-indicator,
+body.role-mac-dock[data-liquid-finish="pearl"] .taskbar-container.look-macos-tahoe-dock .tb-app-btn.is-active .tb-app-indicator {
   background: #0f172a !important;
   box-shadow: 0 0 6px rgba(10, 132, 255, 0.45) !important;
 }
 
-body.role-mac-dock[data-surface-tone="light"] .taskbar-container.look-macos-tahoe-dock .tb-mac-trash-btn .tb-app-icon svg :is(rect, path, line) {
+body.role-mac-dock.light-theme .taskbar-container.look-macos-tahoe-dock .tb-mac-trash-btn .tb-app-icon svg :is(rect, path, line),
+body.role-mac-dock[data-liquid-finish="pearl"] .taskbar-container.look-macos-tahoe-dock .tb-mac-trash-btn .tb-app-icon svg :is(rect, path, line) {
   stroke: rgba(15, 23, 42, 0.80) !important;
 }
 
-body.role-mac-dock[data-surface-tone="light"] .taskbar-container.look-macos-tahoe-dock .tb-mac-trash-btn .tb-app-icon svg rect {
+body.role-mac-dock.light-theme .taskbar-container.look-macos-tahoe-dock .tb-mac-trash-btn .tb-app-icon svg rect,
+body.role-mac-dock[data-liquid-finish="pearl"] .taskbar-container.look-macos-tahoe-dock .tb-mac-trash-btn .tb-app-icon svg rect {
   fill: rgba(15, 23, 42, 0.12) !important;
 }
 
@@ -7057,7 +7153,7 @@ body.role-popup.mac-desktop-enabled .tb-qs-subrow-meta {
   color: var(--lg-text-secondary) !important;
 }
 
-body.role-popup.mac-desktop-enabled[data-surface-tone="light"] .tb-qs-subrow.is-connected .tb-qs-subrow-meta,
+body.role-popup.mac-desktop-enabled[data-liquid-finish="pearl"] .tb-qs-subrow.is-connected .tb-qs-subrow-meta,
 body.role-popup.mac-desktop-enabled.light-theme .tb-qs-subrow.is-connected .tb-qs-subrow-meta {
   color: var(--accent-active) !important;
 }

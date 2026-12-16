@@ -1135,21 +1135,21 @@
               <div class="setting-row">
                 <div class="setting-info">
                   <span class="setting-title">Dock Icon Size &amp; Spacing</span>
-                  <span class="setting-desc">Tile size (<span id="txtMacDockIconSize">44px</span>) &amp; gap (<span id="txtMacDockIconSpacing">6px</span>)</span>
+                  <span class="setting-desc">Tile size (<span id="txtMacDockIconSize">42px</span>) &amp; gap (<span id="txtMacDockIconSpacing">12px</span>)</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
-                  <input type="range" id="rngMacDockIconSize" min="28" max="64" step="2" value="44" style="width:92px;accent-color:#60cdff;cursor:pointer;">
-                  <input type="range" id="rngMacDockIconSpacing" min="2" max="18" step="1" value="6" style="width:76px;accent-color:#60cdff;cursor:pointer;">
+                  <input type="range" id="rngMacDockIconSize" min="28" max="64" step="2" value="42" style="width:92px;accent-color:#60cdff;cursor:pointer;">
+                  <input type="range" id="rngMacDockIconSpacing" min="2" max="18" step="1" value="12" style="width:76px;accent-color:#60cdff;cursor:pointer;">
                 </div>
               </div>
 
               <div class="setting-row">
                 <div class="setting-info">
                   <span class="setting-title">Hover Magnification</span>
-                  <span class="setting-desc">Smooth nearby-icon wave scaling on pointer hover</span>
+                  <span class="setting-desc">Optional subtle pointer-proximity icon scale (max 1.12x)</span>
                 </div>
                 <label class="toggle-pill-switch">
-                  <input type="checkbox" id="chkMacDockMag" checked>
+                  <input type="checkbox" id="chkMacDockMag">
                   <span class="toggle-track"><span class="toggle-thumb"></span></span>
                 </label>
               </div>
@@ -1157,10 +1157,10 @@
               <div class="setting-row">
                 <div class="setting-info">
                   <span class="setting-title">Magnification Scale &amp; Radius</span>
-                  <span class="setting-desc">Max zoom (<span id="txtMacDockScale">1.42x</span>) across <span id="txtMacDockRadius">125px</span> radius</span>
+                  <span class="setting-desc">Max zoom (<span id="txtMacDockScale">1.12x</span>) across <span id="txtMacDockRadius">125px</span> radius</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
-                  <input type="range" id="rngMacDockScale" min="1.0" max="1.75" step="0.05" value="1.42" style="width:92px;accent-color:#60cdff;cursor:pointer;">
+                  <input type="range" id="rngMacDockScale" min="1.0" max="1.12" step="0.02" value="1.12" style="width:92px;accent-color:#60cdff;cursor:pointer;">
                   <input type="range" id="rngMacDockRadius" min="60" max="240" step="5" value="125" style="width:88px;accent-color:#60cdff;cursor:pointer;">
                 </div>
               </div>

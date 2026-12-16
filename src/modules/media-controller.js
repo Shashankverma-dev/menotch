@@ -29,6 +29,7 @@ class MediaSessionController extends EventEmitter {
     this.currentBrightnessInfo = { supported: true, level: 100 };
     this.osTransparency = true;
     this.isFullScreen = false;
+    this.isInteractiveMove = false;
     this.lastFront = null;
     this.lastIsD3D = false;
     this.isGameActive = false;
@@ -799,6 +800,18 @@ class MediaSessionController extends EventEmitter {
 
       if (data.appbar_pos_changed) {
         this.emit('appbar-pos-changed');
+        return;
+      }
+
+      if (data.interactive_move && typeof data.interactive_move === 'object') {
+        const mv = {
+          active: Boolean(data.interactive_move.active),
+          hwnd: String(data.interactive_move.hwnd || ''),
+          screen: String(data.interactive_move.screen || ''),
+          ts: Date.now()
+        };
+        this.isInteractiveMove = mv.active;
+        this.emit('interactive-move-changed', mv);
         return;
       }
 

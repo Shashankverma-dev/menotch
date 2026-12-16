@@ -7,6 +7,16 @@
 const DEFAULT_BAR_HEIGHT = 48;
 const MAX_BAR_WINDOW_HEIGHT = 120;
 const MAX_DIAG_ENTRIES = 250;
+const MAC_MENU_BAR_METRICS = Object.freeze({
+  height: 32,
+  topInset: 2,
+  horizontalInset: 5,
+  bottomClearance: 2,
+  cornerRadius: 14,
+  menuFontSize: 12.5,
+  statusIconSize: 15,
+  activityArtworkSize: 23
+});
 
 class TaskbarWindowController {
   constructor() {
@@ -79,9 +89,7 @@ class TaskbarWindowController {
 
   getWorkAreaReserveHeight(tbCfg = {}, opts = {}) {
     if (this.isMacTahoeDock(tbCfg)) {
-      // macOS Tahoe menu bar: 38px floating glass bar + 6px top margin;
-      // reserves 44 DIP so maximized windows sit cleanly below with zero overlap.
-      return 44;
+      return MAC_MENU_BAR_METRICS.topInset + MAC_MENU_BAR_METRICS.height + MAC_MENU_BAR_METRICS.bottomClearance;
     }
     const rawH = Number(tbCfg?.barHeight !== undefined ? tbCfg.barHeight : tbCfg?.height);
     const baseH = Math.max(36, Math.min(72, Math.round(Number.isFinite(rawH) && rawH > 0 ? rawH : DEFAULT_BAR_HEIGHT)));
@@ -92,29 +100,28 @@ class TaskbarWindowController {
   }
 
   getBarHeight(tbCfg = {}, opts = {}) {
-    const reserveH = this.getWorkAreaReserveHeight(tbCfg, opts);
     if (this.isMacTahoeDock(tbCfg)) {
-      return reserveH;
+      return MAC_MENU_BAR_METRICS.height;
     }
-    return reserveH;
+    return this.getWorkAreaReserveHeight(tbCfg, opts);
   }
 
   getCanvasHeightForDisplay(display, tbCfg = {}, opts = {}) {
     const h = Number(display?.bounds?.height || 1080);
-    return Math.min(this.getBarHeight(tbCfg, opts), Math.max(44, Math.round(h - 20)));
+    return Math.min(this.getBarHeight(tbCfg, opts), Math.max(30, Math.round(h - 20)));
   }
 
   // Only the visible capsule and bottom margin consume desktop work area.
   getMacDockReserveHeight(tbCfg = {}) {
-    const size = Math.max(28, Math.min(64, Number(tbCfg.macDockIconSize) || 44));
-    return Math.ceil(Math.min(84, Math.max(54, size + 22))) + 14;
+    const size = Math.max(28, Math.min(64, Number(tbCfg.macDockIconSize) || 42));
+    return Math.ceil(Math.min(78, Math.max(54, size + 24))) + 12;
   }
 
   getMacDockCanvasHeight(display, tbCfg = {}) {
     const displayHeight = Number(display?.bounds?.height || 1080);
-    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 44));
-    const desired = Math.max(110, Math.min(132, Math.round(iconSize + 68)));
-    return Math.min(desired, Math.max(78, Math.round(displayHeight - 20)));
+    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 42));
+    const desired = Math.max(88, Math.min(116, Math.round(iconSize + 46)));
+    return Math.min(desired, Math.max(76, Math.round(displayHeight - 20)));
   }
 
   computeMacDockBounds(display, tbCfg = {}) {
@@ -159,13 +166,16 @@ class TaskbarWindowController {
       }
     }
 
+    const isMac = this.isMacTahoeDock(tbCfg);
+    const winX = isMac ? Math.round(x + MAC_MENU_BAR_METRICS.horizontalInset) : Math.round(x);
+    const winW = isMac ? Math.max(200, Math.round(width - (MAC_MENU_BAR_METRICS.horizontalInset * 2))) : Math.round(width);
     const winY = isTop
-      ? Math.round(y + (this.isMacTahoeDock(tbCfg) ? 0 : topNativeInset))
+      ? Math.round(y + (isMac ? MAC_MENU_BAR_METRICS.topInset : topNativeInset))
       : Math.round(y + height - barH - bottomNativeInset);
     return {
-      x: Math.round(x),
+      x: winX,
       y: Math.max(Math.round(y), Math.min(Math.round(y + height - barH), winY)),
-      width: Math.round(width),
+      width: winW,
       height: barH
     };
   }
@@ -196,12 +206,15 @@ class TaskbarWindowController {
           height: Math.round(bottom - top)
         });
         if (dip && Number.isFinite(dip.y) && Number.isFinite(dip.height) && dip.height >= 24) {
-          const reservedH = Math.max(32, Math.round(dip.height));
-          const alignedY = isTop ? Math.round(dip.y) : Math.round((dip.y + reservedH) - barH);
+          const isMac = this.isMacTahoeDock(tbCfg);
+          const reservedH = Math.max(28, Math.round(dip.height));
+          const alignedY = isTop
+            ? Math.round(dip.y + (isMac ? MAC_MENU_BAR_METRICS.topInset : 0))
+            : Math.round((dip.y + reservedH) - barH);
           return {
-            x: Math.round(Number.isFinite(dip.x) ? dip.x : base.x),
+            x: isMac ? base.x : Math.round(Number.isFinite(dip.x) ? dip.x : base.x),
             y: Math.max(Math.round(display.bounds.y), Math.min(Math.round(display.bounds.y + display.bounds.height - barH), alignedY)),
-            width: Math.round(dip.width > 0 ? dip.width : base.width),
+            width: isMac ? base.width : Math.round(dip.width > 0 ? dip.width : base.width),
             height: barH
           };
         }
@@ -278,9 +291,9 @@ class TaskbarWindowController {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
       return false;
     }
-    if (width < 200 || height < 34 || height > MAX_BAR_WINDOW_HEIGHT + 24) return false;
+    if (width < 200 || height < 28 || height > MAX_BAR_WINDOW_HEIGHT + 24) return false;
     const db = display.bounds;
-    if (Math.abs(x - db.x) > 4 || width > db.width + 8) return false;
+    if (x < db.x - 4 || (x + width) > (db.x + db.width + 4) || width < Math.max(200, Math.round(db.width - 40))) return false;
     if (y < db.y - 4 || (y + height) > (db.y + db.height + 4)) return false;
     return true;
   }

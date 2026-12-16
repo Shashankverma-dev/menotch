@@ -11,7 +11,7 @@ const GlassBackend = require('./glass-backend');
 const { normalizeSettings } = require('./settings-schema');
 
 const POPUP_SPECS = {
-  'quick-settings': { width: 384, height: 500, cornerRadius: 10, requiresAcrylic: true },
+  'quick-settings': { width: 372, height: 520, cornerRadius: 22, requiresAcrylic: true },
   'notif-calendar': { width: 356, height: 420, cornerRadius: 10, requiresAcrylic: true },
   'mac-activity': { width: 364, height: 220, cornerRadius: 10, requiresAcrylic: true },
   'hover-preview': { width: 304, height: 234, cornerRadius: 12, requiresAcrylic: true },
@@ -132,6 +132,13 @@ class TaskbarManager {
     this.lastValidThumbCache = new BoundedTtlCache(16, 120 * 1000);
     this.ignoreMouseState = new Map();
     this.lastFullscreenByDisplay = new Map();
+    this.interactiveMoveActive = false;
+    this.interactiveMoveHwnd = '';
+    this.interactiveMoveAt = 0;
+    this._workAreaInFlight = null;
+    this._workAreaPendingReconcile = false;
+    this._workAreaReconcileAfterDrag = false;
+    this._interactiveMoveEndTimer = null;
     this.lastGlassSigByDisplay = new Map();
     this.glassBackend = new GlassBackend({ mediaController: this.mediaController });
     // Displays temporarily released from AppBar work-area reservation while
@@ -1003,7 +1010,7 @@ class TaskbarManager {
     if (!this.isMacTahoeDesktop(tbCfg) || !display?.bounds || !display?.workArea) return false;
     const status = this.workAreaStatusByDisplay.get(displayId);
     if (status?.mode !== 'reserved' || status?.reservedConfirmed !== true) return false;
-    const reserveHeight = Math.max(24, Math.round(this.getWorkAreaReserveHeight(tbCfg)) - 3);
+    const reserveHeight = Math.max(24, Math.round(this.getWorkAreaReserveHeight(tbCfg)) - 4);
     const topInset = Math.round(Number(display.workArea.y) - Number(display.bounds.y));
     const workBottom = Math.round(display.workArea.y + display.workArea.height);
     const monitorBottom = Math.round(display.bounds.y + display.bounds.height);
@@ -1017,6 +1024,7 @@ class TaskbarManager {
   // native worker supplies physical rectangles to avoid mixed-DPI ambiguity.
   hasMacTopCaptionOverlap(displayId, display, tbCfg = this.settings?.customTaskbar || {}) {
     if (!this.isMacTahoeDesktop(tbCfg) || !display?.bounds) return false;
+    if (this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) return false;
     const status = this.workAreaStatusByDisplay.get(displayId);
     const actualWork = Array.isArray(status?.actualWork) ? status.actualWork.map(Number) : null;
     if (!actualWork || actualWork.length !== 4 || !actualWork.every(Number.isFinite)) return false;
@@ -1069,6 +1077,10 @@ class TaskbarManager {
     const verify = () => {
       this._macTopSafetyVerifyTimer = null;
       if (topoAtSchedule !== this.topologyGen || !this.isMacTahoeDesktop()) return;
+      if (this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) {
+        this._workAreaReconcileAfterDrag = true;
+        return;
+      }
       const currentDisplays = screen.getAllDisplays().filter(d => wantedIds.has(d.id));
       this.updateBounds();
       this.syncMacTopSurfaceSafety(currentDisplays, this.settings.customTaskbar || {}, `${reason || 'reservation'}:live-workarea`);
@@ -1144,6 +1156,9 @@ class TaskbarManager {
 
   syncMacTopSurfaceSafety(activeDisplays, tbCfg = this.settings?.customTaskbar || {}, reason = '') {
     const macDesktop = this.isMacTahoeDesktop(tbCfg);
+    if (macDesktop && this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) {
+      return;
+    }
     const activeIds = new Set((activeDisplays || []).map(d => d.id));
     for (const displayId of this.windows.keys()) {
       if (!macDesktop || !activeIds.has(displayId)) {
@@ -1905,6 +1920,7 @@ class TaskbarManager {
     const id = display.id;
     const dock = this.macDockWindows.get(id);
     if (!dock || dock.isDestroyed() || this.lastFullscreenByDisplay.get(id)) return;
+    if (!cursor && this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) return;
     const cfg = this.settings.customTaskbar;
     if (!cursor) {
       const monitor = this.workAreaStatusByDisplay.get(id)?.monitor;
@@ -2742,7 +2758,7 @@ class TaskbarManager {
       const ly = cursor.y - b.y;
       if (rectMap === this.dockRects && this.isMacTahoeDesktop()) {
         // An oversized transparent HWND must never intercept Chrome's tabs.
-        return lx >= 0 && lx < b.width && ly >= 0 && ly < this.getWorkAreaReserveHeight(this.settings.customTaskbar);
+        return lx >= 0 && lx < b.width && ly >= 0 && ly < Math.min(b.height, this.getWorkAreaReserveHeight(this.settings.customTaskbar));
       }
       if (lx < -8 || lx > b.width + 8 || ly < -8 || ly > b.height + 8) return false;
       const rects = rectMap.get(display.id);
@@ -3148,6 +3164,25 @@ class TaskbarManager {
   }
 
   async applyWorkAreaMode() {
+    if (this._workAreaInFlight) {
+      this._workAreaPendingReconcile = true;
+      return this._workAreaInFlight;
+    }
+    const runLoop = async () => {
+      let lastRes = { ok: true, mode: 'overlay', monitors: [] };
+      do {
+        this._workAreaPendingReconcile = false;
+        lastRes = await this._runWorkAreaMode();
+      } while (this._workAreaPendingReconcile);
+      return lastRes;
+    };
+    this._workAreaInFlight = runLoop().finally(() => {
+      this._workAreaInFlight = null;
+    });
+    return this._workAreaInFlight;
+  }
+
+  async _runWorkAreaMode() {
     const tbCfg = this.settings.customTaskbar || {};
     if (!tbCfg.enabled) {
       ++this.workAreaGen;
@@ -3266,8 +3301,21 @@ class TaskbarManager {
     const matchedIds = new Set();
     let anyUnconfirmed = !syncRes?.ok || monResults.length !== specs.length;
 
+    const matchDisplayForResult = (mr, idx) => {
+      if (mr?.device) {
+        const idxByDev = specs.findIndex((sp, sIdx) => !matchedIds.has(specDisplayIds[sIdx]) && sp.device && String(sp.device).toLowerCase() === String(mr.device).toLowerCase());
+        if (idxByDev >= 0) return specDisplayIds[idxByDev];
+      }
+      if (Array.isArray(mr?.monitor) && mr.monitor.length === 4) {
+        const [ml, mt, mrR, mb] = mr.monitor.map(Number);
+        const idxByRect = specs.findIndex((sp, sIdx) => !matchedIds.has(specDisplayIds[sIdx]) && sp.left >= ml - 8 && sp.right <= mrR + 8 && sp.top >= mt - 8 && sp.bottom <= mb + 8);
+        if (idxByRect >= 0) return specDisplayIds[idxByRect];
+      }
+      return specDisplayIds[idx];
+    };
+
     monResults.forEach((mr, idx) => {
-      const dId = specDisplayIds[idx];
+      const dId = matchDisplayForResult(mr, idx);
       if (dId === undefined) return;
       matchedIds.add(dId);
       const st = this.displayMap.get(dId);
@@ -3925,7 +3973,10 @@ Add-Type -TypeDefinition $c -Language CSharp
         await this.enrichWindowsWithIcons(list);
         if (snapshot !== this.pendingWindowSnapshot) return;
         this.cachedWindows = list;
-        if (this.isMacTahoeDesktop(this.settings?.customTaskbar || {})) {
+        if (this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) >= 16000)) {
+          this.interactiveMoveActive = false;
+        }
+        if (this.isMacTahoeDesktop(this.settings?.customTaskbar || {}) && !this.interactiveMoveActive) {
           for (const display of screen.getAllDisplays()) this.syncMacDockCoverage(display);
           this.syncMacTopSurfaceSafety(screen.getAllDisplays(), this.settings.customTaskbar || {}, 'window-geometry');
         }
@@ -4034,13 +4085,63 @@ Add-Type -TypeDefinition $c -Language CSharp
       bindMc('appbar-pos-changed', () => {
         const tbCfg = this.settings?.customTaskbar || {};
         if (!tbCfg.enabled || this._nativeTransitionInFlight) return;
+        if (Date.now() - (this._lastWorkAreaMutationAt || 0) < 2200) {
+          return; // Ignore AppBar self-echo emitted by our own ABM_SETPOS
+        }
+        if (this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) {
+          this._workAreaReconcileAfterDrag = true;
+          return;
+        }
         if (typeof this.mediaController?.requestWorkAreaBaselineAsync === 'function') {
           this.mediaController.requestWorkAreaBaselineAsync().catch(() => { });
         }
-        this._lastAppliedWorkAreaKey = null;
+        // Only invalidate & re-sync if live display workArea diverged from confirmed reservations
+        let drifted = this.workAreaStatusByDisplay.size === 0;
+        if (!drifted) {
+          for (const d of screen.getAllDisplays()) {
+            const st = this.workAreaStatusByDisplay.get(d.id);
+            if (!st) continue;
+            if (st.mode === 'reserved' && st.reservedConfirmed) {
+              if (!this.isMacTopWorkAreaVerified(d.id, d, tbCfg)) { drifted = true; break; }
+            }
+          }
+        }
         this.updateBounds();
-        if (!this._nativeTaskbarFallback || this.isMacTahoeDesktop(tbCfg)) {
+        if (drifted && (!this._nativeTaskbarFallback || this.isMacTahoeDesktop(tbCfg))) {
+          this._lastAppliedWorkAreaKey = null;
           this.applyWorkAreaMode();
+        }
+      });
+
+      bindMc('interactive-move-changed', (mv) => {
+        const active = Boolean(mv?.active);
+        this.interactiveMoveActive = active;
+        this.interactiveMoveHwnd = active ? String(mv?.hwnd || '') : '';
+        this.interactiveMoveAt = Date.now();
+        if (this._interactiveMoveEndTimer) {
+          clearTimeout(this._interactiveMoveEndTimer);
+          this._interactiveMoveEndTimer = null;
+        }
+        if (!active) {
+          this._interactiveMoveEndTimer = setTimeout(() => {
+            this._interactiveMoveEndTimer = null;
+            if (this.interactiveMoveActive) return;
+            const cfgNow = this.settings?.customTaskbar || {};
+            if (!cfgNow.enabled) return;
+            if (this._workAreaReconcileAfterDrag) {
+              this._workAreaReconcileAfterDrag = false;
+              this._lastAppliedWorkAreaKey = null;
+              this.applyWorkAreaMode();
+            }
+            if (this.isMacTahoeDesktop(cfgNow)) {
+              for (const d of screen.getAllDisplays()) this.syncMacDockCoverage(d);
+              this.syncMacTopSurfaceSafety(screen.getAllDisplays(), cfgNow, 'interactive-move-end');
+            }
+            if (typeof this.mediaController?.getRunningWindows === 'function') {
+              this.mediaController.getRunningWindows();
+            }
+          }, 90);
+          if (typeof this._interactiveMoveEndTimer.unref === 'function') this._interactiveMoveEndTimer.unref();
         }
       });
 

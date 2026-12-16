@@ -4582,18 +4582,18 @@ document.addEventListener('DOMContentLoaded', async () => {
       segMacDockAlign.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.val === alignVal));
     }
     if (rngMacDockIconSize) {
-      const v = Number(tb.macDockIconSize ?? 44);
+      const v = Number(tb.macDockIconSize ?? 42);
       rngMacDockIconSize.value = v;
       if (txtMacDockIconSize) txtMacDockIconSize.textContent = `${v}px`;
     }
     if (rngMacDockIconSpacing) {
-      const v = Number(tb.macDockIconSpacing ?? 6);
+      const v = Number(tb.macDockIconSpacing ?? 12);
       rngMacDockIconSpacing.value = v;
       if (txtMacDockIconSpacing) txtMacDockIconSpacing.textContent = `${v}px`;
     }
-    if (chkMacDockMag) chkMacDockMag.checked = tb.macDockMagnificationEnabled !== false;
+    if (chkMacDockMag) chkMacDockMag.checked = tb.macDockMagnificationEnabled === true;
     if (rngMacDockScale) {
-      const v = Number(tb.macDockMagnificationScale ?? 1.42);
+      const v = Math.max(1.0, Math.min(1.12, Number(tb.macDockMagnificationScale ?? 1.12)));
       rngMacDockScale.value = v;
       if (txtMacDockScale) txtMacDockScale.textContent = `${v.toFixed(2)}x`;
     }

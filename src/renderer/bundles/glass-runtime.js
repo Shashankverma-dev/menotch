@@ -15950,20 +15950,20 @@ void main() {
     const autoDim = resolved.autoDimming !== false;
     const bt = resolved.backdropTone || "dark";
     if (role === "taskbar") {
-      if (isLight) return bt === "light" ? 0.8 : bt === "busy" ? 0.78 : 0.7;
+      if (isLight) return bt === "light" ? 0.68 : bt === "busy" ? 0.64 : 0.56;
       if (bt === "light") {
-        if (resolved.finish === "clear") return autoDim ? 0.48 : 0.3;
-        if (resolved.finish === "tinted") return 0.64;
-        return autoDim ? 0.62 : 0.42;
+        if (resolved.finish === "clear") return autoDim ? 0.36 : 0.24;
+        if (resolved.finish === "tinted") return 0.52;
+        return autoDim ? 0.46 : 0.34;
       }
       if (bt === "busy") {
-        if (resolved.finish === "clear") return autoDim ? 0.42 : 0.26;
-        if (resolved.finish === "tinted") return 0.58;
-        return autoDim ? 0.56 : 0.38;
+        if (resolved.finish === "clear") return autoDim ? 0.34 : 0.22;
+        if (resolved.finish === "tinted") return 0.48;
+        return autoDim ? 0.44 : 0.32;
       }
-      if (resolved.finish === "clear") return autoDim ? 0.24 : 0.16;
-      if (resolved.finish === "tinted") return 0.42;
-      return autoDim ? 0.36 : 0.26;
+      if (resolved.finish === "clear") return autoDim ? 0.2 : 0.14;
+      if (resolved.finish === "tinted") return 0.36;
+      return autoDim ? 0.3 : 0.22;
     }
     if (role === "popup") {
       if (isLight) return bt === "light" ? 0.92 : 0.88;
@@ -16004,21 +16004,21 @@ void main() {
   }
   function resolveTintTuple(resolved, role) {
     const isLight = resolved.overLight || resolved.finish === "pearl";
-    const darkFloor = role === "popup" ? 0.56 : 0.24;
+    const darkFloor = role === "popup" ? 0.48 : 0.18;
     const rgb = resolved.tintColor ? parseHexToTuple(resolved.tintColor) : null;
     if (rgb) {
-      return [rgb[0], rgb[1], rgb[2], Math.min(0.86, Math.max(darkFloor, resolved.tintOpacity))];
+      return [rgb[0], rgb[1], rgb[2], Math.min(role === "taskbar" ? 0.58 : 0.84, Math.max(darkFloor, resolved.tintOpacity))];
     }
     if (isLight) {
-      return [0.97, 0.98, 1, Math.min(0.88, Math.max(role === "notch" ? 0.72 : 0.48, resolved.tintOpacity))];
+      return [0.97, 0.98, 1, Math.min(0.84, Math.max(role === "notch" ? 0.72 : 0.44, resolved.tintOpacity))];
     }
     if (resolved.finish === "tinted") {
-      return role === "notch" ? [0.05, 0.08, 0.14, Math.min(0.84, Math.max(darkFloor, resolved.tintOpacity))] : [0.06, 0.13, 0.25, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))];
+      return role === "notch" ? [0.05, 0.08, 0.14, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))] : [0.06, 0.13, 0.25, Math.min(0.6, Math.max(darkFloor, resolved.tintOpacity))];
     }
     if (resolved.finish === "clear") {
-      return [0.04, 0.06, 0.1, Math.min(0.72, Math.max(0.12, resolved.tintOpacity))];
+      return [0.04, 0.06, 0.1, Math.min(0.46, Math.max(0.1, resolved.tintOpacity))];
     }
-    return role === "notch" ? [0.04, 0.055, 0.09, Math.min(0.84, Math.max(darkFloor, resolved.tintOpacity))] : [0.06, 0.08, 0.13, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))];
+    return role === "notch" ? [0.04, 0.055, 0.09, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))] : [0.06, 0.09, 0.16, Math.min(0.56, Math.max(darkFloor, resolved.tintOpacity))];
   }
   function tupleToRgba(t, alphaScale = 1) {
     const r = Math.round(t[0] * 255);

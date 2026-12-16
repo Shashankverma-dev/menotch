@@ -38,6 +38,9 @@ class GlassBackend {
         state: 'UNINITIALIZED',
         generation: 0,
         sig: '',
+        requestedSignature: '',
+        inFlightPromise: null,
+        pendingDesiredMaterial: null,
         backend: 'css-fallback',
         lastError: '',
         appliedCornerPreference: 0,
@@ -60,6 +63,8 @@ class GlassBackend {
     if (st) {
       st.generation += 1;
       st.sig = '';
+      st.requestedSignature = '';
+      st.pendingDesiredMaterial = null;
       st.state = 'UNINITIALIZED';
       st.lastError = reason;
     }
@@ -69,6 +74,8 @@ class GlassBackend {
     for (const st of this.windowStates.values()) {
       st.generation += 1;
       st.sig = '';
+      st.requestedSignature = '';
+      st.pendingDesiredMaterial = null;
       st.state = 'UNINITIALIZED';
       st.lastError = reason;
     }
@@ -113,17 +120,29 @@ class GlassBackend {
 
   resolveAbgrTint(role, tbCfg = {}, backdropTone = null) {
     const tone = String(backdropTone?.tone || 'dark');
-    const glassMode = String(tbCfg?.macDockGlassMode || 'adaptive');
+    const glassMode = String(tbCfg?.macDockGlassMode || tbCfg?.liquidGlass?.finish || 'adaptive');
+    // Only use bright pearl acrylic when explicitly selected; adaptive mode stays cool translucent crystal glass even on light backdrops
+    if (glassMode === 'pearl') {
+      return role === 'bar' ? '58EFF4FA' : '74F2F6FC';
+    }
     if (tone === 'light') {
-      return role === 'bar' ? '62EFF4FA' : '8AF2F6FC';
+      return role === 'bar' ? '4C0E1422' : '62101728';
     }
     if (glassMode === 'clear') {
-      return role === 'bar' ? '261E1612' : '38201814';
+      return role === 'bar' ? '260E1420' : (tone === 'busy' ? '44121926' : '2E101622');
+    }
+    if (glassMode === 'tinted' && tbCfg?.macDockTintColor) {
+      const m = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(String(tbCfg.macDockTintColor).trim());
+      if (m) {
+        const opVal = Math.max(0.18, Math.min(0.62, (Number(tbCfg?.macDockOpacity ?? 68) / 100) * 0.65));
+        const a = Math.round(opVal * 255).toString(16).padStart(2, '0').toUpperCase();
+        return `${a}${m[3].toUpperCase()}${m[2].toUpperCase()}${m[1].toUpperCase()}`;
+      }
     }
     if (tone === 'busy') {
-      return role === 'bar' ? '441D1510' : '541E1612';
+      return role === 'bar' ? '580D1320' : '680F1524';
     }
-    return role === 'bar' ? '34221812' : '46241812';
+    return role === 'bar' ? '3A0D121D' : '4A0F1522';
   }
 
   _notifyRenderer(win, payload) {
@@ -143,50 +162,68 @@ class GlassBackend {
     }
 
     const rec = this._getOrCreateState(hwnd);
-    rec.state = 'PROBING';
     const caps = this.probeCapabilities(tbCfg);
     const shouldEnable = Boolean(caps.nativeAcrylicAvailable && (role === 'bar' || role === 'popup'));
+    const isMacBar = role === 'bar' && String(tbCfg?.style || tbCfg?.look || '').toLowerCase() === 'macos-tahoe-dock';
+    const cp = (role === 'bar' && !isMacBar) ? 1 : (caps.supportsDwmRoundCorners ? 2 : 0);
+    const hex = shouldEnable ? this.resolveAbgrTint(role, tbCfg, backdropTone) : '00000000';
+    const desiredSig = shouldEnable ? `1|${cp}|${hex}` : 'off';
 
-    if (!shouldEnable) {
-      if (rec.sig === 'off' && (rec.state === 'FALLBACK_ACTIVE' || rec.backend === 'css-fallback')) {
-        this._notifyRenderer(win, { active: false, state: 'FALLBACK_ACTIVE', role, backend: 'css-fallback', generation: rec.generation });
-        return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: true, capabilities: caps };
-      }
-      const gen = ++rec.generation;
-      rec.state = 'APPLYING';
-      rec.backend = 'css-fallback';
-      rec.appliedMaterial = 'none';
-      const offRes = await this.mediaController.setNativeAcrylicAsync(hwnd, false, 0, '00000000', gen, 1500);
-      if (gen !== rec.generation) {
-        return { active: false, state: rec.state, stale: true, generation: gen };
-      }
-      rec.sig = 'off';
-      rec.state = 'FALLBACK_ACTIVE';
-      rec.backend = 'css-fallback';
-      rec.lastError = offRes?.nativeError || '';
-      rec.appliedCornerPreference = 0;
-      rec.appliedMaterial = 'none';
-      this._notifyRenderer(win, { active: false, state: 'FALLBACK_ACTIVE', role, backend: 'css-fallback', generation: gen });
-      return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: Boolean(offRes?.success), capabilities: caps };
+    if (rec.sig === desiredSig && ((shouldEnable && rec.backend === 'native-swca-hybrid' && rec.state === 'ACTIVE') || (!shouldEnable && rec.backend === 'css-fallback' && rec.state === 'FALLBACK_ACTIVE')) && !rec.lastError) {
+      return {
+        active: shouldEnable,
+        state: rec.state,
+        backend: rec.backend,
+        cornerPref: cp,
+        abgrHex: hex,
+        generation: rec.generation,
+        cached: true
+      };
     }
 
-    const cornerPref = role === 'bar' ? 1 : (caps.supportsDwmRoundCorners ? 2 : 0);
-    const abgrHex = this.resolveAbgrTint(role, tbCfg, backdropTone);
-    const sig = `1|${cornerPref}|${abgrHex}`;
+    if (rec.inFlightPromise) {
+      if (rec.requestedSignature === desiredSig) {
+        return rec.inFlightPromise;
+      }
+      rec.pendingDesiredMaterial = { win, hwnd, role, tbCfg, backdropTone };
+      return rec.inFlightPromise;
+    }
 
-    if (rec.state === 'ACTIVE' || rec.backend === 'native-swca-hybrid') {
-      // Wait: rec.state was temporarily 'PROBING' above, compare prior active state stored via sig & backend
+    const executeOne = async (targetWin, targetHwnd, targetRole, targetCfg, targetTone) => {
+      const c = this.probeCapabilities(targetCfg);
+      const enable = Boolean(c.nativeAcrylicAvailable && (targetRole === 'bar' || targetRole === 'popup'));
+
+      if (!enable) {
+        rec.requestedSignature = 'off';
+        if (rec.sig === 'off' && rec.backend === 'css-fallback') {
+          rec.state = 'FALLBACK_ACTIVE';
+          this._notifyRenderer(targetWin, { active: false, state: 'FALLBACK_ACTIVE', role: targetRole, backend: 'css-fallback', generation: rec.generation });
+          return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: true, capabilities: c };
+        }
+        const gen = ++rec.generation;
+        rec.state = 'APPLYING';
+        const offRes = await this.mediaController.setNativeAcrylicAsync(targetHwnd, false, 0, '00000000', gen, 1500);
+        if (gen !== rec.generation) {
+          return { active: false, state: rec.state, stale: true, generation: gen };
+        }
+        rec.sig = 'off';
+        rec.state = 'FALLBACK_ACTIVE';
+        rec.backend = 'css-fallback';
+        rec.lastError = offRes?.nativeError || '';
+        rec.appliedCornerPreference = 0;
+        rec.appliedMaterial = 'none';
+        this._notifyRenderer(targetWin, { active: false, state: 'FALLBACK_ACTIVE', role: targetRole, backend: 'css-fallback', generation: gen });
+        return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: Boolean(offRes?.success), capabilities: c };
+      }
+
+      const isMacBarNow = targetRole === 'bar' && String(targetCfg?.style || targetCfg?.look || '').toLowerCase() === 'macos-tahoe-dock';
+      const cornerPref = (targetRole === 'bar' && !isMacBarNow) ? 1 : (c.supportsDwmRoundCorners ? 2 : 0);
+      const abgrHex = this.resolveAbgrTint(targetRole, targetCfg, targetTone);
+      const sig = `1|${cornerPref}|${abgrHex}`;
+      rec.requestedSignature = sig;
+
       if (rec.sig === sig && rec.backend === 'native-swca-hybrid' && !rec.lastError) {
         rec.state = 'ACTIVE';
-        this._notifyRenderer(win, {
-          active: true,
-          state: 'ACTIVE',
-          role,
-          backend: 'native-swca-hybrid',
-          generation: rec.generation,
-          abgrHex,
-          appliedCornerPreference: rec.appliedCornerPreference
-        });
         return {
           active: true,
           state: 'ACTIVE',
@@ -197,68 +234,88 @@ class GlassBackend {
           cached: true
         };
       }
-    }
 
-    const gen = ++rec.generation;
-    rec.state = 'APPLYING';
-    const ack = await this.mediaController.setNativeAcrylicAsync(hwnd, true, cornerPref, abgrHex, gen, 2000);
-    if (gen !== rec.generation) {
-      return { active: rec.backend === 'native-swca-hybrid', state: rec.state, stale: true, generation: gen };
-    }
+      const gen = ++rec.generation;
+      rec.state = 'APPLYING';
+      const ack = await this.mediaController.setNativeAcrylicAsync(targetHwnd, true, cornerPref, abgrHex, gen, 2000);
+      if (gen !== rec.generation) {
+        return { active: rec.backend === 'native-swca-hybrid', state: rec.state, stale: true, generation: gen };
+      }
 
-    if (ack && ack.success) {
-      rec.state = 'ACTIVE';
-      rec.sig = sig;
-      rec.backend = 'native-swca-hybrid';
-      rec.lastError = '';
-      rec.appliedCornerPreference = ack.appliedCornerPreference;
-      rec.appliedMaterial = ack.appliedMaterial;
-      this._notifyRenderer(win, {
-        active: true,
-        state: 'ACTIVE',
-        role,
-        backend: 'native-swca-hybrid',
-        requestId: ack.requestId,
+      if (ack && ack.success) {
+        rec.state = 'ACTIVE';
+        rec.sig = sig;
+        rec.backend = 'native-swca-hybrid';
+        rec.lastError = '';
+        rec.appliedCornerPreference = ack.appliedCornerPreference;
+        rec.appliedMaterial = ack.appliedMaterial;
+        this._notifyRenderer(targetWin, {
+          active: true,
+          state: 'ACTIVE',
+          role: targetRole,
+          backend: 'native-swca-hybrid',
+          requestId: ack.requestId,
+          generation: gen,
+          cornerPref: ack.appliedCornerPreference,
+          abgrHex
+        });
+        return {
+          active: true,
+          state: 'ACTIVE',
+          backend: 'native-swca-hybrid',
+          cornerPref: ack.appliedCornerPreference,
+          abgrHex,
+          requestId: ack.requestId,
+          generation: gen,
+          success: true
+        };
+      }
+
+      rec.state = 'FAILED';
+      rec.sig = '';
+      rec.backend = 'css-fallback';
+      rec.lastError = ack?.nativeError || 'native_acrylic_ack_failed';
+      rec.appliedCornerPreference = 0;
+      rec.appliedMaterial = 'none';
+      console.warn(`[GlassBackend] Native acrylic failed hwnd=${targetHwnd} gen=${gen}: ${rec.lastError}`);
+      rec.state = 'FALLBACK_ACTIVE';
+      this._notifyRenderer(targetWin, {
+        active: false,
+        state: 'FALLBACK_ACTIVE',
+        role: targetRole,
+        backend: 'css-fallback',
         generation: gen,
-        cornerPref: ack.appliedCornerPreference,
-        abgrHex
+        nativeError: rec.lastError
       });
       return {
-        active: true,
-        state: 'ACTIVE',
-        backend: 'native-swca-hybrid',
-        cornerPref: ack.appliedCornerPreference,
-        abgrHex,
-        requestId: ack.requestId,
+        active: false,
+        state: 'FALLBACK_ACTIVE',
+        backend: 'css-fallback',
         generation: gen,
-        success: true
+        success: false,
+        nativeError: rec.lastError
       };
-    }
-
-    rec.state = 'FAILED';
-    rec.sig = '';
-    rec.backend = 'css-fallback';
-    rec.lastError = ack?.nativeError || 'native_acrylic_ack_failed';
-    rec.appliedCornerPreference = 0;
-    rec.appliedMaterial = 'none';
-    console.warn(`[GlassBackend] Native acrylic failed hwnd=${hwnd} gen=${gen}: ${rec.lastError}`);
-    rec.state = 'FALLBACK_ACTIVE';
-    this._notifyRenderer(win, {
-      active: false,
-      state: 'FALLBACK_ACTIVE',
-      role,
-      backend: 'css-fallback',
-      generation: gen,
-      nativeError: rec.lastError
-    });
-    return {
-      active: false,
-      state: 'FALLBACK_ACTIVE',
-      backend: 'css-fallback',
-      generation: gen,
-      success: false,
-      nativeError: rec.lastError
     };
+
+    const runner = (async () => {
+      let result = await executeOne(win, hwnd, role, tbCfg, backdropTone);
+      while (rec.pendingDesiredMaterial) {
+        const nextReq = rec.pendingDesiredMaterial;
+        rec.pendingDesiredMaterial = null;
+        if (!nextReq.win || nextReq.win.isDestroyed()) break;
+        result = await executeOne(nextReq.win, nextReq.hwnd, nextReq.role, nextReq.tbCfg, nextReq.backdropTone);
+      }
+      return result;
+    })();
+
+    let trackedPromise;
+    trackedPromise = runner.finally(() => {
+      if (rec.inFlightPromise === trackedPromise) {
+        rec.inFlightPromise = null;
+      }
+    });
+    rec.inFlightPromise = trackedPromise;
+    return trackedPromise;
   }
 
   resolveWallpaperFileAsync() {
