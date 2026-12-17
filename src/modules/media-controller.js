@@ -10,6 +10,12 @@ class MediaSessionController extends EventEmitter {
     super();
     this.child = null;
     this.scriptPath = path.join(__dirname, 'media-session.ps1');
+    this.fastWorker = null;
+    this.fastScriptPath = path.join(__dirname, 'fast-shell-worker.ps1');
+    this.fastWorkerReady = false;
+    this.fastBuffer = '';
+    this.fastRestartTimer = null;
+    this._fastPendingRequests = new Map();
     this.buffer = '';
     this.currentMedia = {
       active: false,
@@ -219,6 +225,130 @@ class MediaSessionController extends EventEmitter {
     } catch (e) {
       console.warn('[MediaController] Spawn failed:', e.message);
     }
+    this._startFastWorker();
+  }
+
+  _startFastWorker() {
+    if (this.fastWorker || this.isStopping) return;
+    try {
+      const fw = spawn('powershell.exe', [
+        '-NoProfile',
+        '-ExecutionPolicy', 'Bypass',
+        '-File', this.fastScriptPath,
+        '-ParentPid', String(process.pid)
+      ], {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      this.fastWorker = fw;
+      fw.stderr?.on('data', chunk => {
+        const msg = chunk.toString('utf8').trim();
+        if (msg) console.warn('[MediaController FastWorker stderr]', msg.slice(0, 300));
+      });
+      fw.stdin.on('error', () => {});
+      fw.stdout.on('data', chunk => {
+        this.fastBuffer += chunk.toString('utf8');
+        let nl;
+        while ((nl = this.fastBuffer.indexOf('\n')) !== -1) {
+          const line = this.fastBuffer.slice(0, nl).trim();
+          this.fastBuffer = this.fastBuffer.slice(nl + 1);
+          if (line) this._handleFastMessage(line);
+        }
+        if (this.fastBuffer.length > 128000) this.fastBuffer = '';
+      });
+      const failFast = (reason) => {
+        if (this.fastWorker === fw) this.fastWorker = null;
+        this.fastWorkerReady = false;
+        for (const [reqId, entry] of this._fastPendingRequests.entries()) {
+          try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+          try {
+            const fbData = typeof entry.fallback === 'function' ? entry.fallback() : entry.fallback;
+            entry.resolve({ ok: false, data: fbData, reason, timedOut: false, reqId });
+          } catch {}
+        }
+        this._fastPendingRequests.clear();
+        if (!this.isStopping) {
+          if (this.fastRestartTimer) clearTimeout(this.fastRestartTimer);
+          this.fastRestartTimer = setTimeout(() => {
+            if (!this.isStopping) this._startFastWorker();
+          }, 2500);
+          if (typeof this.fastRestartTimer.unref === 'function') this.fastRestartTimer.unref();
+        }
+      };
+      fw.on('error', (err) => failFast(err?.message || 'fast_worker_error'));
+      fw.on('exit', (code, signal) => failFast(`fast_worker_exited:${code ?? signal ?? 'unknown'}`));
+    } catch (e) {
+      console.warn('[MediaController] FastWorker spawn failed:', e.message);
+    }
+  }
+
+  _handleFastMessage(line) {
+    try {
+      const data = JSON.parse(line);
+      if (data.fast_worker_ready) {
+        this.fastWorkerReady = true;
+        return;
+      }
+      if (data.reply && data.reply.reqId) {
+        const rep = data.reply;
+        const entry = this._fastPendingRequests.get(rep.reqId);
+        if (entry) {
+          this._fastPendingRequests.delete(rep.reqId);
+          try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+          try {
+            entry.resolve({
+              ok: Boolean(rep.ok),
+              data: rep.data !== undefined ? rep.data : null,
+              reason: String(rep.reason || ''),
+              timedOut: false,
+              reqId: rep.reqId
+            });
+          } catch {}
+        }
+        return;
+      }
+      if (data.window_action_result) {
+        this.emit('window-action-result', data.window_action_result);
+      }
+    } catch {}
+  }
+
+  _sendFastRequest(cmd, timeoutMs = 2000, fallback = null, prefix = 'fast', allowSlowFallback = true) {
+    if (!cmd) {
+      const fbData = typeof fallback === 'function' ? fallback() : fallback;
+      return Promise.resolve({ ok: false, data: fbData, reason: 'invalid_command', timedOut: false });
+    }
+    const fw = this.fastWorker;
+    if (!this.isStopping && this.fastWorkerReady && fw && fw.stdin && !fw.stdin.destroyed && fw.stdin.writable) {
+      const reqId = this._nextReqId(prefix);
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          const entry = this._fastPendingRequests.get(reqId);
+          if (!entry) return;
+          this._fastPendingRequests.delete(reqId);
+          const fbData = typeof fallback === 'function' ? fallback() : fallback;
+          resolve({ ok: false, data: fbData, reason: 'timeout', timedOut: true, reqId });
+        }, Math.max(200, Number(timeoutMs || 2000)));
+        if (typeof timer.unref === 'function') timer.unref();
+        this._fastPendingRequests.set(reqId, { resolve, timer, fallback });
+        try {
+          fw.stdin.write(`r ${reqId} ${cmd}\n`);
+        } catch (e) {
+          const entry = this._fastPendingRequests.get(reqId);
+          if (entry) {
+            this._fastPendingRequests.delete(reqId);
+            clearTimeout(entry.timer);
+            const fbData = typeof fallback === 'function' ? fallback() : fallback;
+            resolve({ ok: false, data: fbData, reason: e?.message || 'fast_write_failed', timedOut: false, reqId });
+          }
+        }
+      });
+    }
+    if (!allowSlowFallback) {
+      const fbData = typeof fallback === 'function' ? fallback() : fallback;
+      return Promise.resolve({ ok: false, data: fbData, reason: 'fast_worker_unavailable', timedOut: false });
+    }
+    return this._sendRequest(cmd, timeoutMs, fallback, prefix);
   }
 
   sendCommand(cmd) {
@@ -298,10 +428,10 @@ class MediaSessionController extends EventEmitter {
     const nextMute = !this.currentVolume.muted;
     return this._sendRequest(`mute ${nextMute ? 1 : 0}`, 1500, { muted: nextMute }, 'mute');
   }
-  triggerStartMenu() { this.sendCommand('start_menu'); }
-  triggerStartMenuAsync() { return this._sendRequest('start_menu', 2000, { target: 'start-menu' }, 'start'); }
-  triggerSearch() { this.sendCommand(`win_chord ${0x53}`); }
-  triggerSearchAsync() { return this._sendRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search'); }
+  triggerStartMenu() { this._sendFastRequest('start_menu', 2000, { target: 'start-menu' }, 'start').catch(() => {}); }
+  triggerStartMenuAsync() { return this._sendFastRequest('start_menu', 2200, { target: 'start-menu' }, 'start'); }
+  triggerSearch() { this._sendFastRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search').catch(() => {}); }
+  triggerSearchAsync() { return this._sendFastRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search'); }
   searchIndex(query) {
     const q = String(query || '').trim();
     if (q.length < 2) return Promise.resolve([]);
@@ -316,10 +446,10 @@ class MediaSessionController extends EventEmitter {
     return this._sendRequest('get_start_apps', 6500, { items: [] }, 'apps')
       .then((res) => (Array.isArray(res?.data?.items) ? res.data.items : []));
   }
-  triggerChevron() { this.sendCommand(`win_chord ${0x42}`); }
-  triggerChevronAsync() { return this._sendRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev'); }
-  triggerActionCenter() { this.sendCommand('action_center'); }
-  triggerActionCenterAsync() { return this._sendRequest('action_center', 2000, { target: 'action-center' }, 'ac'); }
+  triggerChevron() { this._sendFastRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev').catch(() => {}); }
+  triggerChevronAsync() { return this._sendFastRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev'); }
+  triggerActionCenter() { this._sendFastRequest('action_center', 2000, { target: 'action-center' }, 'ac').catch(() => {}); }
+  triggerActionCenterAsync() { return this._sendFastRequest('action_center', 2000, { target: 'action-center' }, 'ac'); }
   hideTaskbar(includeSecondary = true, _releaseEdge = false) {
     this.sendCommand(`taskbar_hide ${includeSecondary ? 1 : 0} 0`);
   }
@@ -501,17 +631,30 @@ class MediaSessionController extends EventEmitter {
     if (!procName) return Promise.resolve({ ok: false, data: null, reason: 'missing_proc' });
     return this._sendRequest(`tray_quit ${procName}`, 2000, { proc: procName, closed: false }, 'tquit');
   }
-  toggleShowDesktop() { this.sendCommand('show_desktop'); }
-  toggleShowDesktopAsync() { return this._sendRequest('show_desktop', 2000, { target: 'show-desktop' }, 'desk'); }
-  triggerTaskView() { this.sendCommand('task_view'); }
-  triggerTaskViewAsync() { return this._sendRequest('task_view', 2000, { target: 'task-view' }, 'tv'); }
+  toggleShowDesktop() { this._sendFastRequest('show_desktop', 2000, { target: 'show-desktop' }, 'desk').catch(() => {}); }
+  toggleShowDesktopAsync() { return this._sendFastRequest('show_desktop', 2000, { target: 'show-desktop' }, 'desk'); }
+  triggerTaskView() { this._sendFastRequest('task_view', 2000, { target: 'task-view' }, 'tv').catch(() => {}); }
+  triggerTaskViewAsync() { return this._sendFastRequest('task_view', 2000, { target: 'task-view' }, 'tv'); }
   openRunDialog() { this.sendCommand('run_dialog'); }
   openRunDialogAsync() { return this._sendRequest('run_dialog', 2000, { target: 'run-dialog' }, 'run'); }
   getBatteryStatus() {
     return this._sendRequest('battery_get', 1500, { available: false, percent: 100, charging: true }, 'bat')
       .then((res) => res.data || { available: false, percent: 100, charging: true });
   }
-  windowActionAsync(action, hwnd, timeoutMs = 5000) {
+  launchWithMonitorAsync(spec = {}) {
+    if (!spec?.file) return Promise.resolve({ ok: false, data: null, reason: 'missing_launch_file' });
+    const b64 = Buffer.from(JSON.stringify(spec), 'utf8').toString('base64');
+    return this._sendFastRequest(`launch_mon ${b64}`, 3000, { target: String(spec.file) }, 'lmon', false);
+  }
+  moveNewWindowToMonitorAsync(hwnd, workBounds) {
+    if (!hwnd || !workBounds) return Promise.resolve({ ok: false, data: null, reason: 'invalid_move_args' });
+    const wx = Math.round(Number(workBounds.x) || 0);
+    const wy = Math.round(Number(workBounds.y) || 0);
+    const ww = Math.max(320, Math.round(Number(workBounds.width) || 800));
+    const wh = Math.max(220, Math.round(Number(workBounds.height) || 600));
+    return this._sendFastRequest(`move_new_window ${hwnd} ${wx} ${wy} ${ww} ${wh}`, 1600, { hwnd: String(hwnd), moved: false }, 'mwin', false);
+  }
+  windowActionAsync(action, hwnd, timeoutMs = 4000) {
     const cmdMap = {
       focus: 'window_focus',
       min: 'window_min',
@@ -525,7 +668,7 @@ class MediaSessionController extends EventEmitter {
       return Promise.resolve({ ok: false, data: null, reason: 'invalid_window_action', fallback: null });
     }
     const localReqId = this._nextReqId('wa');
-    return this._sendRequest(`${cmd} ${hwnd} ${localReqId}`, timeoutMs, { hwnd: String(hwnd), action, state: '' }, 'wa')
+    return this._sendFastRequest(`${cmd} ${hwnd} ${localReqId}`, timeoutMs, { hwnd: String(hwnd), action, state: '' }, 'wa')
       .then((res) => ({
         ok: Boolean(res.ok),
         data: { hwnd: String(hwnd), action, state: String(res.data?.state || '') },
@@ -746,11 +889,11 @@ class MediaSessionController extends EventEmitter {
   triggerEmojiAsync() { return this._sendRequest(`win_chord ${0xBE}`, 2000, { target: 'emoji' }, 'emoji'); }
   triggerCast() { this.sendCommand(`win_chord ${0x4B}`); }
   triggerCastAsync() { return this._sendRequest(`win_chord ${0x4B}`, 2000, { target: 'cast' }, 'cast'); }
-  triggerPowerMenu() { this.sendCommand('power_menu'); }
-  triggerPowerMenuAsync() { return this._sendRequest('power_menu', 2000, { target: 'power-menu' }, 'pm'); }
-  openWidgets() { this.sendCommand('open_widgets'); }
-  openWidgetsAsync() { return this._sendRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg'); }
-  showDesktop() { this.sendCommand('show_desktop'); }
+  triggerPowerMenu() { this._sendFastRequest('power_menu', 2000, { target: 'power-menu' }, 'pm').catch(() => {}); }
+  triggerPowerMenuAsync() { return this._sendFastRequest('power_menu', 2000, { target: 'power-menu' }, 'pm'); }
+  openWidgets() { this._sendFastRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg').catch(() => {}); }
+  openWidgetsAsync() { return this._sendFastRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg'); }
+  showDesktop() { this.toggleShowDesktop(); }
 
   syncDwmPreviews(slots) {
     if (!Array.isArray(slots) || slots.length === 0) {
@@ -1118,10 +1261,41 @@ class MediaSessionController extends EventEmitter {
   stop() {
     this.isStopping = true;
     this.helperReady = false;
+    this.fastWorkerReady = false;
     this._failAllPendingRequests('controller_stopped');
+    for (const [reqId, entry] of this._fastPendingRequests.entries()) {
+      try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+      try {
+        const fbData = typeof entry.fallback === 'function' ? entry.fallback() : entry.fallback;
+        entry.resolve({ ok: false, data: fbData, reason: 'controller_stopped', timedOut: false, reqId });
+      } catch {}
+    }
+    this._fastPendingRequests.clear();
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
+    }
+    if (this.fastRestartTimer) {
+      clearTimeout(this.fastRestartTimer);
+      this.fastRestartTimer = null;
+    }
+    if (this.fastWorker) {
+      const fw = this.fastWorker;
+      let fwTimer = null;
+      const cancelFw = () => { if (fwTimer) { clearTimeout(fwTimer); fwTimer = null; } };
+      try { fw.once('exit', cancelFw); } catch {}
+      try {
+        if (fw.stdin && !fw.stdin.destroyed && fw.stdin.writable) {
+          fw.stdin.write('quit\n');
+          fw.stdin.end();
+        }
+      } catch {}
+      fwTimer = setTimeout(() => {
+        fwTimer = null;
+        try { if (!fw.killed) fw.kill(); } catch {}
+      }, 600);
+      if (typeof fwTimer.unref === 'function') fwTimer.unref();
+      this.fastWorker = null;
     }
     if (this.child) {
       const ch = this.child;

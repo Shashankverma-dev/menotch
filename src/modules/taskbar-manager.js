@@ -140,6 +140,7 @@ class TaskbarManager {
     this.lastValidThumbCache = new BoundedTtlCache(16, 120 * 1000);
     this.ignoreMouseState = new Map();
     this.lastFullscreenByDisplay = new Map();
+    this._pendingMonitorLaunches = [];
     this.interactiveMoveActive = false;
     this.interactiveMoveHwnd = '';
     this.interactiveMoveAt = 0;
@@ -198,6 +199,8 @@ class TaskbarManager {
     this._topologyPhysicalBoundsCache = new Map();
     this._pendingPopupRendererReadyResolvers = new Map();
     this._baselineRecoveryTimer = null;
+    this._baselineRecoveryAttempt = 0;
+    this._clipGenByHwnd = new Map();
     this.lifecycleHistory = [];
     this.windowController = new TaskbarWindowController();
   }
@@ -469,6 +472,90 @@ class TaskbarManager {
     return null;
   }
 
+  _resolveOriginatingDisplay(event, opts = {}) {
+    const displays = screen.getAllDisplays();
+    const senderWin = event?.sender ? BrowserWindow.fromWebContents(event.sender) : null;
+    const surface = senderWin ? this.getSurfaceForWindow(senderWin) : null;
+    let displayId = surface?.displayId ?? (senderWin ? this.getDisplayIdForWindow(senderWin) : null);
+    if (displayId == null && Number.isFinite(Number(opts?.displayId))) {
+      displayId = Number(opts.displayId);
+    }
+    let display = displayId != null ? displays.find(d => d.id === displayId) : null;
+    if (!display) {
+      try {
+        display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      } catch { }
+    }
+    display = display || screen.getPrimaryDisplay() || displays[0] || null;
+    const physMon = display ? this._resolveMonitorPhysicalBounds(display, senderWin) : null;
+    const physWork = display ? this._dipBoundsToPhysical(display, display.workArea || display.bounds, senderWin) : null;
+    return { senderWin, surface, display, physMon, physWork: physWork || physMon };
+  }
+
+  _registerPendingMonitorLaunch(targetHint, aumidHint, originInfo, baselineHwnds) {
+    if (!originInfo?.display || !originInfo?.physMon || !originInfo?.physWork) return;
+    const now = Date.now();
+    this._pendingMonitorLaunches = (this._pendingMonitorLaunches || []).filter(p => (now - p.createdAt) < 3200).slice(-4);
+    const rawLower = String(targetHint || '').trim().toLowerCase();
+    const exeBase = path.win32.basename(rawLower).replace(/\.exe$/i, '').replace(/:$/, '');
+    const aumidLow = String(aumidHint || '').trim().toLowerCase();
+    const pkgFamily = aumidLow.includes('!') ? aumidLow.split('!')[0].split('_')[0] : '';
+    this._pendingMonitorLaunches.push({
+      id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      targetDisplayId: originInfo.display.id,
+      physMon: originInfo.physMon,
+      physWork: originInfo.physWork,
+      exeBase,
+      aumidLow,
+      pkgFamily,
+      baselineHwnds: baselineHwnds instanceof Set ? baselineHwnds : new Set(),
+      createdAt: now
+    });
+  }
+
+  _reconcilePendingMonitorLaunches(list) {
+    if (!Array.isArray(this._pendingMonitorLaunches) || this._pendingMonitorLaunches.length === 0 || !Array.isArray(list)) {
+      return;
+    }
+    const now = Date.now();
+    const remaining = [];
+    for (const pending of this._pendingMonitorLaunches) {
+      if ((now - pending.createdAt) >= 3200) continue;
+      let handled = false;
+      for (const w of list) {
+        if (!w || !w.hwnd || w.isMin || w.onCurrentDesktop === false) continue;
+        const hwndStr = String(w.hwnd);
+        if (pending.baselineHwnds.has(hwndStr)) continue;
+        const wProc = String(w.proc || w.processName || '').toLowerCase().replace(/\.exe$/i, '');
+        const wPathBase = w.path ? path.win32.basename(String(w.path).toLowerCase()).replace(/\.exe$/i, '') : '';
+        const wAumid = String(w.aumid || '').toLowerCase();
+        const matches =
+          (pending.aumidLow && wAumid === pending.aumidLow) ||
+          (pending.pkgFamily && wAumid.startsWith(pending.pkgFamily)) ||
+          (pending.exeBase && (wProc === pending.exeBase || wPathBase === pending.exeBase)) ||
+          (pending.exeBase === 'ms-settings' && wProc === 'systemsettings') ||
+          (pending.exeBase === 'calculator' && (wProc === 'calculatorapp' || wAumid.includes('windowscalculator'))) ||
+          (pending.exeBase === 'explorer' && (wProc === 'explorer' || String(w.className || '').toLowerCase() === 'cabinetwclass'));
+        if (!matches) continue;
+
+        const [sx, sy, sw, sh] = String(w.screen || '').split(',').map(Number);
+        const pm = pending.physMon;
+        const alreadyOnTarget = (sw > 0 && sh > 0)
+          ? (Math.abs(sx - pm.x) <= 8 && Math.abs(sy - pm.y) <= 8)
+          : (w.bounds && (w.bounds.right > w.bounds.left) &&
+             ((w.bounds.left + w.bounds.right) / 2) >= pm.x && ((w.bounds.left + w.bounds.right) / 2) < (pm.x + pm.width) &&
+             ((w.bounds.top + w.bounds.bottom) / 2) >= pm.y && ((w.bounds.top + w.bounds.bottom) / 2) < (pm.y + pm.height));
+        if (!alreadyOnTarget && typeof this.mediaController?.moveNewWindowToMonitorAsync === 'function') {
+          this.mediaController.moveNewWindowToMonitorAsync(hwndStr, pending.physWork).catch(() => {});
+        }
+        handled = true;
+        break;
+      }
+      if (!handled) remaining.push(pending);
+    }
+    this._pendingMonitorLaunches = remaining;
+  }
+
   getUwpIconDataUrl(target) {
     const entry = this.getUwpEntry(target);
     if (!entry) return null;
@@ -489,6 +576,90 @@ class TaskbarManager {
       }
     }
     return null;
+  }
+
+  _resolveOriginatingDisplay(event, opts = {}) {
+    const displays = screen.getAllDisplays();
+    const senderWin = event?.sender ? BrowserWindow.fromWebContents(event.sender) : null;
+    const surface = senderWin ? this.getSurfaceForWindow(senderWin) : null;
+    let displayId = surface?.displayId ?? (senderWin ? this.getDisplayIdForWindow(senderWin) : null);
+    if (displayId == null && Number.isFinite(Number(opts?.displayId))) {
+      displayId = Number(opts.displayId);
+    }
+    let display = displayId != null ? displays.find(d => d.id === displayId) : null;
+    if (!display) {
+      try {
+        display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      } catch { }
+    }
+    display = display || screen.getPrimaryDisplay() || displays[0] || null;
+    const physMon = display ? this._resolveMonitorPhysicalBounds(display, senderWin) : null;
+    const physWork = display ? this._dipBoundsToPhysical(display, display.workArea || display.bounds, senderWin) : null;
+    return { senderWin, surface, display, physMon, physWork: physWork || physMon };
+  }
+
+  _registerPendingMonitorLaunch(targetHint, aumidHint, originInfo, baselineHwnds) {
+    if (!originInfo?.display || !originInfo?.physMon || !originInfo?.physWork) return;
+    const now = Date.now();
+    this._pendingMonitorLaunches = (this._pendingMonitorLaunches || []).filter(p => (now - p.createdAt) < 3200).slice(-4);
+    const rawLower = String(targetHint || '').trim().toLowerCase();
+    const exeBase = path.win32.basename(rawLower).replace(/\.exe$/i, '').replace(/:$/, '');
+    const aumidLow = String(aumidHint || '').trim().toLowerCase();
+    const pkgFamily = aumidLow.includes('!') ? aumidLow.split('!')[0].split('_')[0] : '';
+    this._pendingMonitorLaunches.push({
+      id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      targetDisplayId: originInfo.display.id,
+      physMon: originInfo.physMon,
+      physWork: originInfo.physWork,
+      exeBase,
+      aumidLow,
+      pkgFamily,
+      baselineHwnds: baselineHwnds instanceof Set ? baselineHwnds : new Set(),
+      createdAt: now
+    });
+  }
+
+  _reconcilePendingMonitorLaunches(list) {
+    if (!Array.isArray(this._pendingMonitorLaunches) || this._pendingMonitorLaunches.length === 0 || !Array.isArray(list)) {
+      return;
+    }
+    const now = Date.now();
+    const remaining = [];
+    for (const pending of this._pendingMonitorLaunches) {
+      if ((now - pending.createdAt) >= 3200) continue;
+      let handled = false;
+      for (const w of list) {
+        if (!w || !w.hwnd || w.isMin || w.onCurrentDesktop === false) continue;
+        const hwndStr = String(w.hwnd);
+        if (pending.baselineHwnds.has(hwndStr)) continue;
+        const wProc = String(w.proc || w.processName || '').toLowerCase().replace(/\.exe$/i, '');
+        const wPathBase = w.path ? path.win32.basename(String(w.path).toLowerCase()).replace(/\.exe$/i, '') : '';
+        const wAumid = String(w.aumid || '').toLowerCase();
+        const matches =
+          (pending.aumidLow && wAumid === pending.aumidLow) ||
+          (pending.pkgFamily && wAumid.startsWith(pending.pkgFamily)) ||
+          (pending.exeBase && (wProc === pending.exeBase || wPathBase === pending.exeBase)) ||
+          (pending.exeBase === 'ms-settings' && wProc === 'systemsettings') ||
+          (pending.exeBase === 'calculator' && (wProc === 'calculatorapp' || wAumid.includes('windowscalculator'))) ||
+          (pending.exeBase === 'explorer' && (wProc === 'explorer' || String(w.className || '').toLowerCase() === 'cabinetwclass'));
+        if (!matches) continue;
+
+        const [sx, sy, sw, sh] = String(w.screen || '').split(',').map(Number);
+        const pm = pending.physMon;
+        const alreadyOnTarget = (sw > 0 && sh > 0)
+          ? (Math.abs(sx - pm.x) <= 8 && Math.abs(sy - pm.y) <= 8)
+          : (w.bounds && (w.bounds.right > w.bounds.left) &&
+             ((w.bounds.left + w.bounds.right) / 2) >= pm.x && ((w.bounds.left + w.bounds.right) / 2) < (pm.x + pm.width) &&
+             ((w.bounds.top + w.bounds.bottom) / 2) >= pm.y && ((w.bounds.top + w.bounds.bottom) / 2) < (pm.y + pm.height));
+        if (!alreadyOnTarget && typeof this.mediaController?.moveNewWindowToMonitorAsync === 'function') {
+          this.mediaController.moveNewWindowToMonitorAsync(hwndStr, pending.physWork).catch(() => {});
+        }
+        handled = true;
+        break;
+      }
+      if (!handled) remaining.push(pending);
+    }
+    this._pendingMonitorLaunches = remaining;
   }
 
   initUwpCatalog() {
@@ -1340,6 +1511,90 @@ class TaskbarManager {
     return null;
   }
 
+  _resolveOriginatingDisplay(event, opts = {}) {
+    const displays = screen.getAllDisplays();
+    const senderWin = event?.sender ? BrowserWindow.fromWebContents(event.sender) : null;
+    const surface = senderWin ? this.getSurfaceForWindow(senderWin) : null;
+    let displayId = surface?.displayId ?? (senderWin ? this.getDisplayIdForWindow(senderWin) : null);
+    if (displayId == null && Number.isFinite(Number(opts?.displayId))) {
+      displayId = Number(opts.displayId);
+    }
+    let display = displayId != null ? displays.find(d => d.id === displayId) : null;
+    if (!display) {
+      try {
+        display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      } catch { }
+    }
+    display = display || screen.getPrimaryDisplay() || displays[0] || null;
+    const physMon = display ? this._resolveMonitorPhysicalBounds(display, senderWin) : null;
+    const physWork = display ? this._dipBoundsToPhysical(display, display.workArea || display.bounds, senderWin) : null;
+    return { senderWin, surface, display, physMon, physWork: physWork || physMon };
+  }
+
+  _registerPendingMonitorLaunch(targetHint, aumidHint, originInfo, baselineHwnds) {
+    if (!originInfo?.display || !originInfo?.physMon || !originInfo?.physWork) return;
+    const now = Date.now();
+    this._pendingMonitorLaunches = (this._pendingMonitorLaunches || []).filter(p => (now - p.createdAt) < 3200).slice(-4);
+    const rawLower = String(targetHint || '').trim().toLowerCase();
+    const exeBase = path.win32.basename(rawLower).replace(/\.exe$/i, '').replace(/:$/, '');
+    const aumidLow = String(aumidHint || '').trim().toLowerCase();
+    const pkgFamily = aumidLow.includes('!') ? aumidLow.split('!')[0].split('_')[0] : '';
+    this._pendingMonitorLaunches.push({
+      id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      targetDisplayId: originInfo.display.id,
+      physMon: originInfo.physMon,
+      physWork: originInfo.physWork,
+      exeBase,
+      aumidLow,
+      pkgFamily,
+      baselineHwnds: baselineHwnds instanceof Set ? baselineHwnds : new Set(),
+      createdAt: now
+    });
+  }
+
+  _reconcilePendingMonitorLaunches(list) {
+    if (!Array.isArray(this._pendingMonitorLaunches) || this._pendingMonitorLaunches.length === 0 || !Array.isArray(list)) {
+      return;
+    }
+    const now = Date.now();
+    const remaining = [];
+    for (const pending of this._pendingMonitorLaunches) {
+      if ((now - pending.createdAt) >= 3200) continue;
+      let handled = false;
+      for (const w of list) {
+        if (!w || !w.hwnd || w.isMin || w.onCurrentDesktop === false) continue;
+        const hwndStr = String(w.hwnd);
+        if (pending.baselineHwnds.has(hwndStr)) continue;
+        const wProc = String(w.proc || w.processName || '').toLowerCase().replace(/\.exe$/i, '');
+        const wPathBase = w.path ? path.win32.basename(String(w.path).toLowerCase()).replace(/\.exe$/i, '') : '';
+        const wAumid = String(w.aumid || '').toLowerCase();
+        const matches =
+          (pending.aumidLow && wAumid === pending.aumidLow) ||
+          (pending.pkgFamily && wAumid.startsWith(pending.pkgFamily)) ||
+          (pending.exeBase && (wProc === pending.exeBase || wPathBase === pending.exeBase)) ||
+          (pending.exeBase === 'ms-settings' && wProc === 'systemsettings') ||
+          (pending.exeBase === 'calculator' && (wProc === 'calculatorapp' || wAumid.includes('windowscalculator'))) ||
+          (pending.exeBase === 'explorer' && (wProc === 'explorer' || String(w.className || '').toLowerCase() === 'cabinetwclass'));
+        if (!matches) continue;
+
+        const [sx, sy, sw, sh] = String(w.screen || '').split(',').map(Number);
+        const pm = pending.physMon;
+        const alreadyOnTarget = (sw > 0 && sh > 0)
+          ? (Math.abs(sx - pm.x) <= 8 && Math.abs(sy - pm.y) <= 8)
+          : (w.bounds && (w.bounds.right > w.bounds.left) &&
+             ((w.bounds.left + w.bounds.right) / 2) >= pm.x && ((w.bounds.left + w.bounds.right) / 2) < (pm.x + pm.width) &&
+             ((w.bounds.top + w.bounds.bottom) / 2) >= pm.y && ((w.bounds.top + w.bounds.bottom) / 2) < (pm.y + pm.height));
+        if (!alreadyOnTarget && typeof this.mediaController?.moveNewWindowToMonitorAsync === 'function') {
+          this.mediaController.moveNewWindowToMonitorAsync(hwndStr, pending.physWork).catch(() => {});
+        }
+        handled = true;
+        break;
+      }
+      if (!handled) remaining.push(pending);
+    }
+    this._pendingMonitorLaunches = remaining;
+  }
+
   hasAnyOpenPopup(displayId) {
     return this.openPopupDisplays.has(displayId) || this.macDockOpenPopupDisplays.has(displayId);
   }
@@ -1658,9 +1913,12 @@ class TaskbarManager {
     }
   }
 
-  _scheduleBaselineRecovery() {
-    if (this._baselineRecoveryTimer || typeof this.mediaController?.requestWorkAreaBaselineAsync !== 'function') return;
+  _scheduleBaselineRecovery(attempt = 0) {
+    if (this._baselineRecoveryTimer || attempt >= 3 || typeof this.mediaController?.requestWorkAreaBaselineAsync !== 'function') return;
+    const delays = [220, 600, 1200];
+    const delayMs = delays[Math.min(delays.length - 1, Math.max(0, attempt))];
     const topoAtSchedule = this.topologyGen;
+    this._baselineRecoveryAttempt = attempt + 1;
     this._baselineRecoveryTimer = setTimeout(() => {
       this._baselineRecoveryTimer = null;
       if (topoAtSchedule !== this.topologyGen || !this.settings?.customTaskbar?.enabled) return;
@@ -1668,11 +1926,18 @@ class TaskbarManager {
         if (topoAtSchedule !== this.topologyGen) return;
         if (res && (res.monitors || res.data?.monitors)) {
           this.workAreaBaseline = res.data || res;
+          this._baselineRecoveryAttempt = 0;
           this.updateBounds();
           this.broadcastDisplayInfo();
+        } else if (this._baselineRecoveryAttempt < 3) {
+          this._scheduleBaselineRecovery(this._baselineRecoveryAttempt);
         }
-      }).catch(() => { });
-    }, 220);
+      }).catch(() => {
+        if (topoAtSchedule === this.topologyGen && this._baselineRecoveryAttempt < 3) {
+          this._scheduleBaselineRecovery(this._baselineRecoveryAttempt);
+        }
+      });
+    }, delayMs);
     if (typeof this._baselineRecoveryTimer.unref === 'function') this._baselineRecoveryTimer.unref();
   }
 
@@ -1697,7 +1962,9 @@ class TaskbarManager {
       physicalBounds.height > 100
     );
     if (!physicalBoundsReliable) {
-      this._scheduleBaselineRecovery();
+      this._scheduleBaselineRecovery(this._baselineRecoveryAttempt || 0);
+    } else {
+      this._baselineRecoveryAttempt = 0;
     }
     try {
       win.webContents.send('taskbar:display-info', {
@@ -2870,10 +3137,9 @@ class TaskbarManager {
         this.windowController.commitBounds(displayId, win, nextBounds, display, 'updateBounds', 'TaskbarManager');
         const hwnd = this.getHwndString(win);
         if (this.isMacTahoeDesktop(tbCfg) && process.env.MENOTCH_NATIVE_ACRYLIC === '1') {
-          if (hwnd) this._clippedWindows?.add(hwnd);
           this._clipMacBarWindow(win, display);
-        } else if (hwnd && this._clippedWindows?.delete(hwnd) && typeof this.mediaController?.clipWindowRegionAsync === 'function') {
-          this.mediaController.clipWindowRegionAsync(hwnd, 0, 0, 0).catch(() => { });
+        } else if (hwnd && this._clippedWindows?.has(hwnd)) {
+          this._syncNativeWindowClip(win, display, hwnd, 12, false).catch(() => { });
         }
       }
     }
@@ -2895,6 +3161,21 @@ class TaskbarManager {
       if (nextPopBounds) {
         st.popupBounds = nextPopBounds;
         this.windowController.commitPopupBounds(displayId, pWin, nextPopBounds, display, 'updateBounds:popup', 'TaskbarManager');
+        const pHwnd = this.getHwndString(pWin);
+        if (pHwnd && this._clippedWindows?.has(pHwnd)) {
+          const pSpec = POPUP_SPECS[st.popupKind] || { cornerRadius: 12 };
+          const pid = st.popupAnchorReq?.popupId ?? null;
+          const crid = String(st.popupAnchorReq?.clientReqId || '');
+          this._syncNativeWindowClip(
+            pWin,
+            display,
+            pHwnd,
+            Math.max(0, Number(pSpec.cornerRadius || 12)),
+            true,
+            () => this.displayMap.get(displayId)?.popupAnchorReq?.popupId === pid &&
+                  (!crid || this.displayMap.get(displayId)?.popupAnchorReq?.clientReqId === crid)
+          ).catch(() => { });
+        }
       }
     }
   }
@@ -2930,6 +3211,90 @@ class TaskbarManager {
     return null;
   }
 
+  _resolveOriginatingDisplay(event, opts = {}) {
+    const displays = screen.getAllDisplays();
+    const senderWin = event?.sender ? BrowserWindow.fromWebContents(event.sender) : null;
+    const surface = senderWin ? this.getSurfaceForWindow(senderWin) : null;
+    let displayId = surface?.displayId ?? (senderWin ? this.getDisplayIdForWindow(senderWin) : null);
+    if (displayId == null && Number.isFinite(Number(opts?.displayId))) {
+      displayId = Number(opts.displayId);
+    }
+    let display = displayId != null ? displays.find(d => d.id === displayId) : null;
+    if (!display) {
+      try {
+        display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      } catch { }
+    }
+    display = display || screen.getPrimaryDisplay() || displays[0] || null;
+    const physMon = display ? this._resolveMonitorPhysicalBounds(display, senderWin) : null;
+    const physWork = display ? this._dipBoundsToPhysical(display, display.workArea || display.bounds, senderWin) : null;
+    return { senderWin, surface, display, physMon, physWork: physWork || physMon };
+  }
+
+  _registerPendingMonitorLaunch(targetHint, aumidHint, originInfo, baselineHwnds) {
+    if (!originInfo?.display || !originInfo?.physMon || !originInfo?.physWork) return;
+    const now = Date.now();
+    this._pendingMonitorLaunches = (this._pendingMonitorLaunches || []).filter(p => (now - p.createdAt) < 3200).slice(-4);
+    const rawLower = String(targetHint || '').trim().toLowerCase();
+    const exeBase = path.win32.basename(rawLower).replace(/\.exe$/i, '').replace(/:$/, '');
+    const aumidLow = String(aumidHint || '').trim().toLowerCase();
+    const pkgFamily = aumidLow.includes('!') ? aumidLow.split('!')[0].split('_')[0] : '';
+    this._pendingMonitorLaunches.push({
+      id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      targetDisplayId: originInfo.display.id,
+      physMon: originInfo.physMon,
+      physWork: originInfo.physWork,
+      exeBase,
+      aumidLow,
+      pkgFamily,
+      baselineHwnds: baselineHwnds instanceof Set ? baselineHwnds : new Set(),
+      createdAt: now
+    });
+  }
+
+  _reconcilePendingMonitorLaunches(list) {
+    if (!Array.isArray(this._pendingMonitorLaunches) || this._pendingMonitorLaunches.length === 0 || !Array.isArray(list)) {
+      return;
+    }
+    const now = Date.now();
+    const remaining = [];
+    for (const pending of this._pendingMonitorLaunches) {
+      if ((now - pending.createdAt) >= 3200) continue;
+      let handled = false;
+      for (const w of list) {
+        if (!w || !w.hwnd || w.isMin || w.onCurrentDesktop === false) continue;
+        const hwndStr = String(w.hwnd);
+        if (pending.baselineHwnds.has(hwndStr)) continue;
+        const wProc = String(w.proc || w.processName || '').toLowerCase().replace(/\.exe$/i, '');
+        const wPathBase = w.path ? path.win32.basename(String(w.path).toLowerCase()).replace(/\.exe$/i, '') : '';
+        const wAumid = String(w.aumid || '').toLowerCase();
+        const matches =
+          (pending.aumidLow && wAumid === pending.aumidLow) ||
+          (pending.pkgFamily && wAumid.startsWith(pending.pkgFamily)) ||
+          (pending.exeBase && (wProc === pending.exeBase || wPathBase === pending.exeBase)) ||
+          (pending.exeBase === 'ms-settings' && wProc === 'systemsettings') ||
+          (pending.exeBase === 'calculator' && (wProc === 'calculatorapp' || wAumid.includes('windowscalculator'))) ||
+          (pending.exeBase === 'explorer' && (wProc === 'explorer' || String(w.className || '').toLowerCase() === 'cabinetwclass'));
+        if (!matches) continue;
+
+        const [sx, sy, sw, sh] = String(w.screen || '').split(',').map(Number);
+        const pm = pending.physMon;
+        const alreadyOnTarget = (sw > 0 && sh > 0)
+          ? (Math.abs(sx - pm.x) <= 8 && Math.abs(sy - pm.y) <= 8)
+          : (w.bounds && (w.bounds.right > w.bounds.left) &&
+             ((w.bounds.left + w.bounds.right) / 2) >= pm.x && ((w.bounds.left + w.bounds.right) / 2) < (pm.x + pm.width) &&
+             ((w.bounds.top + w.bounds.bottom) / 2) >= pm.y && ((w.bounds.top + w.bounds.bottom) / 2) < (pm.y + pm.height));
+        if (!alreadyOnTarget && typeof this.mediaController?.moveNewWindowToMonitorAsync === 'function') {
+          this.mediaController.moveNewWindowToMonitorAsync(hwndStr, pending.physWork).catch(() => {});
+        }
+        handled = true;
+        break;
+      }
+      if (!handled) remaining.push(pending);
+    }
+    this._pendingMonitorLaunches = remaining;
+  }
+
   async pushWallpaperBackdropToDock(displayId, force = false) {
     if (!this.glassBackend) return;
     const dockWin = this.macDockWindows.get(displayId);
@@ -2952,27 +3317,57 @@ class TaskbarManager {
     } catch { }
   }
 
-  _clipMacBarWindow(win, display) {
-    if (!win || win.isDestroyed() || !display || typeof this.mediaController?.clipWindowRegionAsync !== 'function') return;
-    const hwnd = this.getHwndString(win);
-    if (!hwnd) return;
-    const b = win.getBounds();
+  async _syncNativeWindowClip(win, display, hwnd, radiusDip = 12, enable = false, isCurrent = null) {
+    if (!hwnd || typeof this.mediaController?.clipWindowRegionAsync !== 'function') {
+      return { ok: true, skipped: true };
+    }
+    this._clipGenByHwnd ||= new Map();
+    const clipGen = (this._clipGenByHwnd.get(hwnd) || 0) + 1;
+    this._clipGenByHwnd.set(hwnd, clipGen);
+    if (!enable) {
+      if (!this._clippedWindows?.delete(hwnd)) {
+        return { ok: true, cleared: false };
+      }
+      const res = await this.mediaController.clipWindowRegionAsync(hwnd, 0, 0, 0).catch(() => ({ ok: false }));
+      const stillCurrent = clipGen === this._clipGenByHwnd.get(hwnd) && (!isCurrent || isCurrent());
+      return { ok: Boolean(res?.ok), cleared: true, staleClip: !stillCurrent };
+    }
+    if (!win || win.isDestroyed() || !display) {
+      return { ok: false, reason: 'clip_target_missing' };
+    }
+    const bounds = win.getBounds();
     const sf = Number(display.scaleFactor || 1);
-    const physBar = this.dipToPhysForDisplay(display, win, b);
-    const clipW = physBar ? physBar.width : Math.round(b.width * sf);
-    const clipH = physBar ? physBar.height : Math.round(b.height * sf);
-    this.mediaController.clipWindowRegionAsync(hwnd, clipW, clipH, Math.round(12 * sf)).catch(() => { });
+    const physRect = this.dipToPhysForDisplay(display, win, bounds);
+    const cw = physRect ? physRect.width : Math.round(bounds.width * sf);
+    const ch = physRect ? physRect.height : Math.round(bounds.height * sf);
+    const radPx = Math.max(0, Math.round(Number(radiusDip || 0) * sf));
+    this._clippedWindows?.add(hwnd);
+    const res = await this.mediaController.clipWindowRegionAsync(hwnd, cw, ch, radPx).catch(() => ({ ok: false }));
+    const stillCurrent = clipGen === this._clipGenByHwnd.get(hwnd) && (!isCurrent || isCurrent());
+    if (!stillCurrent) {
+      return { ok: false, staleClip: true };
+    }
+    return { ok: Boolean(res?.ok), clipped: true };
   }
 
-  async applyPopupGlass(displayId, expectedPopupId = null, expectedClientReqId = '') {
+  _clipMacBarWindow(win, display) {
+    if (!win || win.isDestroyed() || !display) return;
+    const hwnd = this.getHwndString(win);
+    if (!hwnd) return;
+    this._syncNativeWindowClip(win, display, hwnd, 12, true).catch(() => { });
+  }
+
+  async applyPopupGlass(displayId, expectedPopupId = null, expectedClientReqId = '', opts = {}) {
     if (!this.mediaController || !this.glassBackend) {
-      return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', hwnd: '', popupId: expectedPopupId };
+      return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', hwnd: '', popupId: expectedPopupId, fallbackConfirmed: true };
     }
     const pWin = this.popupWindows.get(displayId);
     const pHwnd = this.getHwndString(pWin);
     const st = this.displayMap.get(displayId);
     const activePopupId = st?.popupAnchorReq?.popupId ?? null;
     const activeClientReqId = String(st?.popupAnchorReq?.clientReqId || '');
+    const targetPopupId = expectedPopupId ?? activePopupId;
+    const targetClientReqId = expectedClientReqId || activeClientReqId;
     const isCurrent = () => {
       if (!pWin || pWin.isDestroyed() || this.popupWindows.get(displayId) !== pWin) return false;
       const curSt = this.displayMap.get(displayId);
@@ -2987,8 +3382,8 @@ class TaskbarManager {
         state: 'CANCELLED',
         backend: 'css-fallback',
         hwnd: pHwnd,
-        popupId: expectedPopupId ?? activePopupId,
-        clientReqId: expectedClientReqId || activeClientReqId,
+        popupId: targetPopupId,
+        clientReqId: targetClientReqId,
         cancelled: true
       };
     }
@@ -3002,44 +3397,108 @@ class TaskbarManager {
     const roleForPopup = (!isMacTahoe || pSpec.requiresAcrylic === false || isMacDualQuickSettings) ? 'off' : 'popup';
     const baseTone = this.cachedBackdropTone || { tone: 'dark', luma: 0.25 };
     const pTone = display ? this.resolveBackdropToneForDisplay(pWin, display, baseTone) : baseTone;
-
-    const popupRes = await this.glassBackend.applyWindowBackdrop(pWin, pHwnd, roleForPopup, tbCfg, pTone, {
-      popupId: expectedPopupId ?? activePopupId,
-      clientReqId: expectedClientReqId || activeClientReqId,
+    const scopeMeta = {
+      popupId: targetPopupId,
+      clientReqId: targetClientReqId,
       surfaceRole: 'popup',
       isCurrent
-    });
+    };
+
+    const materialTimeoutMs = Number(opts?.materialTimeoutMs) > 0 ? Number(opts.materialTimeoutMs) : 140;
+    let timedOut = false;
+    let popupRes = await Promise.race([
+      this.glassBackend.applyWindowBackdrop(pWin, pHwnd, roleForPopup, tbCfg, pTone, scopeMeta),
+      new Promise((resolve) => setTimeout(() => {
+        timedOut = true;
+        resolve({ timedOut: true, active: false, hwnd: pHwnd, popupId: targetPopupId, clientReqId: targetClientReqId });
+      }, materialTimeoutMs))
+    ]);
+
+    if (!isCurrent()) {
+      return {
+        active: false,
+        state: 'CANCELLED',
+        backend: popupRes?.backend || 'css-fallback',
+        hwnd: pHwnd,
+        popupId: targetPopupId,
+        clientReqId: targetClientReqId,
+        cancelled: true
+      };
+    }
+
+    if (timedOut && roleForPopup === 'popup') {
+      // Native Acrylic did not confirm within the budget: cancel the slow request and enforce safe optical fallback before reveal.
+      this.glassBackend.cancelPendingForHwnd?.(pHwnd, targetPopupId);
+      popupRes = await Promise.race([
+        this.glassBackend.applyWindowBackdrop(pWin, pHwnd, 'off', tbCfg, pTone, scopeMeta),
+        new Promise((resolve) => setTimeout(() => resolve({
+          active: false,
+          state: 'FALLBACK_ACTIVE',
+          backend: 'css-fallback',
+          hwnd: pHwnd,
+          popupId: targetPopupId,
+          clientReqId: targetClientReqId
+        }), 60))
+      ]);
+      if (isCurrent() && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
+        try {
+          pWin.webContents.send('taskbar:native-acrylic-state', {
+            active: false,
+            state: 'FALLBACK_ACTIVE',
+            role: 'popup',
+            backend: 'css-fallback',
+            reason: 'native_acrylic_timeout_fallback',
+            hwnd: pHwnd,
+            popupId: targetPopupId,
+            clientReqId: targetClientReqId
+          });
+        } catch { }
+      }
+      popupRes = {
+        ...popupRes,
+        active: false,
+        state: 'FALLBACK_ACTIVE',
+        backend: 'css-fallback',
+        fallbackConfirmed: true,
+        timedOutFallback: true
+      };
+    }
+
     if (popupRes?.cancelled || !isCurrent()) {
       return {
         active: false,
         state: 'CANCELLED',
         backend: popupRes?.backend || 'css-fallback',
         hwnd: pHwnd,
-        popupId: expectedPopupId ?? activePopupId,
-        clientReqId: expectedClientReqId || activeClientReqId,
+        popupId: targetPopupId,
+        clientReqId: targetClientReqId,
         cancelled: true
       };
     }
+
     try { pWin.setHasShadow(false); } catch { }
-    if (isMacTahoe && typeof this.mediaController?.clipWindowRegionAsync === 'function') {
-      if (popupRes?.active && display) {
-        const pb = pWin.getBounds();
-        const sf = Number(display.scaleFactor || 1);
-        const physPop = this.dipToPhysForDisplay(display, pWin, pb);
-        const pw = physPop ? physPop.width : Math.round(pb.width * sf);
-        const ph = physPop ? physPop.height : Math.round(pb.height * sf);
-        const rad = Math.max(0, Number(pSpec.cornerRadius || 12));
-        this._clippedWindows?.add(pHwnd);
-        this.mediaController.clipWindowRegionAsync(pHwnd, pw, ph, Math.round(rad * sf)).catch(() => { });
-      } else if (this._clippedWindows?.delete(pHwnd)) {
-        this.mediaController.clipWindowRegionAsync(pHwnd, 0, 0, 0).catch(() => { });
+    if (isMacTahoe) {
+      const wantClip = Boolean(popupRes?.active && display);
+      const radDip = Math.max(0, Number(pSpec.cornerRadius || 12));
+      const clipRes = await this._syncNativeWindowClip(pWin, display, pHwnd, radDip, wantClip, isCurrent);
+      if (clipRes?.staleClip || !isCurrent()) {
+        return {
+          active: false,
+          state: 'CANCELLED',
+          backend: popupRes?.backend || 'css-fallback',
+          hwnd: pHwnd,
+          popupId: targetPopupId,
+          clientReqId: targetClientReqId,
+          cancelled: true
+        };
       }
     }
     return {
       ...popupRes,
+      fallbackConfirmed: Boolean(!popupRes?.active && (popupRes?.state === 'FALLBACK_ACTIVE' || popupRes?.fallbackConfirmed)),
       hwnd: pHwnd,
-      popupId: expectedPopupId ?? activePopupId,
-      clientReqId: expectedClientReqId || activeClientReqId
+      popupId: targetPopupId,
+      clientReqId: targetClientReqId
     };
   }
 
@@ -3326,130 +3785,135 @@ class TaskbarManager {
       st.popupPhase !== 'CLOSED'
     );
 
-    const revealSequence = async () => {
-      if (!isPopupStillValid()) {
-        return;
+    const cleanupFailedPopup = (phaseName, reason) => {
+      this._settlePopupContentWaiter(popupId, phaseName === 'CLOSED' ? 'cancelled' : 'failed', { reason });
+      const curHwnd = this.getHwndString(pWin);
+      if (curHwnd) {
+        this.glassBackend?.cancelPendingForHwnd?.(curHwnd, popupId);
+        this._clipGenByHwnd?.set(curHwnd, (this._clipGenByHwnd.get(curHwnd) || 0) + 1);
       }
-      if (!this.popupReadyDisplays.has(displayId)) {
-        const rr = await this._waitPopupRendererReady(displayId, pWin, 450);
-        if (!rr?.ready || !isPopupStillValid()) {
-          st.popupPhase = isPopupStillValid() ? 'FAILED' : st.popupPhase;
-          if (st.popupAnchorReq?.popupId === popupId) {
-            this.closePopup(displayId, { silentConceal: true, expectedPopupId: popupId, expectedClientReqId: clientReqId, callerSurface: targetSurface });
-          }
+      if (st.popupAnchorReq?.popupId === popupId && this.popupWindows.get(displayId) === pWin &&
+          st.popupPhase !== 'CLOSING' && st.popupPhase !== 'CLOSED') {
+        st.popupPhase = phaseName;
+        this.closePopup(displayId, {
+          silentConceal: true,
+          expectedPopupId: popupId,
+          expectedClientReqId: clientReqId,
+          callerSurface: targetSurface
+        });
+      }
+    };
+
+    const revealSequence = async () => {
+      try {
+        if (!isPopupStillValid()) {
           return;
         }
-      }
-      if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
-        if (this.cachedBackdropTone) {
-          pWin.webContents.send('taskbar:backdrop-tone-updated', this.resolveBackdropToneForDisplay(pWin, display, this.cachedBackdropTone));
+        if (!this.popupReadyDisplays.has(displayId)) {
+          const rr = await this._waitPopupRendererReady(displayId, pWin, 450);
+          if (!rr?.ready || !isPopupStillValid()) {
+            cleanupFailedPopup(isPopupStillValid() ? 'FAILED' : 'CLOSED', rr?.reason || 'renderer_not_ready');
+            return;
+          }
         }
-        pWin.webContents.send('taskbar:visibility-state', { visible: true });
-        pWin.webContents.send('taskbar:popup-command', {
-          action: 'open',
-          ...popupReq,
-          bounds: nextPopBounds,
-          displayBounds: display.bounds,
-          barBounds: anchorBounds
-        });
-      }
-
-      // 2. Wait for confirmed CONTENT_READY + popup-scoped MATERIAL_READY before showing native window
-      const needsNativeAcrylic = Boolean(process.env.MENOTCH_NATIVE_ACRYLIC === '1' && spec.requiresAcrylic !== false && !(this.isMacTahoeDesktop(tbCfg) && reqKind === 'quick-settings'));
-      const pHwnd = this.getHwndString(pWin);
-      if (!needsNativeAcrylic && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
-        pWin.webContents.send('taskbar:native-acrylic-state', {
-          active: false,
-          role: 'popup',
-          reason: 'optical_glass_ready',
-          hwnd: pHwnd,
-          popupId,
-          clientReqId
-        });
-      }
-      const matTimeoutMs = 95;
-      const matRacePromise = Promise.race([
-        this.applyPopupGlass(displayId, popupId, clientReqId),
-        new Promise((r) => setTimeout(() => r({
-          timedOut: true,
-          active: false,
-          hwnd: pHwnd,
-          popupId,
-          clientReqId
-        }), matTimeoutMs))
-      ]);
-      const [initialContentAck, matAck] = await Promise.all([
-        this._waitPopupContentReady(popupId, 160, { win: pWin, displayId, clientReqId }),
-        matRacePromise
-      ]);
-      let contentAck = initialContentAck;
-      if (contentAck?.status === 'timed_out' && isPopupStillValid() && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
-        try {
-          pWin.webContents.send('taskbar:popup-ready-ping', { popupId, clientReqId });
-        } catch { }
-        contentAck = await this._waitPopupContentReady(popupId, 120, { win: pWin, displayId, clientReqId });
-      }
-      if (!isPopupStillValid() || contentAck?.status !== 'confirmed' || matAck?.cancelled) {
-        if (st.popupAnchorReq?.popupId === popupId && st.popupPhase !== 'CLOSING' && st.popupPhase !== 'CLOSED') {
-          st.popupPhase = contentAck?.status === 'cancelled' || matAck?.cancelled ? 'CLOSED' : 'FAILED';
-          this.closePopup(displayId, {
-            silentConceal: true,
-            expectedPopupId: popupId,
-            expectedClientReqId: clientReqId,
-            callerSurface: targetSurface
+        if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
+          if (this.cachedBackdropTone) {
+            pWin.webContents.send('taskbar:backdrop-tone-updated', this.resolveBackdropToneForDisplay(pWin, display, this.cachedBackdropTone));
+          }
+          pWin.webContents.send('taskbar:visibility-state', { visible: true });
+          pWin.webContents.send('taskbar:popup-command', {
+            action: 'open',
+            ...popupReq,
+            bounds: nextPopBounds,
+            displayBounds: display.bounds,
+            barBounds: anchorBounds
           });
         }
-        return;
-      }
-      const matConfirmedForPopup = Boolean(
-        matAck &&
-        matAck.hwnd === pHwnd &&
-        matAck.popupId === popupId &&
-        !matAck.timedOut &&
-        !matAck.cancelled &&
-        (matAck.active || !needsNativeAcrylic)
-      );
-      st.popupPhase = matConfirmedForPopup ? 'MATERIAL_READY' : 'CONTENT_READY';
-      // The renderer may have measured the content during the material wait.
-      // Keep its latest size for this popup ID when revealing the native window.
-      this.windowController.commitPopupBounds(displayId, pWin, st.popupBounds, display, 'openPopup:reveal', 'TaskbarManager');
-      this.windowController.commitVisibility(displayId, pWin, true, 'openPopup');
-      this.windowController.commitZOrder(displayId, pWin, true, zLevel, 'openPopup', 'TaskbarManager', 'popup', zRelLevel);
-      st.popupPhase = 'VISIBLE';
 
-      if (popupReq.focusable && !asTooltip) {
-        try {
-          pWin.setFocusable(true);
-          pWin.focus();
-        } catch { }
-      } else {
-        try { pWin.setFocusable(false); } catch { }
-      }
+        // 2. Wait for confirmed CONTENT_READY + popup-scoped MATERIAL_READY (or confirmed fallback) before showing window
+        const needsNativeAcrylic = Boolean(process.env.MENOTCH_NATIVE_ACRYLIC === '1' && spec.requiresAcrylic !== false && !(this.isMacTahoeDesktop(tbCfg) && reqKind === 'quick-settings'));
+        const pHwnd = this.getHwndString(pWin);
+        if (!needsNativeAcrylic && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
+          pWin.webContents.send('taskbar:native-acrylic-state', {
+            active: false,
+            state: 'FALLBACK_ACTIVE',
+            role: 'popup',
+            backend: 'css-fallback',
+            reason: 'optical_glass_ready',
+            hwnd: pHwnd,
+            popupId,
+            clientReqId
+          });
+        }
+        const [initialContentAck, matAck] = await Promise.all([
+          this._waitPopupContentReady(popupId, 160, { win: pWin, displayId, clientReqId }),
+          this.applyPopupGlass(displayId, popupId, clientReqId, { materialTimeoutMs: 140 })
+        ]);
+        let contentAck = initialContentAck;
+        if (contentAck?.status === 'timed_out' && isPopupStillValid() && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
+          try {
+            pWin.webContents.send('taskbar:popup-ready-ping', { popupId, clientReqId });
+          } catch { }
+          contentAck = await this._waitPopupContentReady(popupId, 120, { win: pWin, displayId, clientReqId });
+        }
+        const materialConfirmed = Boolean(
+          matAck &&
+          !matAck.cancelled &&
+          matAck.hwnd === pHwnd &&
+          matAck.popupId === popupId &&
+          (matAck.active || matAck.state === 'FALLBACK_ACTIVE' || matAck.fallbackConfirmed)
+        );
+        if (!isPopupStillValid() || contentAck?.status !== 'confirmed' || !materialConfirmed) {
+          const failPhase = contentAck?.status === 'cancelled' || matAck?.cancelled ? 'CLOSED' : 'FAILED';
+          cleanupFailedPopup(failPhase, contentAck?.reason || (!materialConfirmed ? 'material_unconfirmed' : 'content_not_confirmed'));
+          return;
+        }
+        st.popupPhase = 'MATERIAL_READY';
+        // The renderer may have measured the content during the material wait.
+        // Keep its latest size for this popup ID when revealing the native window.
+        this.windowController.commitPopupBounds(displayId, pWin, st.popupBounds, display, 'openPopup:reveal', 'TaskbarManager');
+        this.windowController.commitVisibility(displayId, pWin, true, 'openPopup');
+        this.windowController.commitZOrder(displayId, pWin, true, zLevel, 'openPopup', 'TaskbarManager', 'popup', zRelLevel);
+        st.popupPhase = 'VISIBLE';
 
-      if (barWin && !barWin.isDestroyed() && barWin.webContents && !barWin.webContents.isDestroyed()) {
-        barWin.webContents.send('taskbar:popup-state-changed', {
-          open: !asTooltip,
-          kind: st.popupKind,
-          ownerKey: st.popupOwnerKey,
-          anchorSurface: targetSurface,
-          popupId,
-          clientReqId
-        });
-      }
-      if (macDockWin && !macDockWin.isDestroyed() && macDockWin.webContents && !macDockWin.webContents.isDestroyed()) {
-        macDockWin.webContents.send('taskbar:popup-state-changed', {
-          open: !asTooltip,
-          kind: st.popupKind,
-          ownerKey: st.popupOwnerKey,
-          anchorSurface: targetSurface,
-          popupId,
-          clientReqId
-        });
+        if (popupReq.focusable && !asTooltip) {
+          try {
+            pWin.setFocusable(true);
+            pWin.focus();
+          } catch { }
+        } else {
+          try { pWin.setFocusable(false); } catch { }
+        }
+
+        if (barWin && !barWin.isDestroyed() && barWin.webContents && !barWin.webContents.isDestroyed()) {
+          barWin.webContents.send('taskbar:popup-state-changed', {
+            open: !asTooltip,
+            kind: st.popupKind,
+            ownerKey: st.popupOwnerKey,
+            anchorSurface: targetSurface,
+            popupId,
+            clientReqId
+          });
+        }
+        if (macDockWin && !macDockWin.isDestroyed() && macDockWin.webContents && !macDockWin.webContents.isDestroyed()) {
+          macDockWin.webContents.send('taskbar:popup-state-changed', {
+            open: !asTooltip,
+            kind: st.popupKind,
+            ownerKey: st.popupOwnerKey,
+            anchorSurface: targetSurface,
+            popupId,
+            clientReqId
+          });
+        }
+      } catch (err) {
+        console.error('[TaskbarManager] revealSequence internal error:', err?.stack || err);
+        cleanupFailedPopup('FAILED', err?.message || 'reveal_sequence_exception');
       }
     };
 
     revealSequence().catch((err) => {
       console.error('[TaskbarManager] revealSequence error:', err?.stack || err);
+      cleanupFailedPopup('FAILED', err?.message || 'reveal_sequence_rejection');
     });
     return { ok: true, bounds: nextPopBounds, popupId, clientReqId };
   }
@@ -3485,6 +3949,21 @@ class TaskbarManager {
     st.popupAnchorReq = mergedReq;
     st.popupBounds = nextPopBounds;
     this.windowController.commitPopupBounds(displayId, pWin, nextPopBounds, display, 'resizePopup', 'TaskbarManager');
+    const pHwnd = this.getHwndString(pWin);
+    if (pHwnd && this._clippedWindows?.has(pHwnd)) {
+      const pSpec = POPUP_SPECS[st.popupKind] || { cornerRadius: 12 };
+      const pid = st.popupAnchorReq?.popupId ?? null;
+      const crid = String(st.popupAnchorReq?.clientReqId || '');
+      this._syncNativeWindowClip(
+        pWin,
+        display,
+        pHwnd,
+        Math.max(0, Number(pSpec.cornerRadius || 12)),
+        true,
+        () => this.displayMap.get(displayId)?.popupAnchorReq?.popupId === pid &&
+              (!crid || this.displayMap.get(displayId)?.popupAnchorReq?.clientReqId === crid)
+      ).catch(() => { });
+    }
     return { ok: true, bounds: nextPopBounds };
   }
 
@@ -3539,6 +4018,7 @@ class TaskbarManager {
     const closingHwnd = this.getHwndString(pWin);
     if (closingHwnd) {
       this.glassBackend?.cancelPendingForHwnd?.(closingHwnd, activePopupId);
+      this._clipGenByHwnd?.set(closingHwnd, (this._clipGenByHwnd.get(closingHwnd) || 0) + 1);
     }
     if (st) {
       st.popupPhase = 'CLOSING';
@@ -3686,8 +4166,8 @@ class TaskbarManager {
       if (Array.isArray(rects) && rects.length > 0) {
         const validRects = rects.filter(r => r && r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < b.height);
         if (validRects.length > 0) {
-          const pad = rectMap === this.macDockRects ? 8 : 12;
-          const bottomPad = rectMap === this.macDockRects ? 10 : 12;
+          const pad = rectMap === this.macDockRects ? 10 : 12;
+          const bottomPad = rectMap === this.macDockRects ? 12 : 12;
           return validRects.some(r =>
             lx >= (r.left - pad) && lx <= (r.right + pad) &&
             ly >= (r.top - pad) && ly <= (r.bottom + bottomPad)
@@ -4238,6 +4718,90 @@ class TaskbarManager {
     return null;
   }
 
+  _resolveOriginatingDisplay(event, opts = {}) {
+    const displays = screen.getAllDisplays();
+    const senderWin = event?.sender ? BrowserWindow.fromWebContents(event.sender) : null;
+    const surface = senderWin ? this.getSurfaceForWindow(senderWin) : null;
+    let displayId = surface?.displayId ?? (senderWin ? this.getDisplayIdForWindow(senderWin) : null);
+    if (displayId == null && Number.isFinite(Number(opts?.displayId))) {
+      displayId = Number(opts.displayId);
+    }
+    let display = displayId != null ? displays.find(d => d.id === displayId) : null;
+    if (!display) {
+      try {
+        display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      } catch { }
+    }
+    display = display || screen.getPrimaryDisplay() || displays[0] || null;
+    const physMon = display ? this._resolveMonitorPhysicalBounds(display, senderWin) : null;
+    const physWork = display ? this._dipBoundsToPhysical(display, display.workArea || display.bounds, senderWin) : null;
+    return { senderWin, surface, display, physMon, physWork: physWork || physMon };
+  }
+
+  _registerPendingMonitorLaunch(targetHint, aumidHint, originInfo, baselineHwnds) {
+    if (!originInfo?.display || !originInfo?.physMon || !originInfo?.physWork) return;
+    const now = Date.now();
+    this._pendingMonitorLaunches = (this._pendingMonitorLaunches || []).filter(p => (now - p.createdAt) < 3200).slice(-4);
+    const rawLower = String(targetHint || '').trim().toLowerCase();
+    const exeBase = path.win32.basename(rawLower).replace(/\.exe$/i, '').replace(/:$/, '');
+    const aumidLow = String(aumidHint || '').trim().toLowerCase();
+    const pkgFamily = aumidLow.includes('!') ? aumidLow.split('!')[0].split('_')[0] : '';
+    this._pendingMonitorLaunches.push({
+      id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      targetDisplayId: originInfo.display.id,
+      physMon: originInfo.physMon,
+      physWork: originInfo.physWork,
+      exeBase,
+      aumidLow,
+      pkgFamily,
+      baselineHwnds: baselineHwnds instanceof Set ? baselineHwnds : new Set(),
+      createdAt: now
+    });
+  }
+
+  _reconcilePendingMonitorLaunches(list) {
+    if (!Array.isArray(this._pendingMonitorLaunches) || this._pendingMonitorLaunches.length === 0 || !Array.isArray(list)) {
+      return;
+    }
+    const now = Date.now();
+    const remaining = [];
+    for (const pending of this._pendingMonitorLaunches) {
+      if ((now - pending.createdAt) >= 3200) continue;
+      let handled = false;
+      for (const w of list) {
+        if (!w || !w.hwnd || w.isMin || w.onCurrentDesktop === false) continue;
+        const hwndStr = String(w.hwnd);
+        if (pending.baselineHwnds.has(hwndStr)) continue;
+        const wProc = String(w.proc || w.processName || '').toLowerCase().replace(/\.exe$/i, '');
+        const wPathBase = w.path ? path.win32.basename(String(w.path).toLowerCase()).replace(/\.exe$/i, '') : '';
+        const wAumid = String(w.aumid || '').toLowerCase();
+        const matches =
+          (pending.aumidLow && wAumid === pending.aumidLow) ||
+          (pending.pkgFamily && wAumid.startsWith(pending.pkgFamily)) ||
+          (pending.exeBase && (wProc === pending.exeBase || wPathBase === pending.exeBase)) ||
+          (pending.exeBase === 'ms-settings' && wProc === 'systemsettings') ||
+          (pending.exeBase === 'calculator' && (wProc === 'calculatorapp' || wAumid.includes('windowscalculator'))) ||
+          (pending.exeBase === 'explorer' && (wProc === 'explorer' || String(w.className || '').toLowerCase() === 'cabinetwclass'));
+        if (!matches) continue;
+
+        const [sx, sy, sw, sh] = String(w.screen || '').split(',').map(Number);
+        const pm = pending.physMon;
+        const alreadyOnTarget = (sw > 0 && sh > 0)
+          ? (Math.abs(sx - pm.x) <= 8 && Math.abs(sy - pm.y) <= 8)
+          : (w.bounds && (w.bounds.right > w.bounds.left) &&
+             ((w.bounds.left + w.bounds.right) / 2) >= pm.x && ((w.bounds.left + w.bounds.right) / 2) < (pm.x + pm.width) &&
+             ((w.bounds.top + w.bounds.bottom) / 2) >= pm.y && ((w.bounds.top + w.bounds.bottom) / 2) < (pm.y + pm.height));
+        if (!alreadyOnTarget && typeof this.mediaController?.moveNewWindowToMonitorAsync === 'function') {
+          this.mediaController.moveNewWindowToMonitorAsync(hwndStr, pending.physWork).catch(() => {});
+        }
+        handled = true;
+        break;
+      }
+      if (!handled) remaining.push(pending);
+    }
+    this._pendingMonitorLaunches = remaining;
+  }
+
   dipToPhysForDisplay(display, win, dipTarget) {
     if (!display?.bounds || !dipTarget) return null;
     const sf = Number(display?.scaleFactor || 1);
@@ -4281,6 +4845,90 @@ class TaskbarManager {
       }
     } catch { }
     return null;
+  }
+
+  _resolveOriginatingDisplay(event, opts = {}) {
+    const displays = screen.getAllDisplays();
+    const senderWin = event?.sender ? BrowserWindow.fromWebContents(event.sender) : null;
+    const surface = senderWin ? this.getSurfaceForWindow(senderWin) : null;
+    let displayId = surface?.displayId ?? (senderWin ? this.getDisplayIdForWindow(senderWin) : null);
+    if (displayId == null && Number.isFinite(Number(opts?.displayId))) {
+      displayId = Number(opts.displayId);
+    }
+    let display = displayId != null ? displays.find(d => d.id === displayId) : null;
+    if (!display) {
+      try {
+        display = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+      } catch { }
+    }
+    display = display || screen.getPrimaryDisplay() || displays[0] || null;
+    const physMon = display ? this._resolveMonitorPhysicalBounds(display, senderWin) : null;
+    const physWork = display ? this._dipBoundsToPhysical(display, display.workArea || display.bounds, senderWin) : null;
+    return { senderWin, surface, display, physMon, physWork: physWork || physMon };
+  }
+
+  _registerPendingMonitorLaunch(targetHint, aumidHint, originInfo, baselineHwnds) {
+    if (!originInfo?.display || !originInfo?.physMon || !originInfo?.physWork) return;
+    const now = Date.now();
+    this._pendingMonitorLaunches = (this._pendingMonitorLaunches || []).filter(p => (now - p.createdAt) < 3200).slice(-4);
+    const rawLower = String(targetHint || '').trim().toLowerCase();
+    const exeBase = path.win32.basename(rawLower).replace(/\.exe$/i, '').replace(/:$/, '');
+    const aumidLow = String(aumidHint || '').trim().toLowerCase();
+    const pkgFamily = aumidLow.includes('!') ? aumidLow.split('!')[0].split('_')[0] : '';
+    this._pendingMonitorLaunches.push({
+      id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      targetDisplayId: originInfo.display.id,
+      physMon: originInfo.physMon,
+      physWork: originInfo.physWork,
+      exeBase,
+      aumidLow,
+      pkgFamily,
+      baselineHwnds: baselineHwnds instanceof Set ? baselineHwnds : new Set(),
+      createdAt: now
+    });
+  }
+
+  _reconcilePendingMonitorLaunches(list) {
+    if (!Array.isArray(this._pendingMonitorLaunches) || this._pendingMonitorLaunches.length === 0 || !Array.isArray(list)) {
+      return;
+    }
+    const now = Date.now();
+    const remaining = [];
+    for (const pending of this._pendingMonitorLaunches) {
+      if ((now - pending.createdAt) >= 3200) continue;
+      let handled = false;
+      for (const w of list) {
+        if (!w || !w.hwnd || w.isMin || w.onCurrentDesktop === false) continue;
+        const hwndStr = String(w.hwnd);
+        if (pending.baselineHwnds.has(hwndStr)) continue;
+        const wProc = String(w.proc || w.processName || '').toLowerCase().replace(/\.exe$/i, '');
+        const wPathBase = w.path ? path.win32.basename(String(w.path).toLowerCase()).replace(/\.exe$/i, '') : '';
+        const wAumid = String(w.aumid || '').toLowerCase();
+        const matches =
+          (pending.aumidLow && wAumid === pending.aumidLow) ||
+          (pending.pkgFamily && wAumid.startsWith(pending.pkgFamily)) ||
+          (pending.exeBase && (wProc === pending.exeBase || wPathBase === pending.exeBase)) ||
+          (pending.exeBase === 'ms-settings' && wProc === 'systemsettings') ||
+          (pending.exeBase === 'calculator' && (wProc === 'calculatorapp' || wAumid.includes('windowscalculator'))) ||
+          (pending.exeBase === 'explorer' && (wProc === 'explorer' || String(w.className || '').toLowerCase() === 'cabinetwclass'));
+        if (!matches) continue;
+
+        const [sx, sy, sw, sh] = String(w.screen || '').split(',').map(Number);
+        const pm = pending.physMon;
+        const alreadyOnTarget = (sw > 0 && sh > 0)
+          ? (Math.abs(sx - pm.x) <= 8 && Math.abs(sy - pm.y) <= 8)
+          : (w.bounds && (w.bounds.right > w.bounds.left) &&
+             ((w.bounds.left + w.bounds.right) / 2) >= pm.x && ((w.bounds.left + w.bounds.right) / 2) < (pm.x + pm.width) &&
+             ((w.bounds.top + w.bounds.bottom) / 2) >= pm.y && ((w.bounds.top + w.bounds.bottom) / 2) < (pm.y + pm.height));
+        if (!alreadyOnTarget && typeof this.mediaController?.moveNewWindowToMonitorAsync === 'function') {
+          this.mediaController.moveNewWindowToMonitorAsync(hwndStr, pending.physWork).catch(() => {});
+        }
+        handled = true;
+        break;
+      }
+      if (!handled) remaining.push(pending);
+    }
+    this._pendingMonitorLaunches = remaining;
   }
 
   physWorkToDip(display, physWork) {
@@ -5329,6 +5977,7 @@ Add-Type -TypeDefinition $c -Language CSharp
         await this.enrichWindowsWithIcons(list);
         if (snapshot !== this.pendingWindowSnapshot) return;
         this.cachedWindows = list;
+        this._reconcilePendingMonitorLaunches(list);
         if (this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) >= 16000)) {
           this.interactiveMoveActive = false;
         }
@@ -5812,12 +6461,17 @@ Add-Type -TypeDefinition $c -Language CSharp
               }
               return w;
             });
+            const winSig = this.cachedWindows.map(w => `${w.hwnd}:${w.screen || w.lastScreen || ''}:${w.isMin ? 1 : 0}:${w.isMax ? 1 : 0}:${w.isActive ? 1 : 0}:${w.isHung ? 1 : 0}:${w.onCurrentDesktop === false ? 0 : 1}:${w.aumid || ''}:${w.title || ''}`).join('|');
+            if (winSig !== this._lastWindowsSig) {
+              this._lastWindowsSig = winSig;
+              this.broadcast('taskbar:windows-updated', this.cachedWindows);
+            }
           }
         }
-        // media-session.ps1 already executes GetRunningWindows after each window_* command;
-        // only trigger an extra enum pass if confirmation failed or window is asynchronously closing.
-        if (!result?.ok || action === 'close') {
-          mc.getRunningWindows?.();
+        if (!result?.ok || action === 'close' || action !== 'focus') {
+          setTimeout(() => {
+            if (!this.isDestroyed) mc.getRunningWindows?.();
+          }, action === 'close' ? 140 : 85);
         }
         return result;
       }
@@ -6303,12 +6957,43 @@ Add-Type -TypeDefinition $c -Language CSharp
       this.broadcast('taskbar:recycle-bin-updated', data);
       return this.actionResult(Boolean(res?.ok), data, res?.reason || '');
     });
-    ipcMain.handle('taskbar:launch-app', async (_event, target) => {
+    ipcMain.handle('taskbar:launch-app', async (_event, target, launchOpts = {}) => {
       if (!target) return this.actionResult(false, null, 'empty_launch_target');
       try {
         const t = String(target).trim();
         const lower = t.toLowerCase();
         const lowerBase = path.win32.basename(lower);
+        const originInfo = this._resolveOriginatingDisplay(_event, launchOpts);
+        const baselineHwnds = new Set((this.cachedWindows || []).map(w => String(w?.hwnd || '')).filter(Boolean));
+        const monCenterX = originInfo?.physMon ? Math.round(originInfo.physMon.x + originInfo.physMon.width / 2) : 0;
+        const monCenterY = originInfo?.physMon ? Math.round(originInfo.physMon.y + originInfo.physMon.height / 2) : 0;
+        const tryMonitorShellExec = async (file, parameters = '', directory = '', verb = '') => {
+          if (!originInfo?.physMon || typeof this.mediaController?.launchWithMonitorAsync !== 'function') return null;
+          const res = await this.mediaController.launchWithMonitorAsync({
+            file,
+            parameters,
+            directory,
+            verb,
+            x: monCenterX,
+            y: monCenterY,
+            showCmd: 1
+          });
+          return res?.ok ? res : null;
+        };
+        const finalizeLaunch = (res, targetHint, aumidHint = '') => {
+          if (res?.ok) {
+            this._registerPendingMonitorLaunch(targetHint, aumidHint, originInfo, baselineHwnds);
+            setTimeout(() => {
+              if (!this.isDestroyed) this.mediaController?.getRunningWindows?.();
+            }, 260);
+            setTimeout(() => {
+              if (!this.isDestroyed && Array.isArray(this._pendingMonitorLaunches) && this._pendingMonitorLaunches.length > 0) {
+                this.mediaController?.getRunningWindows?.();
+              }
+            }, 720);
+          }
+          return res;
+        };
 
         // 1. Protocol and Shell aliases (supports both short names and full calc.exe stub paths)
         const protocolAliases = {
@@ -6334,21 +7019,30 @@ Add-Type -TypeDefinition $c -Language CSharp
 
         // 2. Web URLs and Protocols (e.g. https://, ms-settings:, calculator:)
         if (resolved.startsWith('http://') || resolved.startsWith('https://')) {
+          const monRes = await tryMonitorShellExec(resolved);
+          if (monRes) return finalizeLaunch(this.actionResult(true, { target: resolved, via: monRes.data?.via || 'shellexecute_hmonitor', displayId: originInfo?.display?.id }), resolved);
           await shell.openExternal(resolved);
-          return this.actionResult(true, { target: resolved, via: 'url' });
+          return finalizeLaunch(this.actionResult(true, { target: resolved, via: 'url', displayId: originInfo?.display?.id }), resolved);
         }
         if (resolved.startsWith('shell:')) {
-          return await this.spawnDetachedChecked('explorer.exe', [resolved]);
+          const monRes = await tryMonitorShellExec('explorer.exe', resolved);
+          if (monRes) return finalizeLaunch(this.actionResult(true, { target: resolved, via: monRes.data?.via || 'shellexecute_hmonitor', displayId: originInfo?.display?.id }), resolved);
+          return finalizeLaunch(await this.spawnDetachedChecked('explorer.exe', [resolved]), resolved);
         }
         if (resolved.includes(':') && !resolved.includes('\\') && !resolved.includes('/')) {
+          const monRes = await tryMonitorShellExec(resolved);
+          if (monRes) return finalizeLaunch(this.actionResult(true, { target: resolved, via: monRes.data?.via || 'shellexecute_hmonitor', displayId: originInfo?.display?.id }), resolved);
           await shell.openExternal(resolved);
-          return this.actionResult(true, { target: resolved, via: 'protocol' });
+          return finalizeLaunch(this.actionResult(true, { target: resolved, via: 'protocol', displayId: originInfo?.display?.id }), resolved);
         }
 
         // 2b. MSIX / WindowsApps UWP Launcher via shell:AppsFolder\<AUMID>
         const uwpEntry = this.getUwpEntry(resolved);
         if (uwpEntry && uwpEntry.aumid && (lower.includes('\\windowsapps\\') || lowerBase === 'wt.exe' || lowerBase === 'notepad.exe' || lowerBase === 'whatsapp.root.exe' || lowerBase === 'microsoft.cmdpal.ui.exe' || lowerBase === 'mspcmanager.exe' || lowerBase === 'phoneexperiencehost.exe')) {
-          return await this.spawnDetachedChecked('explorer.exe', [`shell:AppsFolder\\${uwpEntry.aumid}`]);
+          const appsTarget = `shell:AppsFolder\\${uwpEntry.aumid}`;
+          const monRes = await tryMonitorShellExec('explorer.exe', appsTarget);
+          if (monRes) return finalizeLaunch(this.actionResult(true, { target: appsTarget, via: monRes.data?.via || 'shellexecute_hmonitor', displayId: originInfo?.display?.id }), resolved, uwpEntry.aumid);
+          return finalizeLaunch(await this.spawnDetachedChecked('explorer.exe', [appsTarget]), resolved, uwpEntry.aumid);
         }
 
         // 3. Known application paths resolver
@@ -6378,24 +7072,32 @@ Add-Type -TypeDefinition $c -Language CSharp
           if (resolvedPath) execCmd = resolvedPath;
         }
 
-        // 4. Launch executable, WindowsApps alias, shortcut, or document path cleanly (never shell:true on spaced paths)
+        // 4. Launch executable, WindowsApps alias, shortcut, or document path cleanly with monitor hint
         const execLower = execCmd.toLowerCase();
         const isWindowsAppAlias = execLower.includes('\\windowsapps\\');
         if (isWindowsAppAlias && uwpEntry?.aumid) {
-          return await this.spawnDetachedChecked('explorer.exe', [`shell:AppsFolder\\${uwpEntry.aumid}`]);
+          const appsTarget = `shell:AppsFolder\\${uwpEntry.aumid}`;
+          const monRes = await tryMonitorShellExec('explorer.exe', appsTarget);
+          if (monRes) return finalizeLaunch(this.actionResult(true, { target: appsTarget, via: monRes.data?.via || 'shellexecute_hmonitor', displayId: originInfo?.display?.id }), execCmd, uwpEntry.aumid);
+          return finalizeLaunch(await this.spawnDetachedChecked('explorer.exe', [appsTarget]), execCmd, uwpEntry.aumid);
+        }
+        const execDir = (path.isAbsolute(execCmd) && fs.existsSync(execCmd)) ? path.win32.dirname(execCmd) : '';
+        const monExecRes = await tryMonitorShellExec(execCmd, '', execDir);
+        if (monExecRes) {
+          return finalizeLaunch(this.actionResult(true, { target: execCmd, via: monExecRes.data?.via || 'shellexecute_hmonitor', displayId: originInfo?.display?.id }), execCmd, uwpEntry?.aumid || '');
         }
         if (fs.existsSync(execCmd) && (isWindowsAppAlias || execLower.endsWith('.lnk') || execLower.endsWith('.bat') || execLower.endsWith('.cmd') || !execLower.endsWith('.exe'))) {
           const errMsg = await shell.openPath(execCmd);
           if (errMsg) {
             return this.actionResult(false, { target: execCmd }, errMsg);
           }
-          return this.actionResult(true, { target: execCmd, via: 'openPath' });
+          return finalizeLaunch(this.actionResult(true, { target: execCmd, via: 'openPath', displayId: originInfo?.display?.id }), execCmd, uwpEntry?.aumid || '');
         }
         const spRes = await this.spawnDetachedChecked(execCmd, []);
-        if (spRes.ok) return spRes;
+        if (spRes.ok) return finalizeLaunch(spRes, execCmd, uwpEntry?.aumid || '');
         if (fs.existsSync(execCmd)) {
           const fbErr = await shell.openPath(execCmd);
-          if (!fbErr) return this.actionResult(true, { target: execCmd, via: 'openPath' });
+          if (!fbErr) return finalizeLaunch(this.actionResult(true, { target: execCmd, via: 'openPath', displayId: originInfo?.display?.id }), execCmd, uwpEntry?.aumid || '');
         }
         return spRes;
       } catch (err) {
@@ -6992,9 +7694,22 @@ Add-Type -TypeDefinition $c -Language CSharp
       }
       return this.cachedBattery || { available: false, percent: 100, charging: true };
     });
-    ipcMain.handle('taskbar:launch-admin', (_event, target) => {
+    ipcMain.handle('taskbar:launch-admin', async (_event, target, launchOpts = {}) => {
       const resolved = this.resolveAppPath(target) || String(target || '').trim();
       if (!resolved) return this.actionResult(false, null, 'missing_admin_target');
+      const originInfo = this._resolveOriginatingDisplay(_event, launchOpts);
+      if (originInfo?.physMon && typeof this.mediaController?.launchWithMonitorAsync === 'function') {
+        const isShell = resolved.toLowerCase().startsWith('shell:');
+        const res = await this.mediaController.launchWithMonitorAsync({
+          file: isShell ? 'explorer.exe' : resolved,
+          parameters: isShell ? resolved : '',
+          verb: 'runas',
+          x: Math.round(originInfo.physMon.x + originInfo.physMon.width / 2),
+          y: Math.round(originInfo.physMon.y + originInfo.physMon.height / 2),
+          showCmd: 1
+        });
+        if (res?.ok) return this.actionResult(true, { target: resolved, via: res.data?.via || 'shellexecute_runas' });
+      }
       const escaped = resolved.replace(/'/g, "''");
       const psCmd = resolved.toLowerCase().startsWith('shell:')
         ? `Start-Process explorer.exe -ArgumentList '${escaped}' -Verb RunAs`
@@ -7168,7 +7883,11 @@ Add-Type -TypeDefinition $c -Language CSharp
       const activeReq = this.displayMap.get(dId)?.popupAnchorReq;
       if (!activeReq || activeReq.popupId !== pid) return;
       if (payload?.clientReqId && activeReq.clientReqId && payload.clientReqId !== activeReq.clientReqId) return;
-      this._settlePopupContentWaiter(pid, 'confirmed', { kind: payload?.kind || '' });
+      const settleStatus = payload?.ok === false ? 'failed' : 'confirmed';
+      this._settlePopupContentWaiter(pid, settleStatus, {
+        kind: payload?.kind || '',
+        reason: String(payload?.reason || '')
+      });
     });
     ipcMain.handle('taskbar:clear-notifications', () => {
       if (!this.mediaController?.clearAllNotifications) {
