@@ -287,6 +287,12 @@ class MediaSessionController extends EventEmitter {
       const data = JSON.parse(line);
       if (data.fast_worker_ready) {
         this.fastWorkerReady = true;
+        if (data.structDiag) {
+          this.fastStructDiag = data.structDiag;
+          if (data.structDiag.valid === false) {
+            console.warn('[MediaController] FastWorker Win32 INPUT size mismatch:', JSON.stringify(data.structDiag));
+          }
+        }
         return;
       }
       if (data.reply && data.reply.reqId) {
@@ -298,9 +304,10 @@ class MediaSessionController extends EventEmitter {
           try {
             entry.resolve({
               ok: Boolean(rep.ok),
+              status: String(rep.status || (rep.ok ? 'completed' : 'rejected')),
               data: rep.data !== undefined ? rep.data : null,
               reason: String(rep.reason || ''),
-              timedOut: false,
+              timedOut: String(rep.status || '') === 'confirmation_timed_out',
               reqId: rep.reqId
             });
           } catch {}
@@ -316,10 +323,14 @@ class MediaSessionController extends EventEmitter {
   _sendFastRequest(cmd, timeoutMs = 2000, fallback = null, prefix = 'fast', allowSlowFallback = true) {
     if (!cmd) {
       const fbData = typeof fallback === 'function' ? fallback() : fallback;
-      return Promise.resolve({ ok: false, data: fbData, reason: 'invalid_command', timedOut: false });
+      return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'invalid_command', timedOut: false });
     }
     const fw = this.fastWorker;
     if (!this.isStopping && this.fastWorkerReady && fw && fw.stdin && !fw.stdin.destroyed && fw.stdin.writable) {
+      if (this._fastPendingRequests.size >= 48) {
+        const fbData = typeof fallback === 'function' ? fallback() : fallback;
+        return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'fast_queue_saturated', timedOut: false });
+      }
       const reqId = this._nextReqId(prefix);
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
@@ -327,7 +338,7 @@ class MediaSessionController extends EventEmitter {
           if (!entry) return;
           this._fastPendingRequests.delete(reqId);
           const fbData = typeof fallback === 'function' ? fallback() : fallback;
-          resolve({ ok: false, data: fbData, reason: 'timeout', timedOut: true, reqId });
+          resolve({ ok: false, status: 'confirmation_timed_out', data: fbData, reason: 'timeout', timedOut: true, reqId });
         }, Math.max(200, Number(timeoutMs || 2000)));
         if (typeof timer.unref === 'function') timer.unref();
         this._fastPendingRequests.set(reqId, { resolve, timer, fallback });
@@ -339,14 +350,14 @@ class MediaSessionController extends EventEmitter {
             this._fastPendingRequests.delete(reqId);
             clearTimeout(entry.timer);
             const fbData = typeof fallback === 'function' ? fallback() : fallback;
-            resolve({ ok: false, data: fbData, reason: e?.message || 'fast_write_failed', timedOut: false, reqId });
+            resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: e?.message || 'fast_write_failed', timedOut: false, reqId });
           }
         }
       });
     }
     if (!allowSlowFallback) {
       const fbData = typeof fallback === 'function' ? fallback() : fallback;
-      return Promise.resolve({ ok: false, data: fbData, reason: 'fast_worker_unavailable', timedOut: false });
+      return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'fast_worker_unavailable', timedOut: false });
     }
     return this._sendRequest(cmd, timeoutMs, fallback, prefix);
   }
@@ -668,10 +679,16 @@ class MediaSessionController extends EventEmitter {
       return Promise.resolve({ ok: false, data: null, reason: 'invalid_window_action', fallback: null });
     }
     const localReqId = this._nextReqId('wa');
-    return this._sendFastRequest(`${cmd} ${hwnd} ${localReqId}`, timeoutMs, { hwnd: String(hwnd), action, state: '' }, 'wa')
+    return this._sendFastRequest(`${cmd} ${hwnd} ${localReqId}`, timeoutMs, { hwnd: String(hwnd), action, state: '', isForeground: false }, 'wa')
       .then((res) => ({
         ok: Boolean(res.ok),
-        data: { hwnd: String(hwnd), action, state: String(res.data?.state || '') },
+        status: String(res.status || (res.timedOut ? 'confirmation_timed_out' : (res.ok ? 'completed' : 'rejected'))),
+        data: {
+          hwnd: String(hwnd),
+          action,
+          state: String(res.data?.state || ''),
+          isForeground: Boolean(res.data?.isForeground)
+        },
         reason: res.reason || (res.ok ? '' : 'action_failed'),
         fallback: null
       }));

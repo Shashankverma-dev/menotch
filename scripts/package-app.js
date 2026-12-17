@@ -37,10 +37,9 @@ async function packageApp() {
   console.log('[1/2] Staging MeNotch standalone distribution...');
   await buildGlass();
 
-  // Terminate any running MeNotch instance without disturbing unrelated Electron apps
+  // Terminate only MeNotch and its native helpers without disturbing unrelated Electron apps
   try {
-    execSync('taskkill /F /IM MeNotch.exe 2>nul || exit 0', { stdio: 'ignore', shell: true });
-    execSync('powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like \'*media-session.ps1*\' -or $_.CommandLine -like \'*notification-watch.ps1*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }" 2>nul || exit 0', { stdio: 'ignore', shell: true });
+    execSync('powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq \'MeNotch.exe\' -or $_.CommandLine -like \'*media-session.ps1*\' -or $_.CommandLine -like \'*fast-shell-worker.ps1*\' -or $_.CommandLine -like \'*notification-watch.ps1*\' } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { [void]$p.CloseMainWindow() } }; Start-Sleep -Milliseconds 450; Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq \'MeNotch.exe\' -or $_.CommandLine -like \'*media-session.ps1*\' -or $_.CommandLine -like \'*fast-shell-worker.ps1*\' -or $_.CommandLine -like \'*notification-watch.ps1*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" 2>nul || exit 0', { stdio: 'ignore', shell: true });
   } catch {}
 
   if (fs.existsSync(distDir)) {

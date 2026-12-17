@@ -4,8 +4,8 @@
   "description": "MeNotch: Unified Dynamic Island & Productivity Companion for Windows",
   "main": "src/main.js",
   "scripts": {
-    "start": "cmd /c \"taskkill /F /IM MeNotch.exe /IM electron.exe 2>nul & set ELECTRON_RUN_AS_NODE=&& runtime\\electron.exe .\"",
-    "dev": "cmd /c \"taskkill /F /IM MeNotch.exe /IM electron.exe 2>nul & set ELECTRON_RUN_AS_NODE=&& runtime\\electron.exe .\"",
+    "start": "powershell -NoProfile -Command \"Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'MeNotch.exe' -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -like '*notch*') -or $_.CommandLine -like '*media-session.ps1*' -or $_.CommandLine -like '*fast-shell-worker.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }\" & set ELECTRON_RUN_AS_NODE=&& runtime\\electron.exe .",
+    "dev": "powershell -NoProfile -Command \"Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'MeNotch.exe' -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -like '*notch*') -or $_.CommandLine -like '*media-session.ps1*' -or $_.CommandLine -like '*fast-shell-worker.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }\" & set ELECTRON_RUN_AS_NODE=&& runtime\\electron.exe .",
     "build:glass": "node scripts/build-glass.js",
     "package": "node scripts/package-app.js",
     "build:installer": "node scripts/build-installer.js",

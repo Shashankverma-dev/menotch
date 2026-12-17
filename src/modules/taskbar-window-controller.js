@@ -155,15 +155,30 @@ class TaskbarWindowController {
     return Math.min(desired, Math.max(66, Math.round(displayHeight - 20)));
   }
 
-  computeMacDockBounds(display, tbCfg = {}) {
+  computeMacDockBounds(display, tbCfg = {}, opts = {}) {
     if (!this.isMacTahoeDock(tbCfg) || !display?.bounds) return null;
     const { x, y, width, height } = display.bounds;
     if (![x, y, width, height].every(Number.isFinite) || width < 200 || height < 120) return null;
     const dockHeight = this.getMacDockCanvasHeight(display, tbCfg);
+    const maxW = Math.max(160, Math.round(width - 16));
+    const minW = Math.min(maxW, 180);
+    const measuredCap = Number(opts?.capsuleWidth);
+    let targetW;
+    if (Number.isFinite(measuredCap) && measuredCap > 60) {
+      targetW = Math.round(measuredCap + 24);
+    } else {
+      const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 38));
+      const iconGap = Math.max(2, Math.min(18, Number(tbCfg?.macDockIconSpacing) || 8));
+      const estItems = Math.max(4, Number(opts?.itemCount) || 8);
+      targetW = Math.round(estItems * (iconSize + iconGap + 4) + 52);
+    }
+    const winW = Math.max(minW, Math.min(maxW, targetW));
+    const isLeft = (tbCfg?.macDockAlignment || tbCfg?.alignment) === 'left';
+    const winX = isLeft ? Math.round(x + 8) : Math.round(x + Math.round((width - winW) / 2));
     return {
-      x: Math.round(x),
+      x: winX,
       y: Math.round(y + height - dockHeight),
-      width: Math.round(width),
+      width: winW,
       height: dockHeight
     };
   }
@@ -340,8 +355,26 @@ class TaskbarWindowController {
     return true;
   }
 
-  validateBounds(bounds, display, isPopup = false) {
-    return isPopup ? this.validatePopupBounds(bounds, display) : this.validateBarBounds(bounds, display);
+  validateMacDockBounds(bounds, display) {
+    if (!bounds || !display || !display.bounds) return false;
+    const { x, y, width, height } = bounds;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+      return false;
+    }
+    if (width < 120 || height < 40 || height > MAX_BAR_WINDOW_HEIGHT + 40) return false;
+    const db = display.bounds;
+    if (x < db.x - 4 || (x + width) > (db.x + db.width + 4)) return false;
+    if (y < db.y - 4 || (y + height) > (db.y + db.height + 4)) return false;
+    return true;
+  }
+
+  validateBounds(bounds, display, isPopupOrOpts = false) {
+    if (isPopupOrOpts && typeof isPopupOrOpts === 'object') {
+      if (isPopupOrOpts.isPopup) return this.validatePopupBounds(bounds, display);
+      if (isPopupOrOpts.isMacDock) return this.validateMacDockBounds(bounds, display);
+      return this.validateBarBounds(bounds, display);
+    }
+    return isPopupOrOpts ? this.validatePopupBounds(bounds, display) : this.validateBarBounds(bounds, display);
   }
 
   _recordDiag(entry) {
@@ -371,7 +404,8 @@ class TaskbarWindowController {
   commitBounds(displayId, win, nextBounds, display, eventName = 'updateBounds', moduleName = 'TaskbarManager', opts = {}) {
     if (!win || win.isDestroyed() || !nextBounds) return false;
     const isPopup = Boolean(opts?.isPopup);
-    if (!this.validateBounds(nextBounds, display, isPopup)) {
+    const isMacDock = Boolean(opts?.isMacDock) || String(eventName || '').includes('mac-dock');
+    if (!this.validateBounds(nextBounds, display, { isPopup, isMacDock })) {
       this.counters.rejectedBoundsCount += 1;
       this._recordDiag({
         event: `${eventName}:rejected`,

@@ -107,7 +107,7 @@ body {
 /* LOOK 1: Islands (Split into 3 independent floating glass pills: Start+Search | Apps | Tray+Clock) */
 .taskbar-container.look-islands {
   width: 100% !important;
-  max-width: calc(100vw - 24px) !important;
+  max-width: calc(var(--mac-display-width, 100vw) - 24px) !important;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -177,7 +177,7 @@ body {
 /* LOOK 2: Dock (Centered floating Start+Apps pill + separate floating Right Tray pill - Ref Image 1) */
 .taskbar-container.look-dock {
   width: 100% !important;
-  max-width: calc(100vw - 24px) !important;
+  max-width: calc(var(--mac-display-width, 100vw) - 24px) !important;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -5807,7 +5807,7 @@ body.light-theme .tb-mac-separator {
 
 .taskbar-container.look-macos-tahoe-dock {
   width: 100% !important;
-  max-width: calc(100vw - 24px) !important;
+  max-width: calc(var(--mac-display-width, 100vw) - 24px) !important;
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
@@ -6079,7 +6079,7 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock {
   min-height: var(--mac-dock-height) !important;
   grid-template-rows: minmax(0, 1fr);
   align-items: center !important;
-  max-width: calc(100vw - 24px) !important;
+  max-width: calc(var(--mac-display-width, 100vw) - 24px) !important;
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-divider,
@@ -6156,7 +6156,7 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-dock-main-cluste
   box-sizing: border-box;
   width: max-content !important;
   height: var(--mac-dock-height, 54px) !important;
-  max-width: calc(100vw - 24px);
+  max-width: calc(var(--mac-display-width, 100vw) - 24px);
   padding: 0 var(--mac-dock-pad-x, 12px) !important;
   border-radius: var(--mac-dock-radius, 19px) !important;
   background: linear-gradient(150deg, #ffffff22, transparent 42%, #bfdcff1a), var(--lg-surface-bg);
@@ -6206,7 +6206,7 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-apps
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-pinned-apps {
   min-width: 0;
-  max-width: calc(100vw - 110px - 2 * var(--mac-icon-size)) !important;
+  max-width: calc(var(--mac-display-width, 100vw) - 110px - 2 * var(--mac-icon-size)) !important;
   padding-top: 2px;
   margin-top: -2px;
   overflow-x: auto !important;

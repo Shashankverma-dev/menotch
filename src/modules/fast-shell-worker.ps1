@@ -9,9 +9,10 @@ function Say($o) {
   [Console]::Out.Flush()
 }
 
-function Reply([string]$reqId, [bool]$ok, $data = $null, [string]$reason = '') {
+function Reply([string]$reqId, [bool]$ok, $data = $null, [string]$reason = '', [string]$status = '') {
   if ([string]::IsNullOrWhiteSpace($reqId)) { return }
-  Say @{ reply = @{ reqId = $reqId; ok = $ok; reason = $reason; data = $data } }
+  $st = if (-not [string]::IsNullOrEmpty($status)) { $status } elseif ($ok) { 'completed' } else { 'rejected' }
+  Say @{ reply = @{ reqId = $reqId; ok = $ok; status = $st; reason = $reason; data = $data } }
 }
 
 $fastCode = @"
@@ -38,9 +39,46 @@ namespace TwoCodeFast {
       public RECT rcNormalPosition;
     }
 
-    [StructLayout(LayoutKind.Sequential)] public struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
-    [StructLayout(LayoutKind.Explicit)] public struct INPUTUNION { [FieldOffset(0)] public KEYBDINPUT ki; }
-    [StructLayout(LayoutKind.Sequential)] public struct INPUT { public uint type; public INPUTUNION U; }
+    // Official Microsoft Win32 INPUT layout (winuser.h):
+    // 40 bytes on x64 (4B type + 4B pad + 32B union), 28 bytes on x86 (4B type + 24B union)
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT {
+      public int dx;
+      public int dy;
+      public uint mouseData;
+      public uint dwFlags;
+      public uint time;
+      public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct KEYBDINPUT {
+      public ushort wVk;
+      public ushort wScan;
+      public uint dwFlags;
+      public uint time;
+      public IntPtr dwExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT {
+      public uint uMsg;
+      public ushort wParamL;
+      public ushort wParamH;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    public struct INPUTUNION {
+      [FieldOffset(0)] public MOUSEINPUT mi;
+      [FieldOffset(0)] public KEYBDINPUT ki;
+      [FieldOffset(0)] public HARDWAREINPUT hi;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct INPUT {
+      public uint type;
+      public INPUTUNION U;
+    }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct SHELLEXECUTEINFO {
@@ -96,29 +134,128 @@ namespace TwoCodeFast {
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
     [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder s, ref int size);
+    [DllImport("kernel32.dll")] public static extern uint GetProcessId(IntPtr hProcess);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool ShellExecuteExW(ref SHELLEXECUTEINFO lpExecInfo);
 
-    private static void RunOnDefaultDesktop(Action action, int timeoutMs = 950) {
-      IntPtr hDef = IntPtr.Zero;
-      try { hDef = OpenDesktop("Default", 0, false, 0x01FF); } catch {}
-      Thread t = new Thread(() => {
-        if (hDef != IntPtr.Zero) { try { SetThreadDesktop(hDef); } catch {} }
-        try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
-        action();
-      });
-      t.IsBackground = true;
-      t.SetApartmentState(ApartmentState.STA);
-      t.Start();
-      t.Join(timeoutMs);
-      if (hDef != IntPtr.Zero) { try { CloseDesktop(hDef); } catch {} }
+    // Persistent STA worker attached to the Default interactive desktop (eliminates per-command thread/desktop churn)
+    private sealed class WorkItem {
+      public long DeadlineMs;
+      public Func<long, object> Exec;
+      public object Result;
+      public Exception Error;
+      public string Status = "not_dispatched";
+      public readonly ManualResetEventSlim Done = new ManualResetEventSlim(false);
     }
 
-    private static bool WaitUntil(Func<bool> pred, int maxMs) {
+    private static readonly object _qLock = new object();
+    private static readonly Queue<WorkItem> _queue = new Queue<WorkItem>();
+    private static readonly AutoResetEvent _wake = new AutoResetEvent(false);
+    private static readonly Stopwatch _mono = Stopwatch.StartNew();
+    private static volatile bool _stopping = false;
+    private static Thread _workerThread = null;
+
+    public static long MonoMs() { return _mono.ElapsedMilliseconds; }
+
+    public static string GetStructDiagnosticsJson() {
+      int szInput = Marshal.SizeOf(typeof(INPUT));
+      int szMouse = Marshal.SizeOf(typeof(MOUSEINPUT));
+      int szKeybd = Marshal.SizeOf(typeof(KEYBDINPUT));
+      int szHw = Marshal.SizeOf(typeof(HARDWAREINPUT));
+      int expected = (IntPtr.Size == 8) ? 40 : 28;
+      bool valid = (szInput == expected);
+      return "{\"is64Bit\":" + (Environment.Is64BitProcess ? "true" : "false") +
+             ",\"ptrSize\":" + IntPtr.Size +
+             ",\"sizeofInput\":" + szInput +
+             ",\"expectedInput\":" + expected +
+             ",\"sizeofMouseInput\":" + szMouse +
+             ",\"sizeofKeybdInput\":" + szKeybd +
+             ",\"sizeofHardwareInput\":" + szHw +
+             ",\"valid\":" + (valid ? "true" : "false") + "}";
+    }
+
+    public static void StartDesktopWorker() {
+      if (_workerThread != null) return;
+      _stopping = false;
+      _workerThread = new Thread(() => {
+        IntPtr hDef = IntPtr.Zero;
+        try {
+          hDef = OpenDesktop("Default", 0, false, 0x01FF);
+          if (hDef != IntPtr.Zero) SetThreadDesktop(hDef);
+        } catch {}
+        try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
+        try {
+          while (!_stopping) {
+            WorkItem item = null;
+            lock (_qLock) {
+              if (_queue.Count > 0) item = _queue.Dequeue();
+            }
+            if (item == null) {
+              _wake.WaitOne(250);
+              continue;
+            }
+            if (MonoMs() > item.DeadlineMs) {
+              item.Status = "rejected_expired_before_dispatch";
+              item.Done.Set();
+              continue;
+            }
+            item.Status = "pending";
+            try {
+              item.Result = item.Exec(item.DeadlineMs);
+              if (item.Status == "pending") item.Status = "completed";
+            } catch (Exception ex) {
+              item.Error = ex;
+              item.Status = "rejected";
+            } finally {
+              item.Done.Set();
+            }
+          }
+        } finally {
+          if (hDef != IntPtr.Zero) {
+            try { CloseDesktop(hDef); } catch {}
+          }
+        }
+      });
+      _workerThread.IsBackground = true;
+      _workerThread.SetApartmentState(ApartmentState.STA);
+      _workerThread.Start();
+    }
+
+    public static void StopDesktopWorker() {
+      _stopping = true;
+      try { _wake.Set(); } catch {}
+      try { if (_workerThread != null) _workerThread.Join(350); } catch {}
+      _workerThread = null;
+    }
+
+    private static string RunQueued(int budgetMs, Func<long, string> work, string fallbackStatus = "outcome_unknown") {
+      StartDesktopWorker();
+      var item = new WorkItem {
+        DeadlineMs = MonoMs() + Math.Max(150, budgetMs),
+        Exec = (dl) => work(dl)
+      };
+      lock (_qLock) {
+        if (_queue.Count > 32) {
+          return "err|rejected|worker_queue_saturated";
+        }
+        _queue.Enqueue(item);
+      }
+      _wake.Set();
+      if (!item.Done.Wait(Math.Max(200, budgetMs + 150))) {
+        return "err|" + fallbackStatus + "|worker_wait_timeout";
+      }
+      if (item.Error != null) return "err|rejected|" + item.Error.Message.Replace('|', '_');
+      if (item.Status == "rejected_expired_before_dispatch") return "err|rejected|expired_before_dispatch";
+      return (item.Result as string) ?? "err|outcome_unknown|null_result";
+    }
+
+    private static bool WaitUntil(Func<bool> pred, int maxMs, long deadlineMs) {
       if (pred()) return true;
+      int budget = Math.Min(maxMs, (int)Math.Max(0, deadlineMs - MonoMs()));
+      if (budget <= 0) return pred();
       var sw = Stopwatch.StartNew();
-      while (sw.ElapsedMilliseconds < maxMs) {
+      while (sw.ElapsedMilliseconds < budget && MonoMs() < deadlineMs) {
         Thread.Sleep(2);
         if (pred()) return true;
       }
@@ -171,7 +308,7 @@ namespace TwoCodeFast {
       return true;
     }
 
-    private static bool ForceForeground(IntPtr hWnd) {
+    private static bool ForceForeground(IntPtr hWnd, long deadlineMs) {
       if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
       try {
         IntPtr root = GetAncestor(hWnd, 2);
@@ -200,13 +337,13 @@ namespace TwoCodeFast {
           if (a2) AttachThreadInput(curTid, targetTid, false);
           if (a1) AttachThreadInput(curTid, fgTid, false);
         }
-        if (WaitUntil(() => IsTargetForeground(hWnd), 20)) return true;
+        if (WaitUntil(() => IsTargetForeground(hWnd), 24, deadlineMs)) return true;
 
-        if (!targetHung) {
+        if (!targetHung && MonoMs() < deadlineMs) {
           SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0043); // HWND_TOP | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
           SetForegroundWindow(hWnd);
           BringWindowToTop(hWnd);
-          return WaitUntil(() => IsTargetForeground(hWnd), 20);
+          return WaitUntil(() => IsTargetForeground(hWnd), 24, deadlineMs);
         }
         return IsTargetForeground(hWnd);
       } catch {
@@ -215,14 +352,11 @@ namespace TwoCodeFast {
     }
 
     public static string ExecuteWindowActionDetailed(string action, IntPtr hWnd) {
-      bool ok = false;
-      string localReason = "";
-      string confirmedState = "";
-      RunOnDefaultDesktop(() => {
+      return RunQueued(1200, (deadlineMs) => {
         IntPtr target;
+        string localReason = "";
         if (!ResolveSafeTargetWindow(hWnd, out target, out localReason)) {
-          ok = false;
-          return;
+          return "err|rejected|" + localReason + "||false";
         }
         if (action == "close") {
           bool sent = PostMessage(target, 0x0010, IntPtr.Zero, IntPtr.Zero);
@@ -231,10 +365,10 @@ namespace TwoCodeFast {
             sent = PostMessage(target, 0x0112, new IntPtr(0xF060), IntPtr.Zero);
             if (!sent && err == 5) localReason = "elevated_target_uipi_blocked";
           }
-          ok = sent;
-          if (ok) confirmedState = "closing";
-          else if (string.IsNullOrEmpty(localReason)) localReason = "close_post_failed";
-          return;
+          if (!sent) return "err|rejected|" + (string.IsNullOrEmpty(localReason) ? "close_post_failed" : localReason) + "||false";
+          bool gone = WaitUntil(() => !IsWindow(target), 120, deadlineMs);
+          if (gone) return "ok|completed||closed|false";
+          return "ok|completed||closing|false";
         }
 
         bool targetHung = IsHungAppWindow(target);
@@ -243,121 +377,117 @@ namespace TwoCodeFast {
 
         if (action == "toggle") {
           if (IsIconic(target)) {
-            ShowWindowAsync(target, 9); // SW_RESTORE preserves WPF_RESTORETOMAXIMIZED
-            if (!WaitUntil(() => !IsIconic(target), primaryWaitMs) && !targetHung) {
+            ShowWindowAsync(target, 9);
+            if (!WaitUntil(() => !IsIconic(target), primaryWaitMs, deadlineMs) && !targetHung && MonoMs() < deadlineMs) {
               PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-              WaitUntil(() => !IsIconic(target), fallbackWaitMs);
+              WaitUntil(() => !IsIconic(target), fallbackWaitMs, deadlineMs);
             }
             if (IsIconic(target)) {
-              ok = false;
-              localReason = targetHung ? "target_not_responding" : "restore_not_confirmed";
-              return;
+              return "err|confirmation_timed_out|" + (targetHung ? "target_not_responding" : "restore_not_confirmed") + "|minimized|false";
             }
-            bool fgOk = ForceForeground(target);
-            ok = true;
-            confirmedState = IsZoomed(target) ? "maximized" : (fgOk ? "focused" : "restored");
-            if (!fgOk) localReason = "restored_focus_restricted";
-            return;
+            bool fgOk = ForceForeground(target, deadlineMs);
+            string st = IsZoomed(target) ? "maximized" : (fgOk ? "focused" : "restored");
+            return "ok|completed|" + (fgOk ? "" : "restored_focus_restricted") + "|" + st + "|" + (fgOk ? "true" : "false");
           }
           if (IsTargetForeground(target)) {
             bool swOk = ShowWindowAsync(target, 6);
-            if (!WaitUntil(() => IsIconic(target), primaryWaitMs) && !targetHung) {
+            if (!WaitUntil(() => IsIconic(target), primaryWaitMs, deadlineMs) && !targetHung && MonoMs() < deadlineMs) {
               bool pmOk = PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
               int err = Marshal.GetLastWin32Error();
-              WaitUntil(() => IsIconic(target), fallbackWaitMs);
+              WaitUntil(() => IsIconic(target), fallbackWaitMs, deadlineMs);
               if (!IsIconic(target) && !pmOk && !swOk && err == 5) localReason = "elevated_target_uipi_blocked";
             }
-            ok = IsIconic(target);
-            if (ok) confirmedState = "minimized";
-            else if (string.IsNullOrEmpty(localReason)) localReason = targetHung ? "target_not_responding" : "minimize_not_confirmed";
-            return;
+            if (IsIconic(target)) return "ok|completed||minimized|false";
+            return "err|" + (string.IsNullOrEmpty(localReason) ? "confirmation_timed_out" : "rejected") + "|" +
+                   (string.IsNullOrEmpty(localReason) ? (targetHung ? "target_not_responding" : "minimize_not_confirmed") : localReason) + "|visible|false";
           }
-          bool focused = !IsIconic(target) && ForceForeground(target);
-          ok = focused;
-          if (ok) confirmedState = IsZoomed(target) ? "maximized" : "focused";
-          else localReason = targetHung ? "target_not_responding" : "focus_blocked_by_os";
-          return;
+          bool focused = !IsIconic(target) && ForceForeground(target, deadlineMs);
+          if (focused) {
+            string st = IsZoomed(target) ? "maximized" : "focused";
+            return "ok|completed||" + st + "|true";
+          }
+          return "err|rejected|" + (targetHung ? "target_not_responding" : "focus_blocked_by_os") + "|" + (IsZoomed(target) ? "maximized" : "visible") + "|false";
         }
 
         if (action == "focus") {
           bool wasMin = IsIconic(target);
           if (wasMin) {
             ShowWindowAsync(target, 9);
-            if (!WaitUntil(() => !IsIconic(target), primaryWaitMs) && !targetHung) {
+            if (!WaitUntil(() => !IsIconic(target), primaryWaitMs, deadlineMs) && !targetHung && MonoMs() < deadlineMs) {
               PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-              WaitUntil(() => !IsIconic(target), fallbackWaitMs);
+              WaitUntil(() => !IsIconic(target), fallbackWaitMs, deadlineMs);
             }
             if (IsIconic(target)) {
-              ok = false;
-              localReason = targetHung ? "target_not_responding" : "restore_not_confirmed";
-              return;
+              return "err|confirmation_timed_out|" + (targetHung ? "target_not_responding" : "restore_not_confirmed") + "|minimized|false";
             }
           }
-          bool fgOk = ForceForeground(target);
-          ok = wasMin ? true : fgOk;
-          if (ok) confirmedState = IsZoomed(target) ? "maximized" : (fgOk ? "focused" : "restored");
-          if (!fgOk) localReason = targetHung ? "target_not_responding" : (wasMin ? "restored_focus_restricted" : "focus_blocked_by_os");
-          return;
+          bool fgOk = ForceForeground(target, deadlineMs);
+          if (!wasMin && !fgOk) {
+            return "err|rejected|" + (targetHung ? "target_not_responding" : "focus_blocked_by_os") + "|" + (IsZoomed(target) ? "maximized" : "visible") + "|false";
+          }
+          string st = IsZoomed(target) ? "maximized" : (fgOk ? "focused" : "restored");
+          return "ok|completed|" + (fgOk ? "" : "restored_focus_restricted") + "|" + st + "|" + (fgOk ? "true" : "false");
         }
 
         if (action == "min") {
           if (!IsIconic(target)) {
             bool swOk = ShowWindowAsync(target, 6);
-            if (!WaitUntil(() => IsIconic(target), primaryWaitMs) && !targetHung) {
+            if (!WaitUntil(() => IsIconic(target), primaryWaitMs, deadlineMs) && !targetHung && MonoMs() < deadlineMs) {
               bool pmOk = PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
               int err = Marshal.GetLastWin32Error();
-              WaitUntil(() => IsIconic(target), fallbackWaitMs);
+              WaitUntil(() => IsIconic(target), fallbackWaitMs, deadlineMs);
               if (!IsIconic(target) && !pmOk && !swOk && err == 5) localReason = "elevated_target_uipi_blocked";
             }
           }
-          ok = IsIconic(target);
-          if (ok) confirmedState = "minimized";
-          else if (string.IsNullOrEmpty(localReason)) localReason = targetHung ? "target_not_responding" : "minimize_not_confirmed";
-          return;
+          if (IsIconic(target)) return "ok|completed||minimized|false";
+          return "err|" + (string.IsNullOrEmpty(localReason) ? "confirmation_timed_out" : "rejected") + "|" +
+                 (string.IsNullOrEmpty(localReason) ? (targetHung ? "target_not_responding" : "minimize_not_confirmed") : localReason) + "|visible|false";
         }
 
         if (action == "max") {
           if (IsIconic(target)) {
             ShowWindowAsync(target, 9);
-            if (!WaitUntil(() => !IsIconic(target), primaryWaitMs) && !targetHung) {
+            if (!WaitUntil(() => !IsIconic(target), primaryWaitMs, deadlineMs) && !targetHung && MonoMs() < deadlineMs) {
               PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-              WaitUntil(() => !IsIconic(target), fallbackWaitMs);
+              WaitUntil(() => !IsIconic(target), fallbackWaitMs, deadlineMs);
             }
           }
           if (!IsZoomed(target)) {
             bool swOk = ShowWindowAsync(target, 3);
-            if (!WaitUntil(() => IsZoomed(target), targetHung ? 15 : 150) && !targetHung) {
+            if (!WaitUntil(() => IsZoomed(target), targetHung ? 15 : 150, deadlineMs) && !targetHung && MonoMs() < deadlineMs) {
               bool pmOk = PostMessage(target, 0x0112, new IntPtr(0xF030), IntPtr.Zero);
               int err = Marshal.GetLastWin32Error();
-              WaitUntil(() => IsZoomed(target), 110);
+              WaitUntil(() => IsZoomed(target), 110, deadlineMs);
               if (!IsZoomed(target) && !pmOk && !swOk && err == 5) localReason = "elevated_target_uipi_blocked";
             }
           }
-          ForceForeground(target);
-          ok = IsZoomed(target);
-          if (ok) confirmedState = "maximized";
-          else if (string.IsNullOrEmpty(localReason)) localReason = targetHung ? "target_not_responding" : "maximize_not_supported";
-          return;
+          bool fgOk = ForceForeground(target, deadlineMs);
+          if (IsZoomed(target)) {
+            return "ok|completed|" + (fgOk ? "" : "maximized_focus_restricted") + "|maximized|" + (fgOk ? "true" : "false");
+          }
+          return "err|" + (string.IsNullOrEmpty(localReason) ? "confirmation_timed_out" : "rejected") + "|" +
+                 (string.IsNullOrEmpty(localReason) ? (targetHung ? "target_not_responding" : "maximize_not_supported") : localReason) + "|visible|" + (fgOk ? "true" : "false");
         }
 
         if (action == "restore") {
           bool wasIconic = IsIconic(target);
           bool wasZoomed = IsZoomed(target);
+          // Un-minimizing uses SW_RESTORE (9) to preserve WPF_RESTORETOMAXIMIZED; un-maximizing uses SW_SHOWNORMAL (1).
           ShowWindowAsync(target, wasIconic ? 9 : 1);
-          Func<bool> restoredCheck = () => (wasIconic && !IsIconic(target)) || (!wasIconic && (!wasZoomed || !IsZoomed(target)));
-          if (!WaitUntil(restoredCheck, primaryWaitMs) && !targetHung) {
+          Func<bool> restoredCheck = () => wasIconic ? !IsIconic(target) : (!wasZoomed || !IsZoomed(target));
+          if (!WaitUntil(restoredCheck, primaryWaitMs, deadlineMs) && !targetHung && MonoMs() < deadlineMs) {
             PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-            WaitUntil(() => !IsIconic(target) && (wasIconic || !wasZoomed || !IsZoomed(target)), fallbackWaitMs);
+            WaitUntil(restoredCheck, fallbackWaitMs, deadlineMs);
           }
-          ForceForeground(target);
-          ok = !IsIconic(target) && (wasIconic || !wasZoomed || !IsZoomed(target));
-          if (ok) confirmedState = IsZoomed(target) ? "maximized" : "restored";
-          else localReason = targetHung ? "target_not_responding" : "restore_not_confirmed";
-          return;
+          if (IsIconic(target) || (!wasIconic && wasZoomed && IsZoomed(target))) {
+            return "err|confirmation_timed_out|" + (targetHung ? "target_not_responding" : "restore_not_confirmed") + "|" + (IsIconic(target) ? "minimized" : "maximized") + "|false";
+          }
+          bool fgOk = ForceForeground(target, deadlineMs);
+          string st = IsZoomed(target) ? "maximized" : "restored";
+          return "ok|completed|" + (fgOk ? "" : "restored_focus_restricted") + "|" + st + "|" + (fgOk ? "true" : "false");
         }
-        localReason = "unknown_action";
-      }, 1100);
-      return ok ? ("ok|" + confirmedState + "|" + localReason) : ("err|" + (string.IsNullOrEmpty(localReason) ? "action_failed" : localReason));
+        return "err|rejected|unknown_action||false";
+      });
     }
 
     private static uint KeyFlags(byte vk, bool isUp) {
@@ -370,41 +500,39 @@ namespace TwoCodeFast {
       return f;
     }
 
-    public static bool SendWinChord(byte[] vks, out string reason) {
-      reason = "";
-      if (vks == null || vks.Length == 0) { reason = "empty_keys"; return false; }
-      bool ok = false;
-      string localReason = "";
-      RunOnDefaultDesktop(() => {
-        try {
-          AllowSetForegroundWindow(-1);
-          var seq = new List<INPUT>();
-          byte[] checkMods = new byte[] { 0x10, 0x11, 0x12, 0x5B, 0x5C };
-          foreach (byte mv in checkMods) {
-            bool inChord = false;
-            foreach (byte cv in vks) { if (cv == mv) { inChord = true; break; } }
-            if (!inChord && (GetAsyncKeyState(mv) & 0x8000) != 0) {
-              seq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = mv, wScan = (ushort)MapVirtualKeyW(mv, 0), dwFlags = KeyFlags(mv, true) } } });
-            }
-          }
-          for (int i = 0; i < vks.Length; i++) {
-            byte vk = vks[i];
-            seq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKeyW(vk, 0), dwFlags = KeyFlags(vk, false) } } });
-          }
-          for (int i = vks.Length - 1; i >= 0; i--) {
-            byte vk = vks[i];
-            seq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKeyW(vk, 0), dwFlags = KeyFlags(vk, true) } } });
-          }
-          int cbSize = Marshal.SizeOf(typeof(INPUT));
-          uint sent = SendInput((uint)seq.Count, seq.ToArray(), cbSize);
-          ok = (sent == (uint)seq.Count);
-          if (!ok) localReason = "sendinput_blocked:" + Marshal.GetLastWin32Error();
-        } catch (Exception ex) {
-          localReason = ex.Message;
+    private static string DispatchWinChordRaw(byte[] vks) {
+      AllowSetForegroundWindow(-1);
+      var seq = new List<INPUT>();
+      byte[] checkMods = new byte[] { 0x10, 0x11, 0x12, 0x5B, 0x5C };
+      foreach (byte mv in checkMods) {
+        bool inChord = false;
+        foreach (byte cv in vks) { if (cv == mv) { inChord = true; break; } }
+        if (!inChord && (GetAsyncKeyState(mv) & 0x8000) != 0) {
+          seq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = mv, wScan = (ushort)MapVirtualKeyW(mv, 0), dwFlags = KeyFlags(mv, true) } } });
         }
-      }, 650);
-      reason = localReason;
-      return ok;
+      }
+      for (int i = 0; i < vks.Length; i++) {
+        byte vk = vks[i];
+        seq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKeyW(vk, 0), dwFlags = KeyFlags(vk, false) } } });
+      }
+      for (int i = vks.Length - 1; i >= 0; i--) {
+        byte vk = vks[i];
+        seq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKeyW(vk, 0), dwFlags = KeyFlags(vk, true) } } });
+      }
+      int cbSize = Marshal.SizeOf(typeof(INPUT));
+      uint sent = SendInput((uint)seq.Count, seq.ToArray(), cbSize);
+      if (sent == (uint)seq.Count) return "ok|";
+      int err = Marshal.GetLastWin32Error();
+      return "err|sendinput_err_" + err + "_sent_" + sent + "_of_" + seq.Count + "_cb_" + cbSize;
+    }
+
+    public static string SendWinChord(byte[] vks) {
+      if (vks == null || vks.Length == 0) return "err|rejected|empty_keys";
+      return RunQueued(900, (deadlineMs) => {
+        string d = DispatchWinChordRaw(vks);
+        if (d.StartsWith("ok|")) return "ok|completed|sendinput";
+        return "err|rejected|" + d.Substring(4);
+      }, "rejected");
     }
 
     private static string GetProcessNameSafe(IntPtr hWnd) {
@@ -424,101 +552,88 @@ namespace TwoCodeFast {
       return "";
     }
 
-    private static bool IsStartOrSearchSurfaceForeground() {
+    // Strictly detect StartMenuExperienceHost ONLY (do not conflate SearchHost / ShellExperienceHost)
+    private static bool IsStartMenuForeground() {
       IntPtr fg = GetForegroundWindow();
       if (fg == IntPtr.Zero) return false;
-      string p = GetProcessNameSafe(fg);
-      if (p == "startmenuexperiencehost" || p == "searchhost" || p == "shellexperiencehost") return true;
-      var sb = new StringBuilder(128);
-      if (GetClassName(fg, sb, 128) > 0) {
-        string c = sb.ToString();
-        if (c == "Windows.UI.Core.CoreWindow" && p == "searchapp") return true;
-      }
-      return false;
+      return GetProcessNameSafe(fg) == "startmenuexperiencehost";
     }
 
     public static string OpenStartMenu() {
-      bool ok = false;
-      string method = "";
-      RunOnDefaultDesktop(() => {
-        bool wasOpenBefore = IsStartOrSearchSurfaceForeground();
+      return RunQueued(1200, (deadlineMs) => {
+        bool wasStartOpen = IsStartMenuForeground();
+        // Dispatch ONE authoritative input toggle so we never double-toggle Start open then shut.
+        string chordRes = DispatchWinChordRaw(new byte[] { 0x5B });
+        if (chordRes.StartsWith("ok|")) {
+          if (WaitUntil(() => IsStartMenuForeground() != wasStartOpen, 320, deadlineMs)) {
+            return "ok|completed|" + (wasStartOpen ? "closed_winkey" : "opened_winkey");
+          }
+          return "err|confirmation_timed_out|start_winkey_dispatched_unconfirmed";
+        }
+        // SendInput returned 0 / failed before queuing OS input; safe to attempt WM_SYSCOMMAND SC_TASKLIST once
         IntPtr shellWnd = FindWindow("Shell_TrayWnd", null);
-        if (shellWnd != IntPtr.Zero) {
+        if (shellWnd != IntPtr.Zero && MonoMs() < deadlineMs) {
           uint expPid = 0;
           GetWindowThreadProcessId(shellWnd, out expPid);
           if (expPid != 0) AllowSetForegroundWindow((int)expPid);
           AllowSetForegroundWindow(-1);
-          bool pmSent = PostMessage(shellWnd, 0x0112, new IntPtr(0xF130), IntPtr.Zero); // WM_SYSCOMMAND, SC_TASKLIST
-          if (pmSent && WaitUntil(() => IsStartOrSearchSurfaceForeground() != wasOpenBefore, 170)) {
-            ok = true;
-            method = wasOpenBefore ? "closed_syscommand" : "opened_syscommand";
-            return;
+          bool pmSent = PostMessage(shellWnd, 0x0112, new IntPtr(0xF130), IntPtr.Zero);
+          if (pmSent) {
+            if (WaitUntil(() => IsStartMenuForeground() != wasStartOpen, 280, deadlineMs)) {
+              return "ok|completed|" + (wasStartOpen ? "closed_syscommand" : "opened_syscommand");
+            }
+            return "err|confirmation_timed_out|start_syscommand_dispatched_unconfirmed";
           }
+          int pmErr = Marshal.GetLastWin32Error();
+          return "err|rejected|" + chordRes.Substring(4) + "_pm_" + pmErr;
         }
-        string chordWhy = "";
-        if (SendWinChord(new byte[] { 0x5B }, out chordWhy)) {
-          if (WaitUntil(() => IsStartOrSearchSurfaceForeground() != wasOpenBefore, 200)) {
-            ok = true;
-            method = wasOpenBefore ? "closed_winkey" : "opened_winkey";
-            return;
-          }
-        }
-        string ceWhy = "";
-        if (!wasOpenBefore && SendWinChord(new byte[] { 0x11, 0x1B }, out ceWhy)) {
-          if (WaitUntil(() => IsStartOrSearchSurfaceForeground(), 180)) {
-            ok = true;
-            method = "opened_ctrl_esc";
-            return;
-          }
-        }
-        ok = false;
-        method = (shellWnd == IntPtr.Zero) ? "shell_tray_unavailable" : ("start_menu_did_not_activate:" + chordWhy);
-      }, 950);
-      return (ok ? "ok|" : "err|") + method;
+        return "err|rejected|" + chordRes.Substring(4);
+      }, "confirmation_timed_out");
     }
 
     public static string LaunchWithMonitor(string file, string parameters, string directory, string verb, int targetX, int targetY, int showCmd) {
-      bool ok = false;
-      string why = "";
-      RunOnDefaultDesktop(() => {
+      return RunQueued(2200, (deadlineMs) => {
         try {
           AllowSetForegroundWindow(-1);
           IntPtr hMon = MonitorFromPoint(new POINT { X = targetX, Y = targetY }, 2);
           SHELLEXECUTEINFO sei = new SHELLEXECUTEINFO();
           sei.cbSize = Marshal.SizeOf(typeof(SHELLEXECUTEINFO));
-          sei.fMask = 0x00200000u | 0x00000400u | 0x00000100u; // SEE_MASK_HMONITOR | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC
+          // SEE_MASK_HMONITOR (0x00200000) | SEE_MASK_FLAG_NO_UI (0x00000400) | SEE_MASK_NOASYNC (0x00000100) | SEE_MASK_NOCLOSEPROCESS (0x00000040)
+          sei.fMask = 0x00200000u | 0x00000400u | 0x00000100u | 0x00000040u;
           sei.lpVerb = string.IsNullOrEmpty(verb) ? null : verb;
           sei.lpFile = file;
           sei.lpParameters = string.IsNullOrEmpty(parameters) ? null : parameters;
           sei.lpDirectory = string.IsNullOrEmpty(directory) ? null : directory;
           sei.nShow = showCmd > 0 ? showCmd : 1;
           sei.hMonitor = hMon;
-          ok = ShellExecuteExW(ref sei);
-          if (!ok) why = "shellexecute_err_" + Marshal.GetLastWin32Error();
-          else why = (hMon != IntPtr.Zero) ? "shellexecute_hmonitor" : "shellexecute_ok";
+          bool ok = ShellExecuteExW(ref sei);
+          uint pid = 0;
+          if (sei.hProcess != IntPtr.Zero) {
+            try { pid = GetProcessId(sei.hProcess); } catch {}
+            try { CloseHandle(sei.hProcess); } catch {}
+          }
+          if (!ok) return "err|rejected|shellexecute_err_" + Marshal.GetLastWin32Error() + "|0|" + hMon.ToInt64();
+          return "ok|completed|" + ((hMon != IntPtr.Zero) ? "shellexecute_hmonitor" : "shellexecute_ok") + "|" + pid + "|" + hMon.ToInt64();
         } catch (Exception ex) {
-          ok = false;
-          why = ex.Message;
+          return "err|rejected|" + ex.Message.Replace('|', '_') + "|0|0";
         }
-      }, 1500);
-      return (ok ? "ok|" : "err|") + why;
+      }, "outcome_unknown");
     }
 
     public static string MoveNewWindowToMonitor(IntPtr hWnd, int workL, int workT, int workW, int workH) {
-      bool ok = false;
-      string why = "";
-      RunOnDefaultDesktop(() => {
+      return RunQueued(950, (deadlineMs) => {
         IntPtr target;
-        if (!ResolveSafeTargetWindow(hWnd, out target, out why)) { ok = false; return; }
-        if (IsIconic(target)) { why = "minimized"; return; }
+        string why = "";
+        if (!ResolveSafeTargetWindow(hWnd, out target, out why)) return "err|rejected|" + why;
+        if (IsIconic(target)) return "err|rejected|minimized";
         bool wasMax = IsZoomed(target);
         RECT rc;
-        if (!GetWindowRect(target, out rc)) { why = "getrect_failed"; return; }
+        if (!GetWindowRect(target, out rc)) return "err|rejected|getrect_failed";
         int curW = Math.Max(320, rc.R - rc.L);
         int curH = Math.Max(220, rc.B - rc.T);
         if (wasMax) {
           ShowWindowAsync(target, 9);
-          WaitUntil(() => !IsZoomed(target), 120);
+          WaitUntil(() => !IsZoomed(target), 120, deadlineMs);
           if (GetWindowRect(target, out rc)) {
             curW = Math.Max(320, rc.R - rc.L);
             curH = Math.Max(220, rc.B - rc.T);
@@ -528,13 +643,11 @@ namespace TwoCodeFast {
         int dstH = Math.Min(curH, Math.Max(220, workH - 32));
         int dstX = workL + Math.Max(0, (workW - dstW) / 2);
         int dstY = workT + Math.Max(0, (workH - dstH) / 2);
-        ok = SetWindowPos(target, IntPtr.Zero, dstX, dstY, dstW, dstH, 0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
-        if (ok && wasMax) {
-          ShowWindowAsync(target, 3);
-        }
-        why = ok ? (wasMax ? "moved_and_remaximized" : "moved_to_target_monitor") : "setwindowpos_failed";
-      }, 950);
-      return (ok ? "ok|" : "err|") + why;
+        bool ok = SetWindowPos(target, IntPtr.Zero, dstX, dstY, dstW, dstH, 0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
+        if (ok && wasMax) ShowWindowAsync(target, 3);
+        if (!ok) return "err|rejected|setwindowpos_failed";
+        return "ok|completed|" + (wasMax ? "moved_and_remaximized" : "moved_to_target_monitor");
+      }, "outcome_unknown");
     }
   }
 }
@@ -542,6 +655,7 @@ namespace TwoCodeFast {
 
 Add-Type -TypeDefinition $fastCode -Language CSharp
 [TwoCodeFast.ShellOps]::ParentPid = $ParentPid
+[TwoCodeFast.ShellOps]::StartDesktopWorker()
 
 $script:shellApp = $null
 function Get-ShellCom {
@@ -551,8 +665,9 @@ function Get-ShellCom {
   return $script:shellApp
 }
 
+$diagObj = ([TwoCodeFast.ShellOps]::GetStructDiagnosticsJson() | ConvertFrom-Json)
 $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput())
-Say @{ fast_worker_ready = $true }
+Say @{ fast_worker_ready = $true; structDiag = $diagObj }
 
 while ($true) {
   $line = $reader.ReadLine()
@@ -569,10 +684,11 @@ while ($true) {
   if ($cmd -eq 'quit') { break }
 
   if ($cmd -eq 'start_menu') {
-    $res = [TwoCodeFast.ShellOps]::OpenStartMenu()
-    $ok = $res.StartsWith('ok|')
-    $why = if ($res.Length -gt 4) { $res.Substring(4) } elseif ($ok -and $res.Length -gt 3) { $res.Substring(3) } else { '' }
-    Reply $reqId $ok @{ target = 'start-menu'; via = $why } $(if ($ok) { '' } else { $why })
+    $seg = ([TwoCodeFast.ShellOps]::OpenStartMenu()).Split('|', 3)
+    $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
+    $st = if ($seg.Length -ge 2) { $seg[1] } else { 'outcome_unknown' }
+    $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
+    Reply $reqId $ok @{ target = 'start-menu'; via = $why; status = $st } $(if ($ok) { '' } else { $why }) $st
     continue
   }
 
@@ -585,37 +701,27 @@ while ($true) {
         $vkList.Add([byte]$vkInt)
       }
     }
-    $why = ''
-    $ok = [TwoCodeFast.ShellOps]::SendWinChord($vkList.ToArray(), [ref]$why)
-    Reply $reqId $ok @{ target = 'win-chord' } $why
+    $seg = ([TwoCodeFast.ShellOps]::SendWinChord($vkList.ToArray())).Split('|', 3)
+    $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
+    $st = if ($seg.Length -ge 2) { $seg[1] } else { 'rejected' }
+    $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
+    Reply $reqId $ok @{ target = 'win-chord'; status = $st } $(if ($ok) { '' } else { $why }) $st
     continue
   }
 
-  if ($cmd -eq 'task_view') {
-    $why = ''
-    $ok = [TwoCodeFast.ShellOps]::SendWinChord([byte[]]@(0x5B, 0x09), [ref]$why)
-    Reply $reqId $ok @{ target = 'task-view' } $why
-    continue
-  }
-
-  if ($cmd -eq 'power_menu') {
-    $why = ''
-    $ok = [TwoCodeFast.ShellOps]::SendWinChord([byte[]]@(0x5B, 0x58), [ref]$why)
-    Reply $reqId $ok @{ target = 'power-menu' } $why
-    continue
-  }
-
-  if ($cmd -eq 'open_widgets') {
-    $why = ''
-    $ok = [TwoCodeFast.ShellOps]::SendWinChord([byte[]]@(0x5B, 0x57), [ref]$why)
-    Reply $reqId $ok @{ target = 'widgets' } $why
-    continue
-  }
-
-  if ($cmd -eq 'action_center') {
-    $why = ''
-    $ok = [TwoCodeFast.ShellOps]::SendWinChord([byte[]]@(0x5B, 0x41), [ref]$why)
-    Reply $reqId $ok @{ target = 'action-center' } $why
+  if ($cmd -in @('task_view', 'power_menu', 'open_widgets', 'action_center')) {
+    $vkMap = @{
+      task_view     = @{ vk = [byte[]]@(0x5B, 0x09); target = 'task-view' }
+      power_menu    = @{ vk = [byte[]]@(0x5B, 0x58); target = 'power-menu' }
+      open_widgets  = @{ vk = [byte[]]@(0x5B, 0x57); target = 'widgets' }
+      action_center = @{ vk = [byte[]]@(0x5B, 0x41); target = 'action-center' }
+    }
+    $entry = $vkMap[$cmd]
+    $seg = ([TwoCodeFast.ShellOps]::SendWinChord($entry.vk)).Split('|', 3)
+    $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
+    $st = if ($seg.Length -ge 2) { $seg[1] } else { 'rejected' }
+    $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
+    Reply $reqId $ok @{ target = $entry.target; status = $st } $(if ($ok) { '' } else { $why }) $st
     continue
   }
 
@@ -627,7 +733,7 @@ while ($true) {
     } catch {
       $why = $_.Exception.Message
     }
-    Reply $reqId $ok @{ target = 'show-desktop' } $why
+    Reply $reqId $ok @{ target = 'show-desktop' } $why $(if ($ok) { 'completed' } else { 'rejected' })
     continue
   }
 
@@ -635,26 +741,22 @@ while ($true) {
     $actMap = @{ window_focus = 'focus'; window_min = 'min'; window_max = 'max'; window_restore = 'restore'; window_close = 'close'; window_toggle = 'toggle' }
     $act = $actMap[$cmd]
     $waReqId = if ($parts.Count -ge 3) { $parts[2] } else { '' }
-    $wOk = $false; $wReason = ''; $wState = ''
+    $wOk = $false; $wStatus = 'rejected'; $wReason = ''; $wState = ''; $wFg = $false
     [int64]$hwndInt = 0
     if ([int64]::TryParse($parts[1], [ref]$hwndInt) -and $hwndInt -gt 0) {
-      $detailed = [TwoCodeFast.ShellOps]::ExecuteWindowActionDetailed($act, [IntPtr]$hwndInt)
-      if ($detailed -and $detailed.StartsWith('ok|')) {
-        $seg = $detailed.Substring(3).Split('|', 2)
-        $wOk = $true
-        $wState = $seg[0]
-        $wReason = if ($seg.Length -gt 1) { $seg[1] } else { '' }
-      } else {
-        $wOk = $false
-        $wReason = if ($detailed -and $detailed.Length -gt 4) { $detailed.Substring(4) } else { 'action_failed' }
-      }
+      $seg = ([TwoCodeFast.ShellOps]::ExecuteWindowActionDetailed($act, [IntPtr]$hwndInt)).Split('|', 5)
+      $wOk = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
+      $wStatus = if ($seg.Length -ge 2 -and $seg[1]) { $seg[1] } elseif ($wOk) { 'completed' } else { 'rejected' }
+      $wReason = if ($seg.Length -ge 3) { $seg[2] } else { '' }
+      $wState = if ($seg.Length -ge 4) { $seg[3] } else { '' }
+      $wFg = ($seg.Length -ge 5 -and $seg[4] -eq 'true')
     } else {
       $wReason = 'invalid_hwnd'
     }
     if ($waReqId) {
-      Say @{ window_action_result = @{ reqId = $waReqId; action = $act; hwnd = $parts[1]; ok = $wOk; state = $wState; reason = $wReason } }
+      Say @{ window_action_result = @{ reqId = $waReqId; action = $act; hwnd = $parts[1]; ok = $wOk; status = $wStatus; state = $wState; isForeground = $wFg; reason = $wReason } }
     }
-    Reply $reqId $wOk @{ action = $act; hwnd = $parts[1]; ok = $wOk; state = $wState; reason = $wReason } $(if ($wOk) { '' } else { $wReason })
+    Reply $reqId $wOk @{ action = $act; hwnd = $parts[1]; ok = $wOk; status = $wStatus; state = $wState; isForeground = $wFg; reason = $wReason } $(if ($wOk) { '' } else { $wReason }) $wStatus
     continue
   }
 
@@ -662,7 +764,7 @@ while ($true) {
     try {
       $json = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
       $spec = $json | ConvertFrom-Json
-      $res = [TwoCodeFast.ShellOps]::LaunchWithMonitor(
+      $seg = ([TwoCodeFast.ShellOps]::LaunchWithMonitor(
         [string]$spec.file,
         $(if ($spec.parameters) { [string]$spec.parameters } else { '' }),
         $(if ($spec.directory) { [string]$spec.directory } else { '' }),
@@ -670,13 +772,15 @@ while ($true) {
         [int]$spec.x,
         [int]$spec.y,
         $(if ($spec.showCmd) { [int]$spec.showCmd } else { 1 })
-      )
-      $ok = $res.StartsWith('ok|')
-      $why = if ($res.Length -gt 3) { $res.Substring(3) } else { '' }
-      if ($ok) { Reply $reqId $true @{ target = [string]$spec.file; via = ($why -replace '^\|', '') } '' }
-      else { Reply $reqId $false @{ target = [string]$spec.file } ($why -replace '^\|', '') }
+      )).Split('|', 5)
+      $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
+      $st = if ($seg.Length -ge 2) { $seg[1] } else { 'rejected' }
+      $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
+      $pidOut = if ($seg.Length -ge 4) { [uint32]$seg[3] } else { 0 }
+      $hMonOut = if ($seg.Length -ge 5) { $seg[4] } else { '0' }
+      Reply $reqId $ok @{ target = [string]$spec.file; via = $why; pid = $pidOut; hMonitor = $hMonOut; status = $st } $(if ($ok) { '' } else { $why }) $st
     } catch {
-      Reply $reqId $false $null $_.Exception.Message
+      Reply $reqId $false $null $_.Exception.Message 'rejected'
     }
     continue
   }
@@ -684,15 +788,18 @@ while ($true) {
   if ($cmd -eq 'move_new_window' -and $parts.Count -ge 6) {
     [int64]$hwndInt = 0
     if ([int64]::TryParse($parts[1], [ref]$hwndInt) -and $hwndInt -gt 0) {
-      $res = [TwoCodeFast.ShellOps]::MoveNewWindowToMonitor([IntPtr]$hwndInt, [int]$parts[2], [int]$parts[3], [int]$parts[4], [int]$parts[5])
-      $ok = $res.StartsWith('ok|')
-      $why = if ($res.Length -gt 3) { $res.Substring(3).TrimStart('|') } else { '' }
-      Reply $reqId $ok @{ hwnd = $parts[1]; moved = $ok; reason = $why } $(if ($ok) { '' } else { $why })
+      $seg = ([TwoCodeFast.ShellOps]::MoveNewWindowToMonitor([IntPtr]$hwndInt, [int]$parts[2], [int]$parts[3], [int]$parts[4], [int]$parts[5])).Split('|', 3)
+      $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
+      $st = if ($seg.Length -ge 2) { $seg[1] } else { 'rejected' }
+      $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
+      Reply $reqId $ok @{ hwnd = $parts[1]; moved = $ok; reason = $why; status = $st } $(if ($ok) { '' } else { $why }) $st
     } else {
-      Reply $reqId $false $null 'invalid_hwnd'
+      Reply $reqId $false $null 'invalid_hwnd' 'rejected'
     }
     continue
   }
 
-  Reply $reqId $false $null ("unknown_fast_cmd:" + $cmd)
+  Reply $reqId $false $null ("unknown_fast_cmd:" + $cmd) 'rejected'
 }
+
+[TwoCodeFast.ShellOps]::StopDesktopWorker()

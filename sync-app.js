@@ -43,17 +43,38 @@ const distDir = path.join(__dirname, 'dist', 'win-unpacked', 'resources', 'app',
 const localAppData = process.env.LOCALAPPDATA || path.join(process.env.USERPROFILE, 'AppData', 'Local');
 const appDataDir = path.join(localAppData, 'Programs', 'MeNotch', 'resources', 'app', 'src');
 
+const requiredWorkers = [
+  'modules/media-session.ps1',
+  'modules/fast-shell-worker.ps1'
+];
+for (const rel of requiredWorkers) {
+  if (!fs.existsSync(path.join(srcDir, rel))) {
+    throw new Error(`[sync-app] Missing required native worker in src: ${rel}`);
+  }
+}
+
+let syncedCount = 0;
 console.log('Copying src to dist win-unpacked...');
 if (fs.existsSync(path.dirname(distDir))) {
   fs.cpSync(srcDir, distDir, { recursive: true, force: true });
   verifyDirSha256(srcDir, distDir, 'dist/win-unpacked');
+  syncedCount++;
+} else {
+  console.warn('[sync-app] dist/win-unpacked resources directory not present; skipped:', distDir);
 }
 
 console.log('Copying src to LocalAppData MeNotch...');
 if (fs.existsSync(path.dirname(appDataDir))) {
   fs.cpSync(srcDir, appDataDir, { recursive: true, force: true });
   verifyDirSha256(srcDir, appDataDir, 'LocalAppData/Programs/MeNotch');
+  syncedCount++;
+} else {
+  console.warn('[sync-app] LocalAppData MeNotch installation not present; skipped:', appDataDir);
 }
 
-console.log('Sync finished successfully.');
+if (syncedCount === 0) {
+  throw new Error('[sync-app] No packaged MeNotch destination was found to synchronize.');
+}
+
+console.log(`Sync finished successfully (${syncedCount} destination(s) SHA-256 verified).`);
 

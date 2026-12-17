@@ -349,6 +349,15 @@ namespace TwoCode {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string lpModuleName);
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct MOUSEINPUT {
+      public int dx;
+      public int dy;
+      public uint mouseData;
+      public uint dwFlags;
+      public uint time;
+      public IntPtr dwExtraInfo;
+    }
+    [StructLayout(LayoutKind.Sequential)]
     public struct KEYBDINPUT {
       public ushort wVk;
       public ushort wScan;
@@ -356,11 +365,17 @@ namespace TwoCode {
       public uint time;
       public IntPtr dwExtraInfo;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct HARDWAREINPUT {
+      public uint uMsg;
+      public ushort wParamL;
+      public ushort wParamH;
+    }
     [StructLayout(LayoutKind.Explicit)]
     public struct INPUTUNION {
+      [FieldOffset(0)] public MOUSEINPUT mi;
       [FieldOffset(0)] public KEYBDINPUT ki;
-      [FieldOffset(0)] public int pad0;
-      [FieldOffset(28)] public int padEnd;
+      [FieldOffset(0)] public HARDWAREINPUT hi;
     }
     [StructLayout(LayoutKind.Sequential)]
     public struct INPUT {
@@ -369,6 +384,12 @@ namespace TwoCode {
     }
     [DllImport("user32.dll", SetLastError = true)]
     static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    public static string GetInputStructDiag() {
+      int sz = Marshal.SizeOf(typeof(INPUT));
+      int exp = (IntPtr.Size == 8) ? 40 : 28;
+      return "sizeofInput=" + sz + ",expected=" + exp + ",ptrSize=" + IntPtr.Size + ",valid=" + (sz == exp);
+    }
 
     public sealed class AppBarSpec {
       public string Device;
@@ -1132,7 +1153,9 @@ namespace TwoCode {
       }
       bool ok = false;
       string localReason = "";
-      RunOnDefaultDesktop(() => {
+      int expiredFlag = 0;
+      bool joined = RunOnDefaultDesktop(() => {
+        if (System.Threading.Interlocked.CompareExchange(ref expiredFlag, 0, 0) != 0) { localReason = "expired_before_dispatch"; return; }
         try {
           AllowSetForegroundWindow(-1);
           var seq = new List<INPUT>();
@@ -1155,33 +1178,46 @@ namespace TwoCode {
           int cbSize = Marshal.SizeOf(typeof(INPUT));
           uint sent = SendInput((uint)seq.Count, seq.ToArray(), cbSize);
           ok = (sent == (uint)seq.Count);
-          if (!ok) localReason = "sendinput_blocked:" + Marshal.GetLastWin32Error();
+          if (!ok) localReason = "sendinput_err_" + Marshal.GetLastWin32Error() + "_cb_" + cbSize;
         } catch (Exception ex) {
           localReason = ex.Message;
           Console.Error.WriteLine("[MeNotch PS] SendWinChord failed: " + ex.Message);
         }
       }, 650);
+      if (!joined) { System.Threading.Interlocked.Exchange(ref expiredFlag, 1); if (string.IsNullOrEmpty(localReason)) localReason = "desktop_worker_timeout"; }
       reason = localReason;
       return ok;
     }
 
-    private static bool IsStartOrSearchForeground() {
+    private static bool IsStartMenuForeground() {
       IntPtr fg = GetForegroundWindow();
       if (fg == IntPtr.Zero) return false;
       uint pid = 0;
       GetWindowThreadProcessId(fg, out pid);
-      string p = string.IsNullOrEmpty(GetProcessPath(pid)) ? "" : System.IO.Path.GetFileNameWithoutExtension(GetProcessPath(pid)).ToLowerInvariant();
-      if (p == "startmenuexperiencehost" || p == "searchhost" || p == "shellexperiencehost") return true;
-      var sb = new System.Text.StringBuilder(128);
-      if (GetClassName(fg, sb, 128) > 0 && sb.ToString() == "Windows.UI.Core.CoreWindow" && p == "searchapp") return true;
-      return false;
+      string path = GetProcessPath(pid);
+      string p = string.IsNullOrEmpty(path) ? "" : System.IO.Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
+      return p == "startmenuexperiencehost";
     }
 
     public static string OpenStartMenu() {
       bool ok = false;
       string method = "";
-      RunOnDefaultDesktop(() => {
-        bool wasOpenBefore = IsStartOrSearchForeground();
+      int expiredFlag = 0;
+      bool joined = RunOnDefaultDesktop(() => {
+        if (System.Threading.Interlocked.CompareExchange(ref expiredFlag, 0, 0) != 0) { ok = false; method = "expired_before_dispatch"; return; }
+        bool wasOpenBefore = IsStartMenuForeground();
+        string chordWhy = "";
+        if (SendWinChord(new byte[] { 0x5B }, out chordWhy)) {
+          if (WaitUntil(() => IsStartMenuForeground() != wasOpenBefore, 300)) {
+            ok = true;
+            method = wasOpenBefore ? "closed_winkey" : "opened_winkey";
+          } else {
+            ok = false;
+            method = "start_winkey_dispatched_unconfirmed";
+          }
+          return;
+        }
+        if (System.Threading.Interlocked.CompareExchange(ref expiredFlag, 0, 0) != 0) { ok = false; method = "expired_before_dispatch"; return; }
         IntPtr shellWnd = FindWindow("Shell_TrayWnd", null);
         if (shellWnd != IntPtr.Zero) {
           uint expPid = 0;
@@ -1189,31 +1225,19 @@ namespace TwoCode {
           if (expPid != 0) AllowSetForegroundWindow((int)expPid);
           AllowSetForegroundWindow(-1);
           bool pmSent = PostMessage(shellWnd, 0x0112, new IntPtr(0xF130), IntPtr.Zero);
-          if (pmSent && WaitUntil(() => IsStartOrSearchForeground() != wasOpenBefore, 170)) {
+          if (pmSent && WaitUntil(() => IsStartMenuForeground() != wasOpenBefore, 260)) {
             ok = true;
             method = wasOpenBefore ? "closed_syscommand" : "opened_syscommand";
             return;
           }
         }
-        string chordWhy = "";
-        if (SendWinChord(new byte[] { 0x5B }, out chordWhy)) {
-          if (WaitUntil(() => IsStartOrSearchForeground() != wasOpenBefore, 200)) {
-            ok = true;
-            method = wasOpenBefore ? "closed_winkey" : "opened_winkey";
-            return;
-          }
-        }
-        string ceWhy = "";
-        if (!wasOpenBefore && SendWinChord(new byte[] { 0x11, 0x1B }, out ceWhy)) {
-          if (WaitUntil(() => IsStartOrSearchForeground(), 180)) {
-            ok = true;
-            method = "opened_ctrl_esc";
-            return;
-          }
-        }
         ok = false;
-        method = (shellWnd == IntPtr.Zero) ? "shell_tray_unavailable" : ("start_menu_did_not_activate:" + chordWhy);
+        method = (shellWnd == IntPtr.Zero) ? ("shell_tray_unavailable:" + chordWhy) : ("start_menu_rejected:" + chordWhy);
       }, 950);
+      if (!joined) {
+        System.Threading.Interlocked.Exchange(ref expiredFlag, 1);
+        if (string.IsNullOrEmpty(method)) method = "start_worker_timeout";
+      }
       return (ok ? "ok|" : "err|") + method;
     }
 
@@ -1497,8 +1521,8 @@ namespace TwoCode {
     [DllImport("user32.dll")]
     public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
-    private static void RunOnDefaultDesktop(Action action, int joinMs = 800) {
-      if (action == null) return;
+    private static bool RunOnDefaultDesktop(Action action, int joinMs = 800) {
+      if (action == null) return false;
       Thread t = new Thread(() => {
         IntPtr oldDpi = IntPtr.Zero;
         IntPtr hDef = IntPtr.Zero;
@@ -1515,7 +1539,7 @@ namespace TwoCode {
       });
       t.IsBackground = true;
       t.Start();
-      t.Join(joinMs);
+      return t.Join(joinMs);
     }
 
     private static void CaptureOrigAppBarStateOnce(IntPtr hPrimary) {
@@ -2288,6 +2312,7 @@ namespace TwoCode {
       public bool IsMin;
       public bool IsActive;
       public string Screen;
+      public long HMonitor;
       // Physical desktop rectangle.  Keeping this with the monitor identity
       // lets the Electron side prove that a maximized app was actually moved
       // below a reserved AppBar edge before showing a top overlay.
@@ -2310,6 +2335,7 @@ namespace TwoCode {
       public bool IsMax;
       public bool IsActive;
       public string Screen;
+      public long HMonitor;
       public int Left;
       public int Top;
       public int Right;
@@ -2342,14 +2368,17 @@ namespace TwoCode {
             bool isMinNow = IsIconic(hWnd);
             RECT windowRect = new RECT();
             bool hasWindowRect = false;
+            IntPtr hMonSnap = IntPtr.Zero;
             if (isMinNow) {
               WINDOWPLACEMENT wp = new WINDOWPLACEMENT();
               wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
               if (GetWindowPlacement(hWnd, ref wp) && (wp.rcNormalPosition.R - wp.rcNormalPosition.L) > 0 && wp.rcNormalPosition.L > -30000) {
                 windowRect = wp.rcNormalPosition;
                 hasWindowRect = true;
+                hMonSnap = MonitorFromRect(ref windowRect, 2);
               }
             }
+            if (hMonSnap == IntPtr.Zero) hMonSnap = MonitorFromWindow(hWnd, 2);
             if (!hasWindowRect) {
               // DWMWA_EXTENDED_FRAME_BOUNDS excludes invisible resize borders.
               hasWindowRect = GetVisibleFrame(hWnd, 9, out windowRect, Marshal.SizeOf(typeof(RECT))) == 0;
@@ -2366,6 +2395,7 @@ namespace TwoCode {
               IsMax = IsZoomed(hWnd),
               IsActive = IsTargetForeground(hWnd),
               Screen = GetScreenCoords(hWnd),
+              HMonitor = hMonSnap.ToInt64(),
               Left = hasWindowRect ? windowRect.L : 0,
               Top = hasWindowRect ? windowRect.T : 0,
               Right = hasWindowRect ? windowRect.R : 0,
@@ -2457,6 +2487,7 @@ namespace TwoCode {
           IsMax = s.IsMax,
           IsActive = s.IsActive,
           Screen = s.Screen ?? "",
+          HMonitor = s.HMonitor,
           Left = s.Left,
           Top = s.Top,
           Right = s.Right,
@@ -2617,10 +2648,13 @@ namespace TwoCode {
 
     public static string ExecuteWindowActionDetailed(string action, IntPtr hWnd) {
       bool ok = false;
+      bool fgOk = false;
       string localReason = "";
       string confirmedState = "";
       try {
-        RunOnDefaultDesktop(() => {
+        int expiredFlag = 0;
+        bool joined = RunOnDefaultDesktop(() => {
+          if (System.Threading.Interlocked.CompareExchange(ref expiredFlag, 0, 0) != 0) { ok = false; localReason = "expired_before_dispatch"; return; }
           IntPtr target;
           if (!ResolveSafeTargetWindow(hWnd, out target, out localReason)) {
             ok = false;
@@ -2634,7 +2668,7 @@ namespace TwoCode {
               if (!sent && err == 5) localReason = "elevated_target_uipi_blocked";
             }
             ok = sent;
-            if (ok) confirmedState = "closing";
+            if (ok) confirmedState = WaitUntil(() => !IsWindow(target), 120) ? "closed" : "closing";
             else if (string.IsNullOrEmpty(localReason)) localReason = "close_post_failed";
             return;
           }
@@ -2653,7 +2687,7 @@ namespace TwoCode {
                 localReason = targetHung ? "target_not_responding" : "restore_not_confirmed";
                 return;
               }
-              bool fgOk = ForceForeground(target);
+              fgOk = ForceForeground(target);
               ok = true;
               confirmedState = IsZoomed(target) ? "maximized" : (fgOk ? "focused" : "restored");
               if (!fgOk) localReason = "restored_focus_restricted";
@@ -2672,7 +2706,8 @@ namespace TwoCode {
               else if (string.IsNullOrEmpty(localReason)) localReason = targetHung ? "target_not_responding" : "minimize_not_confirmed";
               return;
             }
-            ok = !IsIconic(target) && ForceForeground(target);
+            fgOk = !IsIconic(target) && ForceForeground(target);
+            ok = fgOk;
             if (ok) confirmedState = IsZoomed(target) ? "maximized" : "focused";
             else localReason = targetHung ? "target_not_responding" : "focus_blocked_by_os";
             return;
@@ -2691,7 +2726,7 @@ namespace TwoCode {
                 return;
               }
             }
-            bool fgOk = ForceForeground(target);
+            fgOk = ForceForeground(target);
             ok = wasMin ? true : fgOk;
             if (ok) confirmedState = IsZoomed(target) ? "maximized" : (fgOk ? "focused" : "restored");
             if (!fgOk) localReason = targetHung ? "target_not_responding" : (wasMin ? "restored_focus_restricted" : "focus_blocked_by_os");
@@ -2729,7 +2764,7 @@ namespace TwoCode {
                 if (!IsZoomed(target) && !pmOk && !swOk && err == 5) localReason = "elevated_target_uipi_blocked";
               }
             }
-            ForceForeground(target);
+            fgOk = ForceForeground(target);
             ok = IsZoomed(target);
             if (ok) confirmedState = "maximized";
             else if (string.IsNullOrEmpty(localReason)) localReason = targetHung ? "target_not_responding" : "maximize_not_supported";
@@ -2744,18 +2779,19 @@ namespace TwoCode {
               PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
               WaitUntil(() => !IsIconic(target) && (wasIconic || !wasZoomed || !IsZoomed(target)), fallbackWaitMs);
             }
-            ForceForeground(target);
             ok = !IsIconic(target) && (wasIconic || !wasZoomed || !IsZoomed(target));
+            fgOk = ok ? ForceForeground(target) : false;
             if (ok) confirmedState = IsZoomed(target) ? "maximized" : "restored";
             else localReason = targetHung ? "target_not_responding" : "restore_not_confirmed";
             return;
           }
           localReason = "unknown_action";
         }, 1100);
+        if (!joined && !ok) { System.Threading.Interlocked.Exchange(ref expiredFlag, 1); if (string.IsNullOrEmpty(localReason)) localReason = "window_worker_timeout"; }
       } catch (Exception ex) {
         localReason = ex.Message;
       }
-      return ok ? ("ok|" + confirmedState + "|" + localReason) : ("err|" + (string.IsNullOrEmpty(localReason) ? "action_failed" : localReason));
+      return ok ? ("ok|" + confirmedState + "|" + localReason + "|" + (fgOk ? "true" : "false")) : ("err|" + (string.IsNullOrEmpty(localReason) ? "action_failed" : localReason));
     }
     public static bool ExecuteWindowAction(string action, IntPtr hWnd, out string reason) {
       string res = ExecuteWindowActionDetailed(action, hWnd);
@@ -3959,6 +3995,7 @@ function GetRunningWindows {
           isMin            = [bool]$w.IsMin
           isActive         = [bool]$w.IsActive
           screen           = $w.Screen
+          hMonitor         = [string]$w.HMonitor
           bounds           = @{ left = [int]$w.Left; top = [int]$w.Top; right = [int]$w.Right; bottom = [int]$w.Bottom }
           iconDataUrl      = $w.IconData
           isHung           = [bool]$w.IsHung
@@ -4820,7 +4857,7 @@ catch { Say @{ os_transparency = $true } }
 try { [TwoCode.Front]::StartEventPump() } catch {}
 $script:lastWinEventPush = [DateTime]::MinValue
 $script:initScanDone = $false
-Say @{ helper_ready = $true }
+Say @{ helper_ready = $true; inputDiag = ([TwoCode.Front]::GetInputStructDiag()) }
 # Notifications are strictly queried on-demand via notifs_get (zero startup lag or DB locks)
 while ($true) {
   if ($pending.IsCompleted) {
@@ -5595,16 +5632,17 @@ while ($true) {
       $actMap = @{ window_focus = 'focus'; window_min = 'min'; window_max = 'max'; window_restore = 'restore'; window_close = 'close'; window_toggle = 'toggle' }
       $act = $actMap[$parts[0]]
       $reqId = if ($parts.Count -ge 3) { $parts[2] } else { '' }
-      $wOk = $false; $wReason = ''; $wState = ''
+      $wOk = $false; $wReason = ''; $wState = ''; $wFg = $false
       try {
         [int64]$hwndInt = 0
         if ([int64]::TryParse($parts[1], [ref]$hwndInt) -and $hwndInt -gt 0) {
           $detailed = [TwoCode.Front]::ExecuteWindowActionDetailed($act, [IntPtr]$hwndInt)
           if ($detailed -and $detailed.StartsWith('ok|')) {
-            $seg = $detailed.Substring(3).Split('|', 2)
+            $seg = $detailed.Substring(3).Split('|', 3)
             $wOk = $true
             $wState = $seg[0]
             $wReason = if ($seg.Length -gt 1) { $seg[1] } else { '' }
+            $wFg = ($seg.Length -gt 2 -and $seg[2] -eq 'true')
           } else {
             $wOk = $false
             $wReason = if ($detailed -and $detailed.Length -gt 4) { $detailed.Substring(4) } else { 'action_failed' }
@@ -5617,9 +5655,9 @@ while ($true) {
         [Console]::Error.WriteLine("[MeNotch PS] $($parts[0]) failed: $wReason")
       }
       if ($reqId) {
-        Say @{ window_action_result = @{ reqId = $reqId; action = $act; hwnd = $parts[1]; ok = $wOk; state = $wState; reason = $wReason } }
+        Say @{ window_action_result = @{ reqId = $reqId; action = $act; hwnd = $parts[1]; ok = $wOk; state = $wState; isForeground = $wFg; reason = $wReason } }
       }
-      Reply $script:curReqId $wOk @{ action = $act; hwnd = $parts[1]; ok = $wOk; state = $wState; reason = $wReason } $wReason
+      Reply $script:curReqId $wOk @{ action = $act; hwnd = $parts[1]; ok = $wOk; state = $wState; isForeground = $wFg; reason = $wReason } $wReason
       $pending = $reader.ReadLineAsync()
       if (-not $pending.IsCompleted) { GetRunningWindows }
       continue

@@ -1006,9 +1006,12 @@
       ? parseFloat(container.style.maxWidth)
       : 0;
     const cfgLimitPx = activeSettings?.barWidth ? Number(activeSettings.barWidth) : 0;
+    const viewportW = (IS_MAC_DOCK_ROLE && currentDisplayInfo?.bounds?.width > 120)
+      ? Number(currentDisplayInfo.bounds.width)
+      : (window.innerWidth || 1280);
     const hardBarBudget = styleLimitPx > 0
-      ? Math.min(window.innerWidth - 32, styleLimitPx)
-      : (cfgLimitPx > 0 ? Math.min(window.innerWidth - 32, cfgLimitPx) : (window.innerWidth - 32));
+      ? Math.min(viewportW - 32, styleLimitPx)
+      : (cfgLimitPx > 0 ? Math.min(viewportW - 32, cfgLimitPx) : (viewportW - 32));
     const startW = islandStart ? islandStart.offsetWidth : 0;
     const trayW = islandTray ? islandTray.offsetWidth : 0;
     const extraW = IS_MAC_DOCK_ROLE
@@ -1824,7 +1827,10 @@
   let isCanvasExpanded = false;
 
   function computeAnchorScreenX(anchorElOrPt) {
-    const dbX = Number.isFinite(window.screenX) ? window.screenX : Number(currentDisplayInfo?.bounds?.x || 0);
+    const winX = Number(currentDisplayInfo?.windowBounds?.x);
+    const dbX = Number.isFinite(winX)
+      ? winX
+      : (Number.isFinite(window.screenX) ? window.screenX : Number(currentDisplayInfo?.bounds?.x || 0));
     if (anchorElOrPt && typeof anchorElOrPt.getBoundingClientRect === 'function') {
       const rect = anchorElOrPt.getBoundingClientRect();
       return Math.round(dbX + rect.left + (rect.width / 2));
@@ -7341,6 +7347,12 @@
     }
     const overContainer = Boolean(container && container.matches(':hover'));
     const overRemotePopup = Boolean(barRemotePopupState.open && barRemotePopupHovered);
+    if (IS_MAC_DOCK_ROLE) {
+      // Compact content-sized Mac Dock HWND is strictly interactive only while visible; never toggle WS_EX_TRANSPARENT on hover
+      window.taskbar?.setIgnoreMouse?.(false);
+      window.taskbar?.notifyHover?.(Boolean(isMouseOverAnyPopup || overContainer || overRemotePopup));
+      return;
+    }
     if (isMouseOverAnyPopup || overContainer || overRemotePopup) {
       window.taskbar?.setIgnoreMouse?.(false);
       window.taskbar?.notifyHover?.(true);
@@ -7867,6 +7879,9 @@
   if (window.taskbar?.onDisplayInfo) {
     window.taskbar.onDisplayInfo((info) => {
       currentDisplayInfo = info;
+      if (IS_MAC_DOCK_ROLE && info?.bounds?.width > 120) {
+        document.documentElement?.style?.setProperty('--mac-display-width', `${Math.round(info.bounds.width)}px`);
+      }
       lastReportedRectsSig = '';
       if (info && typeof info.nativeFallback === 'boolean') {
         nativeFallbackActive = info.nativeFallback;
