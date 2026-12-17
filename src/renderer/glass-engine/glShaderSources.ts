@@ -452,7 +452,7 @@ void main() {
     (1.0 - smoothstep(max(u_darkEdgeWidth - edgeSoftness, 0.0), u_darkEdgeWidth + edgeSoftness, insideDistance));
 
   float shapeCov = 1.0 - smoothstep(-0.7 * aaCssPx, 0.7 * aaCssPx, sdfCssPx);
-  if (shapeCov <= 0.001 && u_hasBackdrop == 0) {
+  if (shapeCov <= 0.001) {
     fragColor = vec4(0.0);
     return;
   }
@@ -514,7 +514,10 @@ void main() {
     baseColor = mix(baseColor, vec4(LCH_TO_SRGB(glareLCH), 1.0), glareWeight);
 
     baseColor.rgb *= 1.0 - darkEdgeOpacity;
-    fragColor = mix(bgTex, baseColor, shapeCov);
+    float surfaceAlpha = clamp(max(u_isLight == 1 ? 0.80 : 0.76, u_tint.a), 0.76, 0.94);
+    float rimBoost = max(fresnelFactor * u_refFresnelFactor * 0.28, glareAngleFactor * glareGeoFactor * 0.34) * normLen;
+    float outAlpha = clamp(surfaceAlpha + rimBoost * (1.0 - surfaceAlpha * 0.5), 0.0, 0.96) * shapeCov;
+    fragColor = vec4(baseColor.rgb * outAlpha, outAlpha);
   } else {
     // Transparent Windows Desktop Overlay (native DWM composition + WebGL2 physical edge optics):
     // Keep interior genuinely crystal-clear so real Windows desktop & moving windows stay visible

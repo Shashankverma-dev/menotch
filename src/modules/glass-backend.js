@@ -90,18 +90,18 @@ class GlassBackend {
     const sessionName = String(process.env.SESSIONNAME || '').toUpperCase();
     const isRemoteSession = sessionName.startsWith('RDP-');
     const perfMode = Boolean(tbCfg?.macDockPerformanceMode || tbCfg?.liquidGlass?.performanceMode);
-    const nativeOptOut = process.env.MENOTCH_NATIVE_ACRYLIC === '0';
+    const nativeOptIn = process.env.MENOTCH_NATIVE_ACRYLIC === '1';
     const isMacStyle = String(tbCfg?.style || tbCfg?.look || '').toLowerCase() === 'macos-tahoe-dock';
     const helperReady = Boolean(this.mediaController?.helperReady);
 
     const nativeAcrylicAvailable = Boolean(
+      nativeOptIn &&
       isMacStyle &&
       supportsSwcaAcrylic &&
       osTransparency &&
       !highContrast &&
       !isRemoteSession &&
-      !perfMode &&
-      !nativeOptOut
+      !perfMode
     );
 
     return {

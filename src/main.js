@@ -856,8 +856,8 @@ function createWindow() {
     try {
       const cursor = screen.getCursorScreenPoint();
       const b = cachedWindowBounds || mainWindow.getBounds();
-      const expW = Math.max(currentExpandedW || 420, 420);
-      const expH = Math.max(currentExpandedH || 210, 180);
+      const expW = Math.max(currentExpandedW || 420, 260);
+      const expH = Math.max(currentExpandedH || 210, 42);
       const pad = 16;
       const expLeft = (b.width - (expW + pad)) / 2;
       const expRight = expLeft + expW + pad;
@@ -1370,8 +1370,8 @@ function createWindow() {
         }
       } else {
         // Expanded panel bounds: tight match to real Notch contour dimensions (no 50px vertical overshoot)
-        const expW = Math.max(currentExpandedW || 420, 420);
-        const expH = Math.max(currentExpandedH || 210, 180);
+        const expW = Math.max(currentExpandedW || 420, 260);
+        const expH = Math.max(currentExpandedH || 210, 42);
         const safetyBuffer = 12;
         const expLeft = (b.width - (expW + safetyBuffer)) / 2;
         const expRight = expLeft + expW + safetyBuffer;
@@ -1470,15 +1470,18 @@ function expandWindow(isExplicit = true, opts = {}) {
     }
     lastExpandedAt = Date.now();
     if (isMacStyleDesktopActive()) {
-      cachedWindowBounds = getBounds(true);
-      setMainBoundsIfChanged(cachedWindowBounds);
       try {
         if (!mainWindow.isVisible()) mainWindow.showInactive();
         mainWindow.setAlwaysOnTop(true, 'screen-saver');
       } catch {}
     }
     setWindowIgnoreMouse(false);
-    if (normalizedOpts.tab) sendToRenderer('notch:open-tab', normalizedOpts.tab);
+    if (normalizedOpts.tab) {
+      sendToRenderer('notch:open-tab', normalizedOpts.tab);
+    } else if (isMacStyleDesktopActive()) {
+      cachedWindowBounds = getBounds(true);
+      setMainBoundsIfChanged(cachedWindowBounds);
+    }
     return;
   }
   isExplicitExpand = explicitFlag;
@@ -2558,8 +2561,14 @@ app.whenReady().then(() => {
     sendToRenderer('notch:peek-state', isPeeking);
   });
   ipcMain.on('notch:open-tab', (_e, target) => {
-    expandWindow();
-    sendToRenderer('notch:open-tab', target);
+    const tabArg = typeof target === 'string' ? target : (target?.tab || '');
+    if (isExpanded && !isRetracting) {
+      lastTabSwitchAt = Date.now();
+      setWindowIgnoreMouse(false);
+      sendToRenderer('notch:open-tab', target);
+      return;
+    }
+    expandWindow(true, { explicit: true, tab: tabArg });
   });
   ipcMain.on('notch:open-spotlight', () => {
     expandWindow();
@@ -2582,11 +2591,10 @@ app.whenReady().then(() => {
     if (dims && typeof dims.w === 'number' && typeof dims.h === 'number') {
       const nextW = Math.max(200, Math.min(640, Math.round(dims.w)));
       const nextH = Math.max(40, Math.min(390, Math.round(dims.h)));
-      const isRecentTabSwitch = isExpanded && (Date.now() - lastTabSwitchAt) < 600;
       const changed = (nextW !== currentExpandedW || nextH !== currentExpandedH);
-      currentExpandedW = isRecentTabSwitch ? Math.max(currentExpandedW, nextW) : nextW;
-      currentExpandedH = isRecentTabSwitch ? Math.max(currentExpandedH, nextH) : nextH;
-      if (changed && isExpanded && !isRecentTabSwitch && mainWindow && !mainWindow.isDestroyed()) {
+      currentExpandedW = nextW;
+      currentExpandedH = nextH;
+      if (changed && isExpanded && mainWindow && !mainWindow.isDestroyed()) {
         cachedWindowBounds = getBounds(true);
         setMainBoundsIfChanged(cachedWindowBounds);
       }
@@ -2598,13 +2606,12 @@ app.whenReady().then(() => {
       finalizeCollapsedBounds(transitionEpoch);
     }
     if (geom && geom.settled && geom.w && geom.h && isExpanded && mainWindow && !mainWindow.isDestroyed()) {
-      const isRecentTabSwitch = (Date.now() - lastTabSwitchAt) < 600;
       const tightW = Math.max(360, Math.min(720, Math.round(Number(geom.w)) + 64));
-      const tightH = Math.max(140, Math.min(390, Math.round(Number(geom.h)) + 12));
+      const tightH = Math.max(84, Math.min(390, Math.round(Number(geom.h)) + 12));
       currentExpandedW = Math.round(Number(geom.w));
       currentExpandedH = Math.round(Number(geom.h));
       const td = getTargetDisplay();
-      if (td && td.bounds && !isRecentTabSwitch) {
+      if (td && td.bounds) {
         const yOffset = (isMacStyleDesktopActive() && isExpanded)
           ? (taskbarManager?.getWorkAreaReserveHeight(appSettings.customTaskbar) ?? 36) : 0;
         const tightBounds = {
@@ -3670,8 +3677,12 @@ powerMonitor.on('resume', () => {
       createWindow();
     } else {
       positionWindow();
-      if (!mainWindow.isVisible()) mainWindow.showInactive();
-      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      if (!isMacStyleDesktopActive() || isExpanded) {
+        if (!mainWindow.isVisible()) mainWindow.showInactive();
+        mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      } else if (mainWindow.isVisible()) {
+        mainWindow.hide();
+      }
       resourceManager?.warmingUp();
       sendToRenderer('system:power-resumed', { source: 'resume' });
     }
@@ -3705,8 +3716,12 @@ powerMonitor.on('unlock-screen', () => {
       createWindow();
     } else {
       positionWindow();
-      if (!mainWindow.isVisible()) mainWindow.showInactive();
-      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      if (!isMacStyleDesktopActive() || isExpanded) {
+        if (!mainWindow.isVisible()) mainWindow.showInactive();
+        mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      } else if (mainWindow.isVisible()) {
+        mainWindow.hide();
+      }
       resourceManager?.warmingUp();
     }
     taskbarManager?.handlePowerResume?.('unlock');

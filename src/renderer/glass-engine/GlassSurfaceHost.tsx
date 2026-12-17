@@ -98,26 +98,26 @@ function resolveNotchScrimBoost(resolved: LiquidGlassSurfaceConfig, role: 'taskb
 function resolveTintTuple(resolved: LiquidGlassSurfaceConfig, role: 'taskbar' | 'notch' | 'popup'): [number, number, number, number] {
   const isLight = resolved.overLight || resolved.finish === 'pearl';
   // Balanced translucent optical glass floor: clear enough for background colors, readable over bright white
-  const darkFloor = role === 'popup' ? 0.48 : 0.18;
+  const darkFloor = role === 'popup' ? 0.64 : 0.24;
   const rgb = resolved.tintColor ? parseHexToTuple(resolved.tintColor) : null;
   if (rgb) {
-    return [rgb[0], rgb[1], rgb[2], Math.min(role === 'taskbar' ? 0.58 : 0.84, Math.max(darkFloor, resolved.tintOpacity))];
+    return [rgb[0], rgb[1], rgb[2], Math.min(role === 'taskbar' ? 0.62 : 0.88, Math.max(darkFloor, resolved.tintOpacity))];
   }
   if (isLight) {
-    return [0.97, 0.98, 1.0, Math.min(0.84, Math.max(role === 'notch' ? 0.72 : 0.44, resolved.tintOpacity))];
+    return [0.97, 0.98, 1.0, Math.min(0.88, Math.max(role === 'notch' ? 0.74 : 0.72, resolved.tintOpacity))];
   }
   if (resolved.finish === 'tinted') {
     return role === 'notch'
-      ? [0.05, 0.08, 0.14, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))]
-      : [0.06, 0.13, 0.25, Math.min(0.60, Math.max(darkFloor, resolved.tintOpacity))];
+      ? [0.05, 0.08, 0.14, Math.min(0.84, Math.max(darkFloor, resolved.tintOpacity))]
+      : [0.06, 0.13, 0.25, Math.min(role === 'popup' ? 0.82 : 0.64, Math.max(darkFloor, resolved.tintOpacity))];
   }
   if (resolved.finish === 'clear') {
-    const clearFloor = role === 'popup' ? 0.34 : 0.12;
-    return [0.04, 0.06, 0.10, Math.min(0.56, Math.max(clearFloor, resolved.tintOpacity))];
+    const clearFloor = role === 'popup' ? 0.56 : 0.18;
+    return [0.04, 0.06, 0.10, Math.min(0.76, Math.max(clearFloor, resolved.tintOpacity))];
   }
   return role === 'notch'
-    ? [0.04, 0.055, 0.09, Math.min(0.82, Math.max(darkFloor, resolved.tintOpacity))]
-    : [0.06, 0.09, 0.16, Math.min(role === 'popup' ? 0.72 : 0.56, Math.max(darkFloor, resolved.tintOpacity))];
+    ? [0.04, 0.055, 0.09, Math.min(0.84, Math.max(darkFloor, resolved.tintOpacity))]
+    : [0.06, 0.09, 0.16, Math.min(role === 'popup' ? 0.84 : 0.60, Math.max(darkFloor, resolved.tintOpacity))];
 }
 
 function tupleToRgba(t: [number, number, number, number], alphaScale = 1): string {
@@ -203,7 +203,7 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || shaderParams.performanceMode || paused || !shaderParams.hasBackdrop) {
+    if (!canvas || shaderParams.performanceMode || paused) {
       onBackendChange?.('fallback');
       return;
     }
@@ -243,7 +243,7 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
       renderer.dispose();
       if (rendererRef.current === renderer) rendererRef.current = null;
     };
-  }, [shaderParams.performanceMode, shaderParams.hasBackdrop, paused]);
+  }, [shaderParams.performanceMode, paused]);
 
   useEffect(() => {
     if (!paused) drawNow();
@@ -274,7 +274,7 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
     shapeHeight,
   ]);
 
-  if (shaderParams.performanceMode || paused || !shaderParams.hasBackdrop) return null;
+  if (shaderParams.performanceMode || paused) return null;
   return <canvas ref={canvasRef} className="mn-lg-webgl-canvas" aria-hidden="true" />;
 };
 
@@ -370,16 +370,17 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
   ]);
 
   const appliedRadius = resolved.topFlush ? '0px' : `${resolved.cornerRadius}px`;
+  const useCssBlur = backend !== 'webgl2' && role !== 'popup';
   const backingEl = (
     <div
       className={`mn-lg-optical-backing ${backend === 'webgl2' ? 'is-webgl-active' : ''}`}
       style={{
         background: backend === 'webgl2' ? 'transparent' : optical.background,
         border: backend === 'webgl2' ? 'none' : optical.border,
-        boxShadow: resolved.topFlush ? 'none' : optical.boxShadow,
+        boxShadow: (resolved.topFlush || backend === 'webgl2') ? 'none' : optical.boxShadow,
         borderRadius: appliedRadius,
-        backdropFilter: optical.backdropFilter,
-        WebkitBackdropFilter: optical.backdropFilter,
+        backdropFilter: useCssBlur ? optical.backdropFilter : 'none',
+        WebkitBackdropFilter: useCssBlur ? optical.backdropFilter : 'none',
       }}
     />
   );

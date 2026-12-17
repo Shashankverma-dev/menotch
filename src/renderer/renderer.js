@@ -626,7 +626,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     const curTarget = activeContourTarget || getNotchTargetBounds();
     const w = Math.round(customW || curTarget.w || lastMeasuredW || notchContainer?.offsetWidth || 224);
     const h = Math.round(customH || curTarget.h || lastMeasuredH || notchContainer?.offsetHeight || 28);
-    const isIslandStyle = (cfg.style === 'island');
+    const isMacAttachedMode = Boolean(
+      cfg?.customTaskbar?.enabled &&
+      String(cfg?.customTaskbar?.style || cfg?.customTaskbar?.look || '').toLowerCase() === 'macos-tahoe-dock'
+    );
+    const isIslandStyle = (cfg.style === 'island') || (isMacAttachedMode && isExpanded);
     const isLineCollapsed = (cfg.style === 'line' && !isExpanded && currentNotchMode === 'resting');
     if (isLineCollapsed || w <= 2 || h <= 2) {
       window.notch.setGlassGeometry({ settled: false });
@@ -2779,6 +2783,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     } else {
       if (noteModal) noteModal.classList.add('hidden');
     }
+    const prevTabId = currentActiveTabId;
+    if (prevTabId === tabId && isExpanded) {
+      if (tabId !== 'tab-notes' && noteModal) noteModal.classList.add('hidden');
+      return;
+    }
     currentActiveTabId = tabId;
 
     if (tabId !== 'tab-audio') {
@@ -2860,14 +2869,21 @@ document.addEventListener('DOMContentLoaded', async () => {
       const curH = lastMeasuredH || (notchContainer ? notchContainer.offsetHeight : 0);
       const targetBounds = typeof getNotchTargetBounds === 'function' ? getNotchTargetBounds() : null;
       if (targetBounds && (Math.abs(curW - targetBounds.w) > 2 || Math.abs(curH - targetBounds.h) > 2)) {
-        if (notchFsmState === 'EXPANDED') {
-          notchContainer.style.setProperty('width', targetBounds.w + 'px', 'important');
-          notchContainer.style.setProperty('height', targetBounds.h + 'px', 'important');
-          lastMeasuredW = targetBounds.w;
-          lastMeasuredH = targetBounds.h;
-          updateNotchContour(false, targetBounds.w, targetBounds.h);
-        } else {
-          startContourTransition();
+        if (animFrameId) {
+          cancelAnimationFrame(animFrameId);
+          animFrameId = null;
+        }
+        isTransitionActive = false;
+        notchContainer.classList.remove('transition-active', 'is-opening', 'is-closing');
+        setNotchFsmState('EXPANDED');
+        notchContainer.style.setProperty('width', targetBounds.w + 'px', 'important');
+        notchContainer.style.setProperty('height', targetBounds.h + 'px', 'important');
+        lastMeasuredW = targetBounds.w;
+        lastMeasuredH = targetBounds.h;
+        updateNotchContour(false, targetBounds.w, targetBounds.h);
+        syncSettledGlassGeometry(true, targetBounds.w, targetBounds.h);
+        if (window.notch?.sendExpandedDimensions) {
+          window.notch.sendExpandedDimensions(targetBounds.w, targetBounds.h);
         }
       }
     }
@@ -2974,7 +2990,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       const sub = target?.sub;
       if (tabId) {
         requestedTabFromIPC = tabId;
-        switchTab(tabId);
+        switchTab(tabId, null, false);
         if (sub && tabId === 'tab-tools') {
           const subBtn = document.querySelector(`.tools-subnav .subnav-btn[data-sub="${sub}"]`);
           if (subBtn) subBtn.click();
@@ -3765,8 +3781,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   let isEyeAnimRunning = false;
   function scheduleEyePhysics() {
-    // Skip physics entirely when liquid glass static mode is active — no gaze tracking needed
-    if (notchContainer?.classList.contains('has-rdev-glass')) {
+    if (document.body?.classList?.contains('app-idle')) {
       isEyeAnimRunning = false;
       return;
     }
@@ -3778,8 +3793,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Apple-grade 60fps physics loop with spring damping and automatic idle sleep
   function animateEyePhysics() {
-    // Hard gate: immediately stop if glass mode was enabled between frames
-    if (notchContainer?.classList.contains('has-rdev-glass')) {
+    if (document.body?.classList?.contains('app-idle')) {
       isEyeAnimRunning = false;
       return;
     }
@@ -3832,7 +3846,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   let lastMouseMoveGazeTime = 0;
   window.addEventListener('mousemove', (e) => {
     resetIdleTimer();
-    if (notchContainer?.classList.contains('has-rdev-glass')) return;
     const now = performance.now();
     if (now - lastMouseMoveGazeTime > 24) {
       lastMouseMoveGazeTime = now;
@@ -3846,7 +3859,6 @@ document.addEventListener('DOMContentLoaded', async () => {
   if (window.notch.onCursorMove) {
     let lastGlobalGazeTime = 0;
     window.notch.onCursorMove((pos) => {
-      if (notchContainer?.classList.contains('has-rdev-glass')) return;
       if (!isExpanded && pos && typeof pos.windowX === 'number') {
         if (activeSettings?.style === 'line' && currentNotchMode === 'resting') return;
         if (currentNotchMode === 'resting' || currentNotchMode === 'pet') {

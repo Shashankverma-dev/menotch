@@ -497,6 +497,10 @@ class MediaSessionController extends EventEmitter {
     if (!procName) return Promise.resolve({ ok: false, data: null, reason: 'missing_proc' });
     return this._sendRequest(`tray_activate ${procName}`, 2000, { proc: procName }, 'tray');
   }
+  quitTrayAppAsync(procName) {
+    if (!procName) return Promise.resolve({ ok: false, data: null, reason: 'missing_proc' });
+    return this._sendRequest(`tray_quit ${procName}`, 2000, { proc: procName, closed: false }, 'tquit');
+  }
   toggleShowDesktop() { this.sendCommand('show_desktop'); }
   toggleShowDesktopAsync() { return this._sendRequest('show_desktop', 2000, { target: 'show-desktop' }, 'desk'); }
   triggerTaskView() { this.sendCommand('task_view'); }

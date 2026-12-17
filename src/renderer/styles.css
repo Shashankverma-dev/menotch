@@ -5862,12 +5862,12 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
 .tab-panel.active {
   display: flex;
   flex-direction: column;
-  animation: panelSlideIn 0.13s cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: panelSlideIn 0.10s ease-out;
 }
 
 @keyframes panelSlideIn {
   from {
-    opacity: 0.35;
+    opacity: 0.72;
   }
 
   to {
@@ -14301,9 +14301,9 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
    EXACT NOTCHPIXEL 1-5 REFERENCE DESIGN SYSTEM & SIZING (Gravitas Standards)
    ============================================================================= */
 
-/* 1. Global Expanded Dimensions Override (420px Standard across all settled views) */
+/* 1. Global Expanded Dimensions Default (yields to dynamic contour width/height when JS sets size) */
 .notch-container.expanded:not(.transition-active) {
-  width: 420px !important;
+  width: 420px;
 }
 
 .notch-container.expanded.tab-music-active:not(.transition-active),
@@ -14319,13 +14319,13 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
 .notch-container.expanded.tab-audio-active:not(.transition-active),
 .notch-container.expanded.tab-ai-active:not(.transition-active),
 .notch-container.expanded.tab-home-active:not(.transition-active) {
-  width: 420px !important;
-  height: 215px !important;
+  width: 420px;
+  height: 215px;
 }
 
 .notch-container.expanded.tab-system-active:not(.transition-active) {
-  width: 420px !important;
-  height: 254px !important;
+  width: 420px;
+  height: 254px;
 }
 
 /* 2. Cleaned Apple Top Navigation Bar */

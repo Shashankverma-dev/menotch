@@ -101,17 +101,21 @@
   border-radius: 0 !important;
 }
 
-.mn-lg-optical-backing.is-webgl-active::before {
-  display: none !important;
+.mn-lg-optical-backing.is-webgl-active,
+.tb-quick-settings-flyout .mn-lg-optical-backing.is-webgl-active,
+.tb-hover-preview .mn-lg-optical-backing.is-webgl-active,
+.tb-window-flyout .mn-lg-optical-backing.is-webgl-active,
+.tb-system-tray-flyout .mn-lg-optical-backing.is-webgl-active,
+.tb-notif-calendar-flyout .mn-lg-optical-backing.is-webgl-active {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
 }
 
-.tb-quick-settings-flyout .mn-lg-optical-backing,
-.tb-hover-preview .mn-lg-optical-backing,
-.tb-window-flyout .mn-lg-optical-backing,
-.tb-system-tray-flyout .mn-lg-optical-backing,
-.tb-notif-calendar-flyout .mn-lg-optical-backing {
-  backdrop-filter: var(--mn-lg-backdrop, blur(18px) saturate(145%));
-  -webkit-backdrop-filter: var(--mn-lg-backdrop, blur(18px) saturate(145%));
+.mn-lg-optical-backing.is-webgl-active::before {
+  display: none !important;
 }
 
 body[data-os-transparency="off"] .mn-lg-host[data-lg-finish="pearl"] .mn-lg-optical-backing {

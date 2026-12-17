@@ -635,21 +635,19 @@ namespace TwoCode {
         _slotThumbs[i] = thumbId;
         int sw = Math.Max(4, req.W);
         int sh = Math.Max(4, req.H);
-        SetWindowPos(_slotHwnds[i], new IntPtr(-1), req.X, req.Y, sw, sh, 0x0010 | 0x0004); // SWP_NOACTIVATE | SWP_NOZORDER (keep hidden until thumbnail bound)
-        int rad = Math.Max(0, req.Radius);
-        if (rad > 0) {
-          IntPtr rgn = CreateRoundRectRgn(0, 0, sw + 1, sh + 1, rad * 2, rad * 2);
-          if (rgn != IntPtr.Zero) {
-            if (SetWindowRgn(_slotHwnds[i], rgn, false) == 0) DeleteObject(rgn);
-          }
-        } else {
-          SetWindowRgn(_slotHwnds[i], IntPtr.Zero, false);
-        }
         double scale = Math.Min((double)sw / srcSz.cx, (double)sh / srcSz.cy);
         int dw = Math.Max(1, (int)Math.Round(srcSz.cx * scale));
         int dh = Math.Max(1, (int)Math.Round(srcSz.cy * scale));
         int dx = (sw - dw) / 2;
         int dy = (sh - dh) / 2;
+        SetWindowPos(_slotHwnds[i], new IntPtr(-1), req.X, req.Y, sw, sh, 0x0010 | 0x0004); // SWP_NOACTIVATE | SWP_NOZORDER (keep hidden until thumbnail bound)
+        int rad = Math.Max(0, req.Radius);
+        IntPtr rgn = (rad > 0)
+          ? CreateRoundRectRgn(dx, dy, dx + dw + 1, dy + dh + 1, rad * 2, rad * 2)
+          : CreateRectRgn(dx, dy, dx + dw + 1, dy + dh + 1);
+        if (rgn != IntPtr.Zero) {
+          if (SetWindowRgn(_slotHwnds[i], rgn, false) == 0) DeleteObject(rgn);
+        }
         DWM_THUMBNAIL_PROPERTIES props = new DWM_THUMBNAIL_PROPERTIES();
         props.dwFlags = 0x1 | 0x4 | 0x8 | 0x10;
         props.rcDestination = new RECT { L = dx, T = dy, R = dx + dw, B = dy + dh };
@@ -2625,6 +2623,55 @@ namespace TwoCode {
       return activated;
     }
 
+    public static bool TryCloseTrayProcess(string targetName, out string reason) {
+      reason = "tray_quit_unsupported";
+      if (string.IsNullOrWhiteSpace(targetName)) {
+        reason = "missing_process_name";
+        return false;
+      }
+      bool sentClose = false;
+      try {
+        string needle = targetName.Replace(".exe", "").Trim();
+        IntPtr hDefault = OpenDesktop("Default", 0, false, 0x01FF);
+        Thread th = new Thread(() => {
+          if (hDefault != IntPtr.Zero) SetThreadDesktop(hDefault);
+          var targets = new System.Collections.Generic.List<IntPtr>();
+          EnumWindows((hWnd, lParam) => {
+            try {
+              uint pid = 0;
+              GetWindowThreadProcessId(hWnd, out pid);
+              if (pid == 0 || (ParentPid > 0 && pid == (uint)ParentPid)) return true;
+              string path = GetProcessPath(pid);
+              if (string.IsNullOrEmpty(path)) return true;
+              string pname = Path.GetFileNameWithoutExtension(path);
+              if (!pname.Equals(needle, StringComparison.OrdinalIgnoreCase)) return true;
+              var sbC = new System.Text.StringBuilder(128);
+              GetClassName(hWnd, sbC, 128);
+              string cls = sbC.ToString();
+              if (cls == "IME" || cls == "MSCTFIME UI" || cls == "GDI+ Hook Window Class" || cls.StartsWith("HwndWrapper[DefaultDomain")) return true;
+              var sbT = new System.Text.StringBuilder(256);
+              GetWindowText(hWnd, sbT, 256);
+              if (IsWindowVisible(hWnd) || !string.IsNullOrWhiteSpace(sbT.ToString())) {
+                targets.Add(hWnd);
+              }
+            } catch {}
+            return true;
+          }, IntPtr.Zero);
+          foreach (var hwndTarget in targets) {
+            if (PostMessage(hwndTarget, 0x0010, IntPtr.Zero, IntPtr.Zero)) {
+              sentClose = true;
+            }
+          }
+        });
+        th.Start();
+        th.Join(700);
+        if (sentClose) reason = "";
+      } catch (Exception ex) {
+        reason = ex.Message;
+      }
+      return sentClose;
+    }
+
     public static string CaptureWindowThumbnail(IntPtr hWnd) {
       try {
         if (hWnd == IntPtr.Zero || !IsWindowVisible(hWnd) || IsIconic(hWnd)) return "";
@@ -3446,10 +3493,16 @@ function FormatNotif($n) {
     }
   }
   catch {}
+  $appId = ""
+  try { $appId = CleanNotifText $n.AppInfo.Id } catch {}
+  $aumid = ""
+  try { $aumid = CleanNotifText $n.AppInfo.AppUserModelId } catch {}
   $isComm = ($app -match '(?i)whatsapp|telegram|discord|slack|teams|signal|messenger|messages|outlook|mail|thunderbird|phone link|skype')
   return @{
     id       = $n.Id
     app      = if ($app) { $app } else { "System" }
+    appId    = $appId
+    aumid    = $aumid
     title    = $title
     body     = $body
     category = if ($isComm) { "communication" } else { "system" }
@@ -3656,7 +3709,7 @@ function CheckFront {
     [void]$script:sbTitle.Clear()
     [void][TwoCode.Front]::GetWindowText($h, $script:sbTitle, 512)
     $title = $script:sbTitle.ToString()
-    if ($title -and ($title.StartsWith('MeNotch Taskbar') -or $title -eq 'MeNotch')) { return }
+    if ($title -and ($title.StartsWith('MeNotch Taskbar') -or $title.StartsWith('MeNotch Popup') -or $title -eq 'MeNotch')) { return }
     $fpid = [uint32]0; [void][TwoCode.Front]::GetWindowThreadProcessId($h, [ref]$fpid)
 
     if (-not $script:procNames.ContainsKey($fpid)) {
@@ -5234,9 +5287,22 @@ while ($true) {
     }
     if ($parts[0] -eq 'tray_activate' -and $parts.Count -ge 2) {
       $tName = $cmd.Trim().Substring(13).Trim()
-      try { [void][TwoCode.Front]::ActivateTrayProcess($tName) } catch {}
-      GetRunningWindows
-      $pending = $reader.ReadLineAsync(); continue
+      $actOk = $false
+      try { $actOk = [TwoCode.Front]::ActivateTrayProcess($tName) } catch {}
+      Reply $script:curReqId $actOk @{ proc = $tName; activated = $actOk } $(if ($actOk) { '' } else { 'tray_no_window' })
+      $pending = $reader.ReadLineAsync()
+      if (-not $pending.IsCompleted) { GetRunningWindows }
+      continue
+    }
+    if ($parts[0] -eq 'tray_quit' -and $parts.Count -ge 2) {
+      $qName = $cmd.Trim().Substring(9).Trim()
+      $qWhy = ''
+      $qOk = $false
+      try { $qOk = [TwoCode.Front]::TryCloseTrayProcess($qName, [ref]$qWhy) } catch { $qWhy = $_.Exception.Message }
+      Reply $script:curReqId $qOk @{ proc = $qName; closed = $qOk } $qWhy
+      $pending = $reader.ReadLineAsync()
+      if (-not $pending.IsCompleted -and $qOk) { GetRunningWindows; GetSystemTrayApps }
+      continue
     }
     if ($parts[0] -eq 'win_thumb' -and $parts.Count -ge 2) {
       $hwndStr = $parts[1]

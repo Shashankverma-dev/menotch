@@ -387,16 +387,17 @@
     <div class="tb-tray-apps-grid" id="tbTrayAppsGrid">
       <!-- Injected dynamically by taskbar.js -->
     </div>
-    <div class="tb-tray-hover-footer" id="tbTrayHoverFooter">
-      <span class="tb-tray-hover-name" id="tbTrayHoverName">Click icon to open • Right-click for options</span>
-    </div>
   </div>
 
   <!-- macOS-style top menu. Content is populated only when an actual action is available. -->
-  <div class="tb-mac-menu hidden" id="tbMacMenu" role="menu" aria-label="MeNotch menu"></div>
+  <div class="tb-mac-menu hidden" id="tbMacMenu" role="menu" aria-label="MeNotch menu">
+    <div class="mn-lg-mount" id="tbMacMenuGlassHost"></div>
+    <div class="tb-mac-menu-items" id="tbMacMenuItems"></div>
+  </div>
 
   <!-- System Tray Item Context Menu -->
   <div class="tb-context-menu hidden" id="tbTrayContextMenu">
+    <div class="mn-lg-mount" id="tbTrayContextMenuGlassHost"></div>
     <div class="tb-ctx-header" id="tbTrayCtxTitle">Tray App</div>
     <div class="tb-ctx-divider"></div>
     <button class="tb-ctx-item" id="tbTrayCtxOpen">
@@ -416,6 +417,7 @@
 
   <!-- Recycle Bin (Trash) Context Menu -->
   <div class="tb-context-menu hidden" id="tbTrashContextMenu">
+    <div class="mn-lg-mount" id="tbTrashContextMenuGlassHost"></div>
     <div class="tb-ctx-header" id="tbTrashCtxTitle">Recycle Bin</div>
     <div class="tb-ctx-divider"></div>
     <button class="tb-ctx-item" id="tbTrashCtxOpen">
@@ -430,6 +432,7 @@
 
   <!-- Taskbar Empty-Space Context Menu -->
   <div class="tb-taskbar-context-menu hidden" id="tbTaskbarContextMenu">
+    <div class="mn-lg-mount" id="tbTaskbarContextMenuGlassHost"></div>
     <button class="tb-ctx-item" id="tbCtxStylePreset">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/></svg>
       <span>Change style</span>
@@ -448,6 +451,7 @@
 
   <!-- Style Preset Picker Flyout -->
   <div class="tb-style-picker-flyout hidden" id="tbStylePickerFlyout">
+    <div class="mn-lg-mount" id="tbStylePickerGlassHost"></div>
     <div class="tb-style-picker-title">Choose taskbar style</div>
     <button class="tb-style-card" id="tbStyleIslands" data-theme="floating-island" data-style="islands">
       <div class="tb-style-preview tb-style-preview-glass"></div>
@@ -514,6 +518,7 @@
 
   <!-- App Overflow Popover (Visible when strip exceeds monitor budget) -->
   <div class="tb-app-overflow-flyout hidden" id="tbAppOverflowFlyout">
+    <div class="mn-lg-mount" id="tbAppOverflowGlassHost"></div>
     <div class="tb-overflow-header">
       <span class="tb-overflow-title">More Apps</span>
       <span class="tb-overflow-sub" id="tbOverflowFlyoutSub">0 items</span>
@@ -525,6 +530,7 @@
        AUTHENTIC WINDOWS CONTEXT MENU (Exact Match with Reference 3)
        ========================================================================= -->
   <div class="tb-context-menu hidden" id="tbContextMenu">
+    <div class="mn-lg-mount" id="tbContextMenuGlassHost"></div>
     <div class="tb-ctx-header" id="tbCtxTitle">Windows Explorer</div>
     <div class="tb-ctx-winlist hidden" id="tbCtxWinList"></div>
     <div class="tb-ctx-jumplist hidden" id="tbCtxJumpListSection">
@@ -933,6 +939,7 @@
 
     <!-- WI-FI QUICK CONNECT SUB-VIEW -->
     <div class="tb-qs-view tb-qs-subview hidden" id="qsWifiView">
+      <div class="mn-lg-mount" id="tbMacWifiGlassHost"></div>
       <div class="tb-qs-sub-header">
         <button class="tb-qs-back-btn" id="tbQsWifiBack" title="Back to Quick Settings">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -983,6 +990,7 @@
 
     <!-- AUDIO OUTPUT DEVICE SWITCHER SUB-VIEW -->
     <div class="tb-qs-view tb-qs-subview hidden" id="qsAudioView">
+      <div class="mn-lg-mount" id="tbMacAudioGlassHost"></div>
       <div class="tb-qs-sub-header">
         <button class="tb-qs-back-btn" id="tbQsAudioBack" title="Back to Quick Settings">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -1004,6 +1012,7 @@
 
     <!-- BLUETOOTH QUICK CONNECT SUB-VIEW -->
     <div class="tb-qs-view tb-qs-subview hidden" id="qsBtView">
+      <div class="mn-lg-mount" id="tbMacBtGlassHost"></div>
       <div class="tb-qs-sub-header">
         <button class="tb-qs-back-btn" id="tbQsBtBack" title="Back to Quick Settings">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -1028,6 +1037,7 @@
 
     <!-- VPN CONNECTIONS SUB-VIEW -->
     <div class="tb-qs-view tb-qs-subview hidden" id="qsVpnView">
+      <div class="mn-lg-mount" id="tbMacVpnGlassHost"></div>
       <div class="tb-qs-sub-header">
         <button class="tb-qs-back-btn" id="tbQsVpnBack" title="Back to Quick Settings">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -1049,6 +1059,7 @@
 
     <!-- ACCESSIBILITY QUICK TOOLS SUB-VIEW -->
     <div class="tb-qs-view tb-qs-subview hidden" id="qsA11yView">
+      <div class="mn-lg-mount" id="tbMacA11yGlassHost"></div>
       <div class="tb-qs-sub-header">
         <button class="tb-qs-back-btn" id="tbQsA11yBack" title="Back to Quick Settings">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
@@ -1160,6 +1171,7 @@
 
   <!-- Windows 11 Start Right-Click Power User Menu (Win + X) -->
   <div class="tb-winx-menu hidden" id="tbWinXMenu">
+    <div class="mn-lg-mount" id="tbWinXGlassHost"></div>
     <div class="tb-ctx-header">Quick Link (Win + X)</div>
     <div class="tb-ctx-divider"></div>
     <button class="tb-ctx-item" data-winx="apps-features"><span>Installed apps</span></button>

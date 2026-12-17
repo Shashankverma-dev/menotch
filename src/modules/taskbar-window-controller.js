@@ -9,13 +9,13 @@ const MAX_BAR_WINDOW_HEIGHT = 120;
 const MAX_DIAG_ENTRIES = 250;
 const MAC_MENU_BAR_METRICS = Object.freeze({
   height: 32,
-  topInset: 2,
-  horizontalInset: 5,
-  bottomClearance: 2,
-  cornerRadius: 12,
+  topInset: 0,
+  horizontalInset: 0,
+  bottomClearance: 0,
+  cornerRadius: 0,
   menuFontSize: 12.5,
   statusIconSize: 15,
-  activityArtworkSize: 23
+  activityArtworkSize: 22
 });
 const MAC_CONTROL_CENTER_METRICS = Object.freeze({
   width: 372,
@@ -433,10 +433,11 @@ class TaskbarWindowController {
     return this.commitBounds(displayId, win, nextBounds, display, eventName, moduleName, { isPopup: true });
   }
 
-  commitZOrder(displayId, win, alwaysOnTop, level = 'status', eventName = 'zOrder', moduleName = 'TaskbarManager', role = 'bar') {
+  commitZOrder(displayId, win, alwaysOnTop, level = 'status', eventName = 'zOrder', moduleName = 'TaskbarManager', role = 'bar', relativeLevel = 0) {
     if (!win || win.isDestroyed()) return false;
     const key = `${displayId}:${role}`;
-    const sig = alwaysOnTop ? `1:${level || 'normal'}` : '0';
+    const rel = alwaysOnTop ? Math.max(0, Math.trunc(Number(relativeLevel) || 0)) : 0;
+    const sig = alwaysOnTop ? `1:${level || 'normal'}:${rel}` : '0';
     const prevSig = this.lastZOrderByDisplay.get(key) || null;
     this.windowZOrder ||= new WeakMap();
     if (prevSig === sig && this.windowZOrder.get(win) === sig) {
@@ -445,7 +446,8 @@ class TaskbarWindowController {
     }
     try {
       if (alwaysOnTop) {
-        win.setAlwaysOnTop(true, level || 'status');
+        if (rel > 0) win.setAlwaysOnTop(true, level || 'status', rel);
+        else win.setAlwaysOnTop(true, level || 'status');
       } else {
         win.setAlwaysOnTop(false);
       }
