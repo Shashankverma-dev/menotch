@@ -1181,7 +1181,6 @@ class TaskbarManager {
     if (!this.isMacTahoeDesktop(tbCfg)) return;
     const wantedIds = new Set((activeDisplays || []).map(d => d.id));
     const topoAtSchedule = this.topologyGen;
-    let remainingPasses = 3;
     const verify = () => {
       this._macTopSafetyVerifyTimer = null;
       if (topoAtSchedule !== this.topologyGen || !this.isMacTahoeDesktop()) return;
@@ -1193,10 +1192,23 @@ class TaskbarManager {
       this.updateBounds();
       this.syncMacTopSurfaceSafety(currentDisplays, this.settings.customTaskbar || {}, `${reason || 'reservation'}:live-workarea`);
       this.broadcastDisplayInfo();
-      remainingPasses -= 1;
-      if (remainingPasses > 0) this._macTopSafetyVerifyTimer = setTimeout(verify, 450);
+      const nextIdx = scheduleDelays.findIndex(d => d > elapsedTarget);
+      if (nextIdx !== -1) {
+        const nextDelay = Math.max(80, scheduleDelays[nextIdx] - elapsedTarget);
+        elapsedTarget = scheduleDelays[nextIdx];
+        this._macTopSafetyVerifyTimer = setTimeout(verify, nextDelay);
+      }
     };
-    this._macTopSafetyVerifyTimer = setTimeout(verify, 180);
+    this._macTopOverlapStreak?.clear();
+    const remainingSettleMs = Math.max(0, 2500 - (Date.now() - (this._lastWorkAreaMutationAt || 0)));
+    const postSettleFirst = Math.max(260, remainingSettleMs + 140);
+    const scheduleDelays = Array.from(new Set([
+      180,
+      postSettleFirst,
+      postSettleFirst + 450
+    ])).sort((a, b) => a - b);
+    let elapsedTarget = scheduleDelays[0];
+    this._macTopSafetyVerifyTimer = setTimeout(verify, elapsedTarget);
   }
 
   // Never permit raw Win32 SetWindowPos resizing on Chromium/Electron HWNDs:
@@ -1323,6 +1335,7 @@ class TaskbarManager {
         continue;
       }
       if (reservationSettling) {
+        this._macTopOverlapStreak?.delete(displayId);
         continue;
       }
       const display = (activeDisplays || []).find(d => d.id === displayId) || screen.getAllDisplays().find(d => d.id === displayId);
@@ -1374,7 +1387,7 @@ class TaskbarManager {
       st.appBarHwnd = null;
     }
     if (this.hasSurfacePopup(displayId, 'bar') || this.hasSurfacePreview(displayId, 'bar')) {
-      this.closePopup(displayId, { silentConceal: true, callerSurface: 'bar', force: true });
+      this.closePopup(displayId, { silentConceal: true, callerSurface: 'bar' });
     }
     this.openPopupDisplays.delete(displayId);
     if (this.hoverPreviewSurfaceByDisplay.get(displayId) === 'bar') {
@@ -1406,7 +1419,7 @@ class TaskbarManager {
       st.macDockWindow = null;
     }
     if (this.hasSurfacePopup(displayId, 'mac-dock') || this.hasSurfacePreview(displayId, 'mac-dock')) {
-      this.closePopup(displayId, { silentConceal: true, callerSurface: 'mac-dock', force: true });
+      this.closePopup(displayId, { silentConceal: true, callerSurface: 'mac-dock' });
     }
     this.macDockOpenPopupDisplays.delete(displayId);
     if (this.hoverPreviewSurfaceByDisplay.get(displayId) === 'mac-dock') {
@@ -3281,6 +3294,7 @@ class TaskbarManager {
         kind: '',
         ownerKey: '',
         anchorSurface: closingSurface,
+        popupId: activePopupId,
         closedPopupId: activePopupId,
         force: Boolean(opts?.force)
       });
@@ -3292,6 +3306,7 @@ class TaskbarManager {
         kind: '',
         ownerKey: '',
         anchorSurface: closingSurface,
+        popupId: activePopupId,
         closedPopupId: activePopupId,
         force: Boolean(opts?.force)
       });
@@ -3901,9 +3916,27 @@ class TaskbarManager {
         }
       }
     } catch { }
+    try {
+      if (typeof screen.dipToScreenRect === 'function') {
+        const rectPhys = screen.dipToScreenRect(null, display.bounds);
+        if (rectPhys && rectPhys.width > 100 && rectPhys.height > 100) {
+          const offLeft = Math.round((dipTarget.x - display.bounds.x) * sf);
+          const offTop = Math.round((dipTarget.y - display.bounds.y) * sf);
+          return {
+            x: rectPhys.x + offLeft,
+            y: rectPhys.y + offTop,
+            width: Math.min(rectPhys.width, Math.max(1, Math.round(dipTarget.width * sf))),
+            height: Math.min(rectPhys.height, Math.max(1, Math.round(dipTarget.height * sf)))
+          };
+        }
+      }
+    } catch { }
+    const primary = screen.getPrimaryDisplay();
+    const originPhysX = (primary && display.id === primary.id) ? 0 : Math.round(display.bounds.x);
+    const originPhysY = (primary && display.id === primary.id) ? 0 : Math.round(display.bounds.y);
     return {
-      x: Math.round(display.bounds.x * sf) + Math.round((dipTarget.x - display.bounds.x) * sf),
-      y: Math.round(display.bounds.y * sf) + Math.round((dipTarget.y - display.bounds.y) * sf),
+      x: originPhysX + Math.round((dipTarget.x - display.bounds.x) * sf),
+      y: originPhysY + Math.round((dipTarget.y - display.bounds.y) * sf),
       width: Math.max(1, Math.round(dipTarget.width * sf)),
       height: Math.max(1, Math.round(dipTarget.height * sf))
     };
@@ -4205,7 +4238,7 @@ class TaskbarManager {
       mode: anyUnconfirmed ? 'overlay-fallback' : 'reserved',
       monitors: monResults
     });
-    if (!this.hasAnyOpenPopup(primary.id)) {
+    if (!this.hasSurfacePopup(primary.id, 'bar')) {
       this.syncMacTopSurfaceSafety(activeDisplays, tbCfg, anyUnconfirmed ? 'reservation-unconfirmed' : 'reservation-confirmed');
       this.scheduleMacTopSurfaceSafetyVerification(activeDisplays, tbCfg, anyUnconfirmed ? 'reservation-unconfirmed' : 'reservation-confirmed');
     }
@@ -4517,17 +4550,19 @@ Add-Type -TypeDefinition $c -Language CSharp
 
   resolveBackdropToneForDisplay(win, display, bt) {
     if (!bt || !bt.displays || !display) return bt;
-    let phys = null;
-    try {
-      if (typeof screen.dipToScreenRect === 'function') {
-        phys = screen.dipToScreenRect(win && !win.isDestroyed() ? win : null, display.bounds);
+    let phys = this._physicalMonitorBounds(display);
+    if (!phys) {
+      try {
+        if (typeof screen.dipToScreenRect === 'function') {
+          phys = screen.dipToScreenRect(null, display.bounds);
+        }
+      } catch (err) {
+        console.warn('[TaskbarManager] resolveBackdropTone dipToScreenRect failed:', err?.message || err);
       }
-    } catch (err) {
-      console.warn('[TaskbarManager] resolveBackdropTone dipToScreenRect failed:', err?.message || err);
     }
-    const sf = Number(display.scaleFactor || 1);
-    const px = phys ? phys.x : Math.round(display.bounds.x * sf);
-    const py = phys ? phys.y : Math.round(display.bounds.y * sf);
+    const baselineMon = this._findBaselineMonitor(display, phys);
+    const px = baselineMon?.mon ? Math.round(baselineMon.mon[0]) : (phys ? phys.x : Math.round(display.bounds.x));
+    const py = baselineMon?.mon ? Math.round(baselineMon.mon[1]) : (phys ? phys.y : Math.round(display.bounds.y));
     const exact = bt.displays[`${px},${py}`];
     if (exact) return exact;
     for (const [k, val] of Object.entries(bt.displays)) {
@@ -6108,12 +6143,18 @@ Add-Type -TypeDefinition $c -Language CSharp
       return this.closePopup(surface.displayId, callerOpts);
     });
 
-    ipcMain.on('taskbar:popup-hover', (event, hovered) => {
+    ipcMain.on('taskbar:popup-hover', (event, payload) => {
       const win = BrowserWindow.fromWebContents(event.sender);
       const dId = this.getDisplayIdForWindow(win);
       if (dId === null) return;
+      const hovered = (payload && typeof payload === 'object') ? Boolean(payload.hovered) : Boolean(payload);
+      const incomingPopupId = (payload && typeof payload === 'object') ? (payload.popupId ?? null) : null;
       const st = this.displayMap.get(dId);
-      if (st) st.popupHover = Boolean(hovered);
+      const activePopupId = st?.popupAnchorReq?.popupId || null;
+      if (incomingPopupId != null && activePopupId && incomingPopupId !== activePopupId) {
+        return;
+      }
+      if (st) st.popupHover = hovered;
       const targetRole = st?.popupAnchorReq?.anchorSurface === 'mac-dock' ? 'mac-dock' : 'bar';
       const barWin = this.windows.get(dId);
       for (const surface of [barWin, this.macDockWindows.get(dId)]) {
@@ -6124,7 +6165,8 @@ Add-Type -TypeDefinition $c -Language CSharp
             kind: String(st?.popupKind || ''),
             ownerKey: String(st?.popupOwnerKey || ''),
             anchorSurface: targetRole,
-            popupHovered: Boolean(hovered)
+            popupHovered: hovered,
+            popupId: activePopupId
           });
         } catch { }
       }
@@ -6495,6 +6537,10 @@ Add-Type -TypeDefinition $c -Language CSharp
       const dId = this.getDisplayIdForWindow(win);
       if (dId === null) return;
       const st = this.displayMap.get(dId);
+      const activePopupId = st?.popupAnchorReq?.popupId || null;
+      if (payload?.popupId != null && activePopupId && payload.popupId !== activePopupId) {
+        return;
+      }
       const prevOwner = this.hoverPreviewSurfaceByDisplay.get(dId);
       const targetRole = (st?.popupAnchorReq?.anchorSurface === 'mac-dock' || prevOwner === 'mac-dock')
         ? 'mac-dock'
@@ -6724,13 +6770,17 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (!targetWin || targetWin.isDestroyed()) return null;
       return await this.glassBackend.getWallpaperBackdropForDock(disp, targetWin.getBounds());
     });
-    ipcMain.on('taskbar:notify-popup-hovered', (event, hovered) => {
+    ipcMain.on('taskbar:notify-popup-hovered', (event, payload) => {
       const pWin = BrowserWindow.fromWebContents(event.sender);
       const dId = this.getDisplayIdForWindow(pWin);
       if (dId === null || dId === undefined) return;
+      const hovered = (payload && typeof payload === 'object') ? Boolean(payload.hovered) : Boolean(payload);
+      const incomingPopupId = (payload && typeof payload === 'object') ? (payload.popupId ?? null) : null;
+      const activePopupId = this.displayMap.get(dId)?.popupAnchorReq?.popupId || null;
+      if (incomingPopupId != null && activePopupId && incomingPopupId !== activePopupId) return;
       const barWin = this.windows.get(dId);
       if (barWin && !barWin.isDestroyed() && !barWin.webContents.isDestroyed()) {
-        barWin.webContents.send('taskbar:mac-activity-popup-hover', { hovered: Boolean(hovered) });
+        barWin.webContents.send('taskbar:mac-activity-popup-hover', { hovered });
       }
     });
     ipcMain.on('taskbar:popup-content-ready', (_event, payload = {}) => {

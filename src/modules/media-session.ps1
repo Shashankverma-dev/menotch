@@ -2366,18 +2366,44 @@ namespace TwoCode {
       return "";
     }
 
+    private static bool IsTargetForeground(IntPtr target) {
+      if (target == IntPtr.Zero) return false;
+      IntPtr fg = GetForegroundWindow();
+      if (fg == target) return true;
+      return fg != IntPtr.Zero && GetAncestor(fg, 3) == target; // GA_ROOTOWNER
+    }
+
+    private static bool WaitUntil(Func<bool> pred, int maxMs) {
+      if (pred()) return true;
+      var sw = System.Diagnostics.Stopwatch.StartNew();
+      while (sw.ElapsedMilliseconds < maxMs) {
+        Thread.Sleep(4);
+        if (pred()) return true;
+      }
+      return pred();
+    }
+
     public static void ForceForeground(IntPtr hWnd) {
-      if (hWnd == IntPtr.Zero) return;
+      if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
       try {
         IntPtr root = GetAncestor(hWnd, 2); // GA_ROOT
-        if (root != IntPtr.Zero) hWnd = root;
+        if (root != IntPtr.Zero && IsWindow(root)) hWnd = root;
+        if (IsTargetForeground(hWnd)) return;
+
+        // Fast path: documented Win32 foreground grant without thread queue attachment or blocking sleep
         AllowSetForegroundWindow(-1);
+        SetForegroundWindow(hWnd);
+        BringWindowToTop(hWnd);
+        if (IsTargetForeground(hWnd)) return;
+
+        // Guarded thread-input attach only if neither foreground nor target window thread is hung
         IntPtr fg = GetForegroundWindow();
-        if (fg == hWnd) return;
+        bool targetHung = IsHungAppWindow(hWnd);
+        bool fgHung = (fg != IntPtr.Zero) && IsHungAppWindow(fg);
         uint pid;
-        uint fgTid = (fg != IntPtr.Zero) ? GetWindowThreadProcessId(fg, out pid) : 0;
+        uint fgTid = (fg != IntPtr.Zero && !fgHung) ? GetWindowThreadProcessId(fg, out pid) : 0;
         uint curTid = GetCurrentThreadId();
-        uint targetTid = GetWindowThreadProcessId(hWnd, out pid);
+        uint targetTid = (!targetHung) ? GetWindowThreadProcessId(hWnd, out pid) : 0;
         bool a1 = false, a2 = false;
         try {
           if (fgTid != 0 && fgTid != curTid) a1 = AttachThreadInput(curTid, fgTid, true);
@@ -2388,14 +2414,11 @@ namespace TwoCode {
           if (a2) AttachThreadInput(curTid, targetTid, false);
           if (a1) AttachThreadInput(curTid, fgTid, false);
         }
-        if (GetForegroundWindow() != hWnd) {
-          SwitchToThisWindow(hWnd, true);
-          Thread.Sleep(25);
-        }
-        if (GetForegroundWindow() != hWnd) {
-          // Z-order topmost pulse fallback for UWP / Chromium when foreground lock blocks background hosts
-          SetWindowPos(hWnd, new IntPtr(-1), 0, 0, 0, 0, 0x0043);
-          SetWindowPos(hWnd, new IntPtr(-2), 0, 0, 0, 0, 0x0043);
+        if (WaitUntil(() => IsTargetForeground(hWnd), 16)) return;
+
+        // Non-topmost Z-raise fallback (avoids HWND_TOPMOST flicker and deprecated SwitchToThisWindow)
+        if (!targetHung) {
+          SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0043); // HWND_TOP | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
           SetForegroundWindow(hWnd);
           BringWindowToTop(hWnd);
         }
@@ -2482,54 +2505,49 @@ namespace TwoCode {
           if (action == "toggle") {
             if (IsIconic(target)) {
               ShowWindowAsync(target, 9);
-              for (int i = 0; i < 4 && IsIconic(target); i++) Thread.Sleep(25);
-              if (IsIconic(target)) PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+              if (!WaitUntil(() => !IsIconic(target), 80)) {
+                PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+                WaitUntil(() => !IsIconic(target), 60);
+              }
               ForceForeground(target);
-              Thread.Sleep(20);
-              IntPtr curAfter = GetForegroundWindow();
-              ok = !IsIconic(target) && (curAfter == target || GetAncestor(curAfter, 3) == target);
+              ok = !IsIconic(target) && WaitUntil(() => IsTargetForeground(target), 28);
               if (!ok) localReason = "restore_focus_blocked_by_os";
               return;
             }
-            IntPtr curFg = GetForegroundWindow();
-            bool isLiveForeground = (curFg == target) || (curFg != IntPtr.Zero && GetAncestor(curFg, 3) == target);
-            if (isLiveForeground) {
+            if (IsTargetForeground(target)) {
               ShowWindowAsync(target, 6);
-              for (int i = 0; i < 4 && !IsIconic(target); i++) Thread.Sleep(25);
-              if (!IsIconic(target)) {
+              if (!WaitUntil(() => IsIconic(target), 80)) {
                 PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
-                for (int i = 0; i < 3 && !IsIconic(target); i++) Thread.Sleep(25);
+                WaitUntil(() => IsIconic(target), 60);
               }
               ok = IsIconic(target);
               if (!ok) localReason = "minimize_not_confirmed";
               return;
             }
             ForceForeground(target);
-            Thread.Sleep(20);
-            IntPtr fgAfter = GetForegroundWindow();
-            ok = !IsIconic(target) && (fgAfter == target || GetAncestor(fgAfter, 3) == target);
+            ok = !IsIconic(target) && WaitUntil(() => IsTargetForeground(target), 28);
             if (!ok) localReason = "focus_blocked_by_os";
             return;
           }
           if (action == "focus") {
             if (IsIconic(target)) {
               ShowWindowAsync(target, 9);
-              for (int i = 0; i < 4 && IsIconic(target); i++) Thread.Sleep(25);
-              if (IsIconic(target)) PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+              if (!WaitUntil(() => !IsIconic(target), 80)) {
+                PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+                WaitUntil(() => !IsIconic(target), 60);
+              }
             }
             ForceForeground(target);
-            Thread.Sleep(20);
-            ok = !IsIconic(target) && GetForegroundWindow() == target;
+            ok = !IsIconic(target) && WaitUntil(() => IsTargetForeground(target), 28);
             if (!ok) localReason = "focus_blocked_by_os";
             return;
           }
           if (action == "min") {
             if (!IsIconic(target)) {
               ShowWindowAsync(target, 6);
-              for (int i = 0; i < 4 && !IsIconic(target); i++) Thread.Sleep(25);
-              if (!IsIconic(target)) {
+              if (!WaitUntil(() => IsIconic(target), 80)) {
                 PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
-                for (int i = 0; i < 3 && !IsIconic(target); i++) Thread.Sleep(25);
+                WaitUntil(() => IsIconic(target), 60);
               }
             }
             ok = IsIconic(target);
@@ -2539,19 +2557,17 @@ namespace TwoCode {
           if (action == "max") {
             if (IsIconic(target)) {
               ShowWindowAsync(target, 9);
-              for (int i = 0; i < 5 && IsIconic(target); i++) Thread.Sleep(25);
-              if (IsIconic(target)) {
+              if (!WaitUntil(() => !IsIconic(target), 90)) {
                 PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-                for (int i = 0; i < 4 && IsIconic(target); i++) Thread.Sleep(25);
+                WaitUntil(() => !IsIconic(target), 70);
               }
             }
             ForceForeground(target);
             if (!IsZoomed(target)) {
               ShowWindowAsync(target, 3);
-              for (int i = 0; i < 6 && !IsZoomed(target); i++) Thread.Sleep(25);
-              if (!IsZoomed(target)) {
+              if (!WaitUntil(() => IsZoomed(target), 100)) {
                 PostMessage(target, 0x0112, new IntPtr(0xF030), IntPtr.Zero);
-                for (int i = 0; i < 5 && !IsZoomed(target); i++) Thread.Sleep(25);
+                WaitUntil(() => IsZoomed(target), 80);
               }
             }
             ForceForeground(target);
@@ -2563,16 +2579,10 @@ namespace TwoCode {
             bool wasIconic = IsIconic(target);
             bool wasZoomed = IsZoomed(target);
             ShowWindowAsync(target, 9);
-            for (int i = 0; i < 4; i++) {
-              if ((wasIconic && !IsIconic(target)) || (!wasIconic && wasZoomed && !IsZoomed(target))) break;
-              Thread.Sleep(25);
-            }
-            if ((wasIconic && IsIconic(target)) || (!wasIconic && wasZoomed && IsZoomed(target))) {
+            Func<bool> restoredCheck = () => (wasIconic && !IsIconic(target)) || (!wasIconic && (!wasZoomed || !IsZoomed(target)));
+            if (!WaitUntil(restoredCheck, 80)) {
               PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-              for (int i = 0; i < 4; i++) {
-                if (!IsIconic(target) && (!wasZoomed || !IsZoomed(target))) break;
-                Thread.Sleep(25);
-              }
+              WaitUntil(() => !IsIconic(target) && (!wasZoomed || !IsZoomed(target)), 80);
             }
             ForceForeground(target);
             ok = !IsIconic(target) && (wasIconic || !wasZoomed || !IsZoomed(target));
@@ -2582,7 +2592,6 @@ namespace TwoCode {
           if (action == "close") {
             bool sent = PostMessage(target, 0x0010, IntPtr.Zero, IntPtr.Zero);
             if (!sent) sent = PostMessage(target, 0x0112, new IntPtr(0xF060), IntPtr.Zero);
-            Thread.Sleep(40);
             ok = sent;
             if (!ok) localReason = "close_post_failed";
             return;

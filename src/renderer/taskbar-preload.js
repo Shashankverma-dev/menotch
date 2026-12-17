@@ -156,7 +156,10 @@ contextBridge.exposeInMainWorld('taskbar', {
   openPopup: (popupReq) => ipcRenderer.invoke('taskbar:open-popup', popupReq),
   resizePopup: (sizeReq) => ipcRenderer.invoke('taskbar:resize-popup', sizeReq),
   closePopup: (opts) => ipcRenderer.invoke('taskbar:close-popup', opts),
-  notifyPopupHover: (hovered) => ipcRenderer.send('taskbar:popup-hover', Boolean(hovered)),
+  notifyPopupHover: (hovered, meta = null) => ipcRenderer.send(
+    'taskbar:popup-hover',
+    meta && typeof meta === 'object' ? { hovered: Boolean(hovered), ...meta } : Boolean(hovered)
+  ),
   onPopupCommand: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('taskbar:popup-command', handler);
@@ -184,7 +187,10 @@ contextBridge.exposeInMainWorld('taskbar', {
   reportDockRect: (rects) => ipcRenderer.send('taskbar:report-dock-rect', rects),
   setPopupOpen: (isOpen) => ipcRenderer.send('taskbar:popup-state', isOpen),
   setFocusable: (focusable) => ipcRenderer.invoke('taskbar:set-focusable', Boolean(focusable)),
-  setHoverPreviewState: (active, bounds) => ipcRenderer.send('taskbar:hover-preview-state', { active: Boolean(active), bounds }),
+  setHoverPreviewState: (active, bounds, meta = null) => ipcRenderer.send(
+    'taskbar:hover-preview-state',
+    { active: Boolean(active), bounds, ...(meta && typeof meta === 'object' ? meta : {}) }
+  ),
   openFileLocation: (targetPath) => ipcRenderer.invoke('taskbar:open-file-location', targetPath),
   quitTrayApp: (procName) => ipcRenderer.invoke('taskbar:quit-tray-app', procName),
   activateTrayApp: (trayPayload) => ipcRenderer.invoke('taskbar:activate-tray-app', trayPayload),
@@ -224,7 +230,10 @@ contextBridge.exposeInMainWorld('taskbar', {
   getShellIcon: (target, sizePx = 96) => ipcRenderer.invoke('taskbar:get-shell-icon', target, sizePx),
   getGlassCapabilities: () => ipcRenderer.invoke('taskbar:get-glass-capabilities'),
   getWallpaperBackdrop: () => ipcRenderer.invoke('taskbar:get-wallpaper-backdrop'),
-  notifyPopupHovered: (hovered) => ipcRenderer.send('taskbar:notify-popup-hovered', Boolean(hovered)),
+  notifyPopupHovered: (hovered, meta = null) => ipcRenderer.send(
+    'taskbar:notify-popup-hovered',
+    meta && typeof meta === 'object' ? { hovered: Boolean(hovered), ...meta } : Boolean(hovered)
+  ),
   notifyPopupContentReady: (payload) => ipcRenderer.send('taskbar:popup-content-ready', payload),
   openMainNotch: (tabOrOpts) => ipcRenderer.invoke('taskbar:open-main-notch', tabOrOpts),
   onNativeAcrylicState: (callback) => {

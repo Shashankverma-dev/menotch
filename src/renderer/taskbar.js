@@ -20,10 +20,12 @@
     return document.body?.classList.contains('mac-desktop-enabled') ? MAC_CONTROL_CENTER_WIDTH : 376;
   }
 
-  let barRemotePopupState = { open: false, kind: '', ownerKey: '' };
+  let barRemotePopupState = { open: false, kind: '', ownerKey: '', subView: '', popupId: null };
   let barRemotePopupHovered = false;
   let suppressRemoteCloseDepth = 0;
   let tooltipRemoteActive = false;
+  let tooltipRemotePopupId = null;
+  let remoteOpenSeq = 0;
   let lastOverflowSnapshot = [];
   let popupFitTimer = null;
   let lastPopupFitSig = '';
@@ -968,7 +970,7 @@
     if (appOverflowFlyout) appOverflowFlyout.classList.add('hidden');
     if (btnAppOverflow) btnAppOverflow.setAttribute('aria-expanded', 'false');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'app-overflow') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -1793,20 +1795,24 @@
     if (!opts.asTooltip) {
       hideQuickTooltip({ skipRemoteClose: true });
     }
+    const reqSeq = ++remoteOpenSeq;
+    const ownerKey = String(opts.ownerKey || kind);
     tooltipRemoteActive = Boolean(opts.asTooltip);
+    tooltipRemotePopupId = null;
     if (!opts.asTooltip) {
       barRemotePopupState = {
         open: true,
         kind,
-        ownerKey: String(opts.ownerKey || kind),
-        subView: String(opts.payload?.subView || 'main')
+        ownerKey,
+        subView: String(opts.payload?.subView || 'main'),
+        popupId: null
       };
     }
     const padX = opts.asTooltip ? 0 : (document.body?.classList?.contains('mac-desktop-enabled') ? 24 : 16);
     const padY = opts.asTooltip ? 0 : (document.body?.classList?.contains('mac-desktop-enabled') ? 28 : 16);
-    return window.taskbar?.openPopup?.({
+    const reqPromise = window.taskbar?.openPopup?.({
       kind,
-      ownerKey: String(opts.ownerKey || kind),
+      ownerKey,
       anchorScreenX: computeAnchorScreenX(anchorElOrPt),
       width: Math.max(opts.asTooltip ? 60 : 110, Math.round((Number(opts.width) || 360) + padX)),
       height: Math.max(28, Math.round((Number(opts.height) || 320) + padY)),
@@ -1817,6 +1823,31 @@
       asTooltip: Boolean(opts.asTooltip),
       payload: opts.payload || {}
     });
+    if (!reqPromise || typeof reqPromise.then !== 'function') {
+      return Promise.resolve({ ok: false });
+    }
+    return reqPromise.then((res) => {
+      if (res?.ok && res?.popupId != null && reqSeq === remoteOpenSeq) {
+        if (opts.asTooltip) {
+          if (tooltipRemoteActive) tooltipRemotePopupId = res.popupId;
+        } else if (barRemotePopupState.open && barRemotePopupState.kind === kind && barRemotePopupState.ownerKey === ownerKey) {
+          barRemotePopupState.popupId = res.popupId;
+        }
+      }
+      return res;
+    });
+  }
+
+  function closeRemotePopup(opts = {}) {
+    const payload = (opts && typeof opts === 'object') ? { ...opts } : {};
+    if (payload.expectedPopupId == null) {
+      const inferredId = IS_POPUP_ROLE
+        ? (popupCommand?.popupId ?? null)
+        : (payload.targetTooltip ? tooltipRemotePopupId : (barRemotePopupState.popupId ?? tooltipRemotePopupId ?? null));
+      if (inferredId != null) payload.expectedPopupId = inferredId;
+    }
+    delete payload.targetTooltip;
+    return window.taskbar?.closePopup?.(payload);
   }
 
   function schedulePopupResize(el, widthOverride = null, opts = {}) {
@@ -1886,7 +1917,7 @@
     if (!IS_POPUP_ROLE || suppressRemoteCloseDepth > 0) return;
     if (!isAnyLocalPopupOpen()) {
       lastPopupFitSig = '';
-      window.taskbar?.closePopup?.({ silentConceal: Boolean(keepHover) });
+      closeRemotePopup({ silentConceal: Boolean(keepHover), expectedPopupId: popupCommand?.popupId ?? null });
     }
   }
 
@@ -2426,7 +2457,7 @@
     hoverState = 'HIDDEN';
     if (!IS_POPUP_ROLE) {
       if (barRemotePopupState.open && barRemotePopupState.kind === 'hover-preview') {
-        window.taskbar?.closePopup?.({ silentConceal: false });
+        closeRemotePopup({ silentConceal: false });
       }
       return;
     }
@@ -2670,7 +2701,7 @@
     if (windowFlyout) windowFlyout.classList.add('hidden');
     activeFlyoutGroup = null;
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'window-flyout') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -2793,7 +2824,7 @@
     if (contextMenu) contextMenu.classList.add('hidden');
     currentContextItem = null;
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'context-menu') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -2804,7 +2835,7 @@
     if (trayContextMenu) trayContextMenu.classList.add('hidden');
     currentTrayContextItem = null;
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'tray-context-menu') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -3082,7 +3113,7 @@
   function hideSystemTrayFlyout() {
     if (systemTrayFlyout) systemTrayFlyout.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'system-tray') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -3116,7 +3147,7 @@
   function hideTrashContextMenu() {
     if (trashContextMenu) trashContextMenu.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'trash-context-menu') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -3242,7 +3273,7 @@
     if (macMenu) macMenu.classList.add('hidden');
     if (keepPopup) return;
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'mac-menu') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -3458,7 +3489,7 @@
     if (!IS_POPUP_ROLE) {
       const ownerKey = `mac-menu:${resolvedId}`;
       if (barRemotePopupState.open && barRemotePopupState.ownerKey === ownerKey) {
-        if (!opts.switchOnly) window.taskbar?.closePopup?.();
+        if (!opts.switchOnly) closeRemotePopup();
         return;
       }
       const alignRight = (resolvedId === 'bar-overflow');
@@ -3531,7 +3562,7 @@
   function hideTaskbarContextMenu() {
     if (taskbarContextMenu) taskbarContextMenu.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'taskbar-context-menu') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -3767,7 +3798,7 @@
   function closeIconPicker() {
     if (iconPickerModal) iconPickerModal.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'icon-picker') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -3806,7 +3837,7 @@
   function hideWinXMenu() {
     if (winXMenu) winXMenu.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'winx-menu') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -4073,7 +4104,7 @@
     if (!searchFlyout) return;
     searchFlyout.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'search') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       window.taskbar?.setFocusable?.(false);
       notifyPopupClosedIfNeeded();
@@ -4343,7 +4374,7 @@
     if (macActivityFlyout) macActivityFlyout.classList.add('hidden');
     if (suppressRemoteCloseDepth === 0) {
       if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'mac-activity') {
-        window.taskbar?.closePopup?.();
+        closeRemotePopup();
       } else if (IS_POPUP_ROLE) {
         notifyPopupClosedIfNeeded();
       }
@@ -4453,16 +4484,16 @@
 
   function hideOtherPopupsOnExpand() {
     if (barRemotePopupState.open) {
-      window.taskbar?.closePopup?.({ silentConceal: true });
+      closeRemotePopup({ silentConceal: true });
     }
   }
 
   if (macActivityFlyout && IS_POPUP_ROLE) {
     macActivityFlyout.addEventListener('mouseenter', () => {
-      window.taskbar?.notifyPopupHovered?.(true);
+      window.taskbar?.notifyPopupHovered?.(true, { popupId: popupCommand?.popupId ?? null });
     });
     macActivityFlyout.addEventListener('mouseleave', () => {
-      window.taskbar?.notifyPopupHovered?.(false);
+      window.taskbar?.notifyPopupHovered?.(false, { popupId: popupCommand?.popupId ?? null });
     });
   }
 
@@ -4784,7 +4815,7 @@
   function hideStylePicker() {
     if (stylePickerFlyout) stylePickerFlyout.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'style-picker') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -5669,7 +5700,7 @@
       restoreNotificationSection();
     }
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'quick-settings') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       suppressRemoteCloseDepth += 1;
       try {
@@ -6323,7 +6354,7 @@
   function hideNotifCalendar() {
     if (notifCalFlyout) notifCalFlyout.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'notif-calendar') {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     } else if (IS_POPUP_ROLE) {
       notifyPopupClosedIfNeeded();
     }
@@ -7113,9 +7144,11 @@
     }
     if (!IS_POPUP_ROLE) {
       if (tooltipRemoteActive && !barRemotePopupState.open) {
+        const tipPid = tooltipRemotePopupId;
         tooltipRemoteActive = false;
+        tooltipRemotePopupId = null;
         if (!opts?.skipRemoteClose) {
-          window.taskbar?.closePopup?.({ silentConceal: true });
+          closeRemotePopup(tipPid != null ? { silentConceal: true, expectedPopupId: tipPid } : { silentConceal: true, targetTooltip: true });
         }
       }
       return;
@@ -7234,7 +7267,7 @@
       suppressRemoteCloseDepth = Math.max(0, suppressRemoteCloseDepth - 1);
     }
     if (!opts?.skipRemoteClose && suppressRemoteCloseDepth === 0) {
-      window.taskbar?.closePopup?.();
+      closeRemotePopup();
     }
   }
 
@@ -7248,7 +7281,7 @@
   function updateMouseIgnoreState() {
     if (IS_POPUP_ROLE) {
       if (!isAnyLocalPopupOpen() && (!tooltipEl || tooltipEl.classList.contains('hidden'))) {
-        window.taskbar?.closePopup?.();
+        closeRemotePopup({ expectedPopupId: popupCommand?.popupId ?? null });
       }
       return;
     }
@@ -7297,7 +7330,7 @@
     p.addEventListener('mouseenter', () => {
       isMouseOverAnyPopup = true;
       if (IS_POPUP_ROLE) {
-        window.taskbar?.notifyPopupHover?.(true);
+        window.taskbar?.notifyPopupHover?.(true, { popupId: popupCommand?.popupId ?? null });
       } else {
         window.taskbar?.setIgnoreMouse?.(false);
         window.taskbar?.notifyHover?.(true);
@@ -7306,7 +7339,7 @@
     p.addEventListener('mouseleave', () => {
       isMouseOverAnyPopup = false;
       if (IS_POPUP_ROLE) {
-        window.taskbar?.notifyPopupHover?.(false);
+        window.taskbar?.notifyPopupHover?.(false, { popupId: popupCommand?.popupId ?? null });
         if (hoverPreview && !hoverPreview.classList.contains('hidden')) {
           scheduleHideHoverPreview();
         }
@@ -7445,7 +7478,11 @@
           break;
       }
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => window.taskbar?.notifyPopupContentReady?.({ popupId: cmd.popupId, kind: cmd.kind }));
+        requestAnimationFrame(() => {
+          if (popupCommand?.popupId === cmd.popupId) {
+            window.taskbar?.notifyPopupContentReady?.({ popupId: cmd.popupId, kind: cmd.kind });
+          }
+        });
       } else {
         window.taskbar?.notifyPopupContentReady?.({ popupId: cmd.popupId, kind: cmd.kind });
       }
@@ -7460,9 +7497,13 @@
         if (st?.open) {
           // Shared display popup window was opened by the sibling surface: clear local open state cleanly without touching bar notch state
           barRemotePopupHovered = false;
-          barRemotePopupState = { open: false, kind: '', ownerKey: '', subView: '' };
+          barRemotePopupState = { open: false, kind: '', ownerKey: '', subView: '', popupId: null };
           return;
         }
+      }
+      const incomingPid = st?.popupId ?? st?.closedPopupId ?? null;
+      if (!st?.open && incomingPid != null && barRemotePopupState.popupId != null && incomingPid !== barRemotePopupState.popupId && !st?.force) {
+        return;
       }
       if (!st?.open || st.ownerKey !== barRemotePopupState.ownerKey) barRemotePopupHovered = false;
       if (st?.open && typeof st.popupHovered === 'boolean') barRemotePopupHovered = st.popupHovered;
@@ -7470,7 +7511,8 @@
         open: Boolean(st?.open),
         kind: String(st?.kind || ''),
         ownerKey: String(st?.ownerKey || ''),
-        subView: Boolean(st?.open) ? String(st?.subView || barRemotePopupState.subView || '') : ''
+        subView: Boolean(st?.open) ? String(st?.subView || barRemotePopupState.subView || '') : '',
+        popupId: Boolean(st?.open) ? (incomingPid ?? barRemotePopupState.popupId ?? null) : null
       };
       if (!IS_MAC_DOCK_ROLE) {
         if (barRemotePopupState.open && barRemotePopupState.kind === 'mac-activity') {
@@ -7553,7 +7595,7 @@
             const r = hoverPreview.getBoundingClientRect();
             window.taskbar?.setHoverPreviewState?.(true, {
               left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height
-            });
+            }, { popupId: popupCommand?.popupId ?? null });
             syncVisibleDwmThumbnails();
           }
         });
