@@ -194,8 +194,36 @@ class TaskbarManager {
     this._nativeShownCheckTimer = null;
     this._lastShellRecreateAt = 0;
     this._fallbackBlockedTopoGen = -1;
+    this._cancelledPopupClientReqs = new Map();
     this.lifecycleHistory = [];
     this.windowController = new TaskbarWindowController();
+  }
+
+  _cancelPopupClientReqKey(displayId, surface, clientReqId) {
+    if (!clientReqId) return;
+    if (!this._cancelledPopupClientReqs) this._cancelledPopupClientReqs = new Map();
+    const now = Date.now();
+    for (const [k, ts] of this._cancelledPopupClientReqs.entries()) {
+      if ((now - ts) > 10000 || this._cancelledPopupClientReqs.size > 64) {
+        this._cancelledPopupClientReqs.delete(k);
+      }
+    }
+    this._cancelledPopupClientReqs.set(`${displayId}:${surface || 'bar'}:${clientReqId}`, now);
+  }
+
+  _consumeCancelledClientReq(displayId, surface, clientReqId) {
+    if (!clientReqId || !this._cancelledPopupClientReqs) return false;
+    const key = `${displayId}:${surface || 'bar'}:${clientReqId}`;
+    const ts = this._cancelledPopupClientReqs.get(key);
+    if (!ts) return false;
+    this._cancelledPopupClientReqs.delete(key);
+    return (Date.now() - ts) <= 10000;
+  }
+
+  _isClientReqCancelled(displayId, surface, clientReqId) {
+    if (!clientReqId || !this._cancelledPopupClientReqs) return false;
+    const ts = this._cancelledPopupClientReqs.get(`${displayId}:${surface || 'bar'}:${clientReqId}`);
+    return Boolean(ts && (Date.now() - ts) <= 10000);
   }
 
   _setDisplayLifecycle(displayId, nextState, reason = '') {
@@ -1614,7 +1642,7 @@ class TaskbarManager {
 
   sendDisplayInfo(win, display, primaryId) {
     if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed() || !display) return;
-    let physicalBounds = this.dipToPhysForDisplay(display, win, display.bounds);
+    let physicalBounds = this._resolveMonitorPhysicalBounds(display, win);
     const sf = Number(display.scaleFactor || 1);
     const waStatus = this.workAreaStatusByDisplay.get(display.id) || {
       mode: 'overlay',
@@ -1631,7 +1659,7 @@ class TaskbarManager {
         isPrimary: display.id === primaryId,
         bounds: display.bounds,
         workArea: display.workArea || display.bounds,
-        physicalBounds,
+        physicalBounds: physicalBounds || null,
         scaleFactor: sf,
         nativeFallback: Boolean(this._nativeTaskbarFallback),
         nativeFallbackReason: this._nativeFallbackReason || '',
@@ -2316,9 +2344,10 @@ class TaskbarManager {
       const dockPhys = this.dipToPhysForDisplay(display, dock, capDip);
       const monFallbackPhys = monPhys
         ? { x: monPhys[0], y: monPhys[1], width: monPhys[2] - monPhys[0], height: monPhys[3] - monPhys[1] }
-        : this._physicalMonitorBounds(display);
-      const capL = dockPhys ? dockPhys.x : ((monFallbackPhys ? monFallbackPhys.x : 0) + Math.round((capDip.x - display.bounds.x) * sf));
-      const capT = dockPhys ? dockPhys.y : ((monFallbackPhys ? monFallbackPhys.y : 0) + Math.round((capDip.y - display.bounds.y) * sf));
+        : this._resolveMonitorPhysicalBounds(display, dock);
+      if (!dockPhys && !monFallbackPhys) return;
+      const capL = dockPhys ? dockPhys.x : (monFallbackPhys.x + Math.round((capDip.x - display.bounds.x) * sf));
+      const capT = dockPhys ? dockPhys.y : (monFallbackPhys.y + Math.round((capDip.y - display.bounds.y) * sf));
       const capR = capL + (dockPhys ? dockPhys.width : Math.round(capDip.width * sf));
       const capB = capT + (dockPhys ? dockPhys.height : Math.round(capDip.height * sf));
 
@@ -3015,6 +3044,13 @@ class TaskbarManager {
     const popupFromMacDock = popupReq.anchorSurface === 'mac-dock' || (!barWin && Boolean(macDockWin));
     if (popupFromMacDock && popupReq.anchorSurface !== 'mac-dock') {
       popupReq.anchorSurface = 'mac-dock';
+    } else if (!popupFromMacDock && popupReq.anchorSurface !== 'bar') {
+      popupReq.anchorSurface = 'bar';
+    }
+    const targetSurface = popupFromMacDock ? 'mac-dock' : 'bar';
+    const clientReqId = String(popupReq.clientReqId || '');
+    if (clientReqId && this._consumeCancelledClientReq(displayId, targetSurface, clientReqId)) {
+      return { ok: false, reason: 'cancelled_before_open', cancelledEarly: true, clientReqId };
     }
     const anchorWin = popupFromMacDock ? macDockWin : barWin;
     if (!display || !anchorWin || anchorWin.isDestroyed()) return { ok: false, reason: 'display_or_anchor_missing' };
@@ -3057,7 +3093,6 @@ class TaskbarManager {
     st.popupHover = false;
     const asTooltip = Boolean(popupReq.asTooltip);
     st.popupOpen = !asTooltip;
-    const targetSurface = popupFromMacDock ? 'mac-dock' : 'bar';
     if (!asTooltip) {
       if (popupFromMacDock) {
         this.macDockOpenPopupDisplays.add(displayId);
@@ -3085,8 +3120,18 @@ class TaskbarManager {
         : 'pop-up-menu');
     const zRelLevel = isMacTopPopup ? 1 : 0;
 
+    const isPopupStillValid = () => Boolean(
+      st.popupAnchorReq &&
+      st.popupAnchorReq.popupId === popupId &&
+      (!clientReqId || st.popupAnchorReq.clientReqId === clientReqId) &&
+      !this._isClientReqCancelled(displayId, targetSurface, clientReqId) &&
+      this.popupWindows.get(displayId) === pWin &&
+      st.popupPhase !== 'CLOSING' &&
+      st.popupPhase !== 'CLOSED'
+    );
+
     const revealSequence = async () => {
-      if (!st.popupAnchorReq || st.popupAnchorReq.popupId !== popupId || this.popupWindows.get(displayId) !== pWin || st.popupPhase === 'CLOSING' || st.popupPhase === 'CLOSED') {
+      if (!isPopupStillValid()) {
         return;
       }
       if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
@@ -3116,7 +3161,7 @@ class TaskbarManager {
           new Promise((r) => setTimeout(() => r({ timedOut: true }), matTimeoutMs))
         ])
       ]);
-      if (!st.popupAnchorReq || st.popupAnchorReq.popupId !== popupId || this.popupWindows.get(displayId) !== pWin || st.popupPhase === 'CLOSING' || st.popupPhase === 'CLOSED') {
+      if (!isPopupStillValid()) {
         return;
       }
       st.popupPhase = (matAck && matAck.active) || !needsNativeAcrylic ? 'MATERIAL_READY' : 'CONTENT_READY';
@@ -3142,7 +3187,8 @@ class TaskbarManager {
           kind: st.popupKind,
           ownerKey: st.popupOwnerKey,
           anchorSurface: targetSurface,
-          popupId
+          popupId,
+          clientReqId
         });
       }
       if (macDockWin && !macDockWin.isDestroyed() && macDockWin.webContents && !macDockWin.webContents.isDestroyed()) {
@@ -3151,7 +3197,8 @@ class TaskbarManager {
           kind: st.popupKind,
           ownerKey: st.popupOwnerKey,
           anchorSurface: targetSurface,
-          popupId
+          popupId,
+          clientReqId
         });
       }
     };
@@ -3167,7 +3214,7 @@ class TaskbarManager {
         });
       });
     }
-    return { ok: true, bounds: nextPopBounds, popupId };
+    return { ok: true, bounds: nextPopBounds, popupId, clientReqId };
   }
 
   resizePopup(displayId, sizeReq = {}) {
@@ -3182,7 +3229,9 @@ class TaskbarManager {
     if (!display || !anchorWin || anchorWin.isDestroyed() || !pWin || pWin.isDestroyed() || !st) {
       return { ok: false, reason: 'popup_not_ready' };
     }
-    if (!st.popupAnchorReq || sizeReq.popupId !== st.popupAnchorReq.popupId || st.popupPhase === 'CLOSING' || st.popupPhase === 'CLOSED') {
+    if (!st.popupAnchorReq || sizeReq.popupId !== st.popupAnchorReq.popupId ||
+        (sizeReq.clientReqId && st.popupAnchorReq.clientReqId && sizeReq.clientReqId !== st.popupAnchorReq.clientReqId) ||
+        st.popupPhase === 'CLOSING' || st.popupPhase === 'CLOSED') {
       return { ok: false, reason: 'stale_popup' };
     }
     if (st.popupKind === 'hover-preview') return { ok: true, bounds: st.popupBounds };
@@ -3208,17 +3257,25 @@ class TaskbarManager {
     const st = this.displayMap.get(displayId);
     const wasVisible = Boolean(pWin && !pWin.isDestroyed() && pWin.isVisible());
     const activePopupId = st?.popupAnchorReq?.popupId || null;
-    if (opts?.expectedPopupId && activePopupId && opts.expectedPopupId !== activePopupId) {
-      return { ok: true, stalePopupId: true };
-    }
+    const activeClientReqId = String(st?.popupAnchorReq?.clientReqId || '');
     const closingFromMacDock = st?.popupAnchorReq?.anchorSurface === 'mac-dock' ||
       (!this.openPopupDisplays.has(displayId) && this.macDockOpenPopupDisplays.has(displayId));
     const closingSurface = closingFromMacDock ? 'mac-dock' : 'bar';
     const wasOpen = this.hasAnyOpenPopup(displayId) || Boolean(st?.popupOpen) || wasVisible;
     if (!opts?.force && opts?.callerSurface && (opts.callerSurface === 'bar' || opts.callerSurface === 'mac-dock')) {
       if (wasOpen && closingSurface !== opts.callerSurface) {
+        if (opts?.expectedClientReqId) {
+          this._cancelPopupClientReqKey(displayId, opts.callerSurface, opts.expectedClientReqId);
+        }
         return { ok: true, ownedByOtherSurface: true, ownerSurface: closingSurface };
       }
+    }
+    if (!opts?.force && opts?.expectedPopupId && (!activePopupId || opts.expectedPopupId !== activePopupId)) {
+      return { ok: true, stalePopupId: true };
+    }
+    if (!opts?.force && opts?.expectedClientReqId && (!activeClientReqId || opts.expectedClientReqId !== activeClientReqId)) {
+      this._cancelPopupClientReqKey(displayId, opts.callerSurface || closingSurface, opts.expectedClientReqId);
+      return { ok: true, staleClientReqId: true };
     }
     if (opts?.force || !wasOpen || !opts?.callerSurface || closingSurface === opts.callerSurface) {
       if (opts?.force || (this.hoverPreviewSurfaceByDisplay.get(displayId) || closingSurface) === closingSurface) {
@@ -3296,6 +3353,7 @@ class TaskbarManager {
         anchorSurface: closingSurface,
         popupId: activePopupId,
         closedPopupId: activePopupId,
+        clientReqId: activeClientReqId,
         force: Boolean(opts?.force)
       });
     }
@@ -3308,6 +3366,7 @@ class TaskbarManager {
         anchorSurface: closingSurface,
         popupId: activePopupId,
         closedPopupId: activePopupId,
+        clientReqId: activeClientReqId,
         force: Boolean(opts?.force)
       });
     }
@@ -3868,29 +3927,72 @@ class TaskbarManager {
     ) || null;
   }
 
-  dipToPhysForDisplay(display, win, dipTarget) {
+  _resolveMonitorPhysicalBounds(display, win = null) {
+    if (!display?.bounds) return null;
+    const sf = Number(display.scaleFactor || 1);
+    const liveMon = this.workAreaStatusByDisplay.get(display.id)?.monitor;
+    if (Array.isArray(liveMon) && liveMon.length === 4 && liveMon.every(Number.isFinite) &&
+        (liveMon[2] - liveMon[0]) > 100 && (liveMon[3] - liveMon[1]) > 100) {
+      return {
+        x: Math.round(liveMon[0]),
+        y: Math.round(liveMon[1]),
+        width: Math.round(liveMon[2] - liveMon[0]),
+        height: Math.round(liveMon[3] - liveMon[1]),
+        source: 'win32-workarea'
+      };
+    }
     const fullPhys = this._physicalMonitorBounds(display);
     const baselineMon = this._findBaselineMonitor(display, fullPhys);
-    const sf = Number(display?.scaleFactor || 1);
-    if (baselineMon && Array.isArray(baselineMon.mon) && baselineMon.mon.length === 4) {
+    if (baselineMon && Array.isArray(baselineMon.mon) && baselineMon.mon.length === 4 &&
+        baselineMon.mon.every(Number.isFinite) &&
+        (baselineMon.mon[2] - baselineMon.mon[0]) > 100 && (baselineMon.mon[3] - baselineMon.mon[1]) > 100) {
       const [mL, mT, mR, mB] = baselineMon.mon;
-      const offTop = Math.round((dipTarget.y - display.bounds.y) * sf);
-      const offLeft = Math.round((dipTarget.x - display.bounds.x) * sf);
-      const physW = Math.min(mR - mL, Math.max(1, Math.round(dipTarget.width * sf)));
-      const physH = Math.min(mB - mT, Math.max(1, Math.round(dipTarget.height * sf)));
-      const physX = Math.max(mL, Math.min(mR - physW, mL + offLeft));
-      const physY = Math.max(mT, Math.min(mB - physH, mT + offTop));
-      return { x: physX, y: physY, width: physW, height: physH };
-    }
-    if (fullPhys && fullPhys.width > 100 && fullPhys.height > 100) {
-      const offTop = Math.round((dipTarget.y - display.bounds.y) * sf);
-      const offLeft = Math.round((dipTarget.x - display.bounds.x) * sf);
       return {
-        x: fullPhys.x + offLeft,
-        y: fullPhys.y + offTop,
-        width: Math.min(fullPhys.width, Math.max(1, Math.round(dipTarget.width * sf))),
-        height: Math.min(fullPhys.height, Math.max(1, Math.round(dipTarget.height * sf)))
+        x: Math.round(mL),
+        y: Math.round(mT),
+        width: Math.round(mR - mL),
+        height: Math.round(mB - mT),
+        source: 'win32-baseline'
       };
+    }
+    if (fullPhys && fullPhys.width > 100 && fullPhys.height > 100 &&
+        Number.isFinite(fullPhys.x) && Number.isFinite(fullPhys.y)) {
+      return { ...fullPhys, source: 'electron-point' };
+    }
+    try {
+      if (typeof screen.dipToScreenRect === 'function') {
+        const rectPhys = screen.dipToScreenRect(win && !win.isDestroyed() ? win : null, display.bounds);
+        if (rectPhys && rectPhys.width > 100 && rectPhys.height > 100 &&
+            Number.isFinite(rectPhys.x) && Number.isFinite(rectPhys.y)) {
+          return { ...rectPhys, source: 'electron-rect' };
+        }
+      }
+    } catch { }
+    const primary = screen.getPrimaryDisplay();
+    if (primary && display.id === primary.id) {
+      return {
+        x: 0,
+        y: 0,
+        width: Math.max(1, Math.round(display.bounds.width * sf)),
+        height: Math.max(1, Math.round(display.bounds.height * sf)),
+        source: 'primary-origin'
+      };
+    }
+    return null;
+  }
+
+  dipToPhysForDisplay(display, win, dipTarget) {
+    if (!display?.bounds || !dipTarget) return null;
+    const sf = Number(display?.scaleFactor || 1);
+    const monPhys = this._resolveMonitorPhysicalBounds(display, win);
+    if (monPhys) {
+      const offLeft = Math.round((dipTarget.x - display.bounds.x) * sf);
+      const offTop = Math.round((dipTarget.y - display.bounds.y) * sf);
+      const physW = Math.min(monPhys.width, Math.max(1, Math.round(dipTarget.width * sf)));
+      const physH = Math.min(monPhys.height, Math.max(1, Math.round(dipTarget.height * sf)));
+      const physX = Math.max(monPhys.x, Math.min(monPhys.x + monPhys.width - physW, monPhys.x + offLeft));
+      const physY = Math.max(monPhys.y, Math.min(monPhys.y + monPhys.height - physH, monPhys.y + offTop));
+      return { x: physX, y: physY, width: physW, height: physH };
     }
     try {
       if (typeof screen.dipToScreenRect === 'function') {
@@ -3900,46 +4002,28 @@ class TaskbarManager {
           width: Math.round(dipTarget.width),
           height: Math.round(dipTarget.height)
         });
-        if (rectPhys && rectPhys.width > 0 && rectPhys.height > 0) return rectPhys;
+        if (rectPhys && rectPhys.width > 0 && rectPhys.height > 0 &&
+            Number.isFinite(rectPhys.x) && Number.isFinite(rectPhys.y)) {
+          return rectPhys;
+        }
       }
     } catch { }
     try {
       if (typeof screen.dipToScreenPoint === 'function') {
-        const monOriginPhys = screen.dipToScreenPoint({ x: Math.round(display.bounds.x), y: Math.round(display.bounds.y) });
-        if (Number.isFinite(monOriginPhys?.x) && Number.isFinite(monOriginPhys?.y)) {
+        const cx = Math.floor((Number(dipTarget.width) || 0) / 2);
+        const cy = Math.floor((Number(dipTarget.height) || 0) / 2);
+        const centerPhys = screen.dipToScreenPoint({ x: Math.round(dipTarget.x) + cx, y: Math.round(dipTarget.y) + cy });
+        if (Number.isFinite(centerPhys?.x) && Number.isFinite(centerPhys?.y)) {
           return {
-            x: monOriginPhys.x + Math.round((dipTarget.x - display.bounds.x) * sf),
-            y: monOriginPhys.y + Math.round((dipTarget.y - display.bounds.y) * sf),
+            x: centerPhys.x - Math.round(cx * sf),
+            y: centerPhys.y - Math.round(cy * sf),
             width: Math.max(1, Math.round(dipTarget.width * sf)),
             height: Math.max(1, Math.round(dipTarget.height * sf))
           };
         }
       }
     } catch { }
-    try {
-      if (typeof screen.dipToScreenRect === 'function') {
-        const rectPhys = screen.dipToScreenRect(null, display.bounds);
-        if (rectPhys && rectPhys.width > 100 && rectPhys.height > 100) {
-          const offLeft = Math.round((dipTarget.x - display.bounds.x) * sf);
-          const offTop = Math.round((dipTarget.y - display.bounds.y) * sf);
-          return {
-            x: rectPhys.x + offLeft,
-            y: rectPhys.y + offTop,
-            width: Math.min(rectPhys.width, Math.max(1, Math.round(dipTarget.width * sf))),
-            height: Math.min(rectPhys.height, Math.max(1, Math.round(dipTarget.height * sf)))
-          };
-        }
-      }
-    } catch { }
-    const primary = screen.getPrimaryDisplay();
-    const originPhysX = (primary && display.id === primary.id) ? 0 : Math.round(display.bounds.x);
-    const originPhysY = (primary && display.id === primary.id) ? 0 : Math.round(display.bounds.y);
-    return {
-      x: originPhysX + Math.round((dipTarget.x - display.bounds.x) * sf),
-      y: originPhysY + Math.round((dipTarget.y - display.bounds.y) * sf),
-      width: Math.max(1, Math.round(dipTarget.width * sf)),
-      height: Math.max(1, Math.round(dipTarget.height * sf))
-    };
+    return null;
   }
 
   physWorkToDip(display, physWork) {
@@ -3952,7 +4036,8 @@ class TaskbarManager {
     if (bm && Array.isArray(bm.mon) && bm.mon.length === 4) {
       [mL, mT] = bm.mon;
     } else {
-      const pMon = this.dipToPhysForDisplay(display, null, display.bounds);
+      const pMon = this._resolveMonitorPhysicalBounds(display, null);
+      if (!pMon) return display?.workArea || display?.bounds || null;
       mL = pMon.x;
       mT = pMon.y;
     }
@@ -4073,6 +4158,7 @@ class TaskbarManager {
         height: barHeight
       };
       const physBar = this.dipToPhysForDisplay(display, win, barDip);
+      if (!physBar) continue;
       const bm = this._findBaselineMonitor(display, null);
       specs.push({
         device: bm?.device || '',
@@ -4101,6 +4187,7 @@ class TaskbarManager {
           height: dockReserveHeight
         };
         const physDock = this.dipToPhysForDisplay(display, dockWin, dockDip);
+        if (!physDock) continue;
         const bm = this._findBaselineMonitor(display, null);
         specs.push({
           device: bm?.device || '',
@@ -4550,19 +4637,10 @@ Add-Type -TypeDefinition $c -Language CSharp
 
   resolveBackdropToneForDisplay(win, display, bt) {
     if (!bt || !bt.displays || !display) return bt;
-    let phys = this._physicalMonitorBounds(display);
-    if (!phys) {
-      try {
-        if (typeof screen.dipToScreenRect === 'function') {
-          phys = screen.dipToScreenRect(null, display.bounds);
-        }
-      } catch (err) {
-        console.warn('[TaskbarManager] resolveBackdropTone dipToScreenRect failed:', err?.message || err);
-      }
-    }
-    const baselineMon = this._findBaselineMonitor(display, phys);
-    const px = baselineMon?.mon ? Math.round(baselineMon.mon[0]) : (phys ? phys.x : Math.round(display.bounds.x));
-    const py = baselineMon?.mon ? Math.round(baselineMon.mon[1]) : (phys ? phys.y : Math.round(display.bounds.y));
+    const phys = this._resolveMonitorPhysicalBounds(display, win);
+    if (!phys) return bt;
+    const px = phys.x;
+    const py = phys.y;
     const exact = bt.displays[`${px},${py}`];
     if (exact) return exact;
     for (const [k, val] of Object.entries(bt.displays)) {
@@ -5460,7 +5538,25 @@ Add-Type -TypeDefinition $c -Language CSharp
         return this.actionResult(false, { hwnd: String(hwnd), action }, 'native_helper_unavailable');
       }
       if (typeof mc.windowActionAsync === 'function') {
-        const result = await mc.windowActionAsync(action, String(hwnd).trim());
+        const hwndKey = String(hwnd).trim();
+        const result = await mc.windowActionAsync(action, hwndKey);
+        if (result?.ok && Array.isArray(this.cachedWindows)) {
+          const st = String(result?.data?.state || '');
+          if (st === 'minimized' || st === 'focused' || st === 'maximized' || st === 'restored') {
+            this.cachedWindows = this.cachedWindows.map((w) => {
+              const isTarget = String(w?.hwnd || '') === hwndKey;
+              if (st === 'minimized') {
+                return isTarget ? { ...w, isMin: true, isActive: false } : w;
+              }
+              if (st === 'focused' || st === 'maximized' || st === 'restored') {
+                return isTarget
+                  ? { ...w, isMin: false, isMax: st === 'maximized' ? true : (st === 'restored' ? false : w.isMax), isActive: true }
+                  : { ...w, isActive: false };
+              }
+              return w;
+            });
+          }
+        }
         mc.getRunningWindows?.();
         return result;
       }
@@ -5724,6 +5820,7 @@ Add-Type -TypeDefinition $c -Language CSharp
         width: winBounds.width,
         height: winBounds.height
       });
+      if (!winPhysOrigin) return [];
       const physSlots = slots.slice(0, 4).filter(s =>
         s && s.x >= 0 && s.y >= 0 && s.w >= 4 && s.h >= 4 &&
         s.x + s.w <= winBounds.width + 2 && s.y + s.h <= winBounds.height + 2
@@ -6116,12 +6213,12 @@ Add-Type -TypeDefinition $c -Language CSharp
 
     ipcMain.handle('taskbar:open-popup', (event, popupReq = {}) => {
       const win = BrowserWindow.fromWebContents(event.sender);
-      const dId = this.getDisplayIdForWindow(win);
-      if (dId === null) return this.actionResult(false, null, 'display_not_found');
-      const fromMacDock = this.macDockWindows.get(dId) === win;
-      return this.openPopup(dId, {
+      const surface = this.getSurfaceForWindow(win);
+      if (!surface) return this.actionResult(false, null, 'display_not_found');
+      const fromMacDock = surface.role === 'mac-dock' || this.macDockWindows.get(surface.displayId) === win;
+      return this.openPopup(surface.displayId, {
         ...popupReq,
-        anchorSurface: fromMacDock ? 'mac-dock' : popupReq.anchorSurface
+        anchorSurface: fromMacDock ? 'mac-dock' : 'bar'
       });
     });
 
@@ -6140,6 +6237,9 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (!callerOpts.force && !callerOpts.callerSurface && (surface.role === 'bar' || surface.role === 'mac-dock')) {
         callerOpts.callerSurface = surface.role;
       }
+      if (!callerOpts.force && callerOpts.expectedPopupId == null && !callerOpts.expectedClientReqId) {
+        return { ok: true, rejectedAmbiguousClose: true };
+      }
       return this.closePopup(surface.displayId, callerOpts);
     });
 
@@ -6149,9 +6249,14 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (dId === null) return;
       const hovered = (payload && typeof payload === 'object') ? Boolean(payload.hovered) : Boolean(payload);
       const incomingPopupId = (payload && typeof payload === 'object') ? (payload.popupId ?? null) : null;
+      const incomingClientReqId = (payload && typeof payload === 'object') ? String(payload.clientReqId || '') : '';
       const st = this.displayMap.get(dId);
       const activePopupId = st?.popupAnchorReq?.popupId || null;
+      const activeClientReqId = String(st?.popupAnchorReq?.clientReqId || '');
       if (incomingPopupId != null && activePopupId && incomingPopupId !== activePopupId) {
+        return;
+      }
+      if (incomingClientReqId && activeClientReqId && incomingClientReqId !== activeClientReqId) {
         return;
       }
       if (st) st.popupHover = hovered;
@@ -6166,7 +6271,8 @@ Add-Type -TypeDefinition $c -Language CSharp
             ownerKey: String(st?.popupOwnerKey || ''),
             anchorSurface: targetRole,
             popupHovered: hovered,
-            popupId: activePopupId
+            popupId: activePopupId,
+            clientReqId: activeClientReqId
           });
         } catch { }
       }
@@ -6538,7 +6644,11 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (dId === null) return;
       const st = this.displayMap.get(dId);
       const activePopupId = st?.popupAnchorReq?.popupId || null;
+      const activeClientReqId = String(st?.popupAnchorReq?.clientReqId || '');
       if (payload?.popupId != null && activePopupId && payload.popupId !== activePopupId) {
+        return;
+      }
+      if (payload?.clientReqId && activeClientReqId && payload.clientReqId !== activeClientReqId) {
         return;
       }
       const prevOwner = this.hoverPreviewSurfaceByDisplay.get(dId);
@@ -6776,8 +6886,12 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (dId === null || dId === undefined) return;
       const hovered = (payload && typeof payload === 'object') ? Boolean(payload.hovered) : Boolean(payload);
       const incomingPopupId = (payload && typeof payload === 'object') ? (payload.popupId ?? null) : null;
-      const activePopupId = this.displayMap.get(dId)?.popupAnchorReq?.popupId || null;
+      const incomingClientReqId = (payload && typeof payload === 'object') ? String(payload.clientReqId || '') : '';
+      const activeReq = this.displayMap.get(dId)?.popupAnchorReq;
+      const activePopupId = activeReq?.popupId || null;
+      const activeClientReqId = String(activeReq?.clientReqId || '');
       if (incomingPopupId != null && activePopupId && incomingPopupId !== activePopupId) return;
+      if (incomingClientReqId && activeClientReqId && incomingClientReqId !== activeClientReqId) return;
       const barWin = this.windows.get(dId);
       if (barWin && !barWin.isDestroyed() && !barWin.webContents.isDestroyed()) {
         barWin.webContents.send('taskbar:mac-activity-popup-hover', { hovered });

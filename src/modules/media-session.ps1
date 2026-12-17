@@ -2377,24 +2377,24 @@ namespace TwoCode {
       if (pred()) return true;
       var sw = System.Diagnostics.Stopwatch.StartNew();
       while (sw.ElapsedMilliseconds < maxMs) {
-        Thread.Sleep(4);
+        Thread.Sleep(2);
         if (pred()) return true;
       }
       return pred();
     }
 
-    public static void ForceForeground(IntPtr hWnd) {
-      if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return;
+    public static bool ForceForeground(IntPtr hWnd) {
+      if (hWnd == IntPtr.Zero || !IsWindow(hWnd)) return false;
       try {
         IntPtr root = GetAncestor(hWnd, 2); // GA_ROOT
         if (root != IntPtr.Zero && IsWindow(root)) hWnd = root;
-        if (IsTargetForeground(hWnd)) return;
+        if (IsTargetForeground(hWnd)) return true;
 
         // Fast path: documented Win32 foreground grant without thread queue attachment or blocking sleep
         AllowSetForegroundWindow(-1);
         SetForegroundWindow(hWnd);
         BringWindowToTop(hWnd);
-        if (IsTargetForeground(hWnd)) return;
+        if (IsTargetForeground(hWnd)) return true;
 
         // Guarded thread-input attach only if neither foreground nor target window thread is hung
         IntPtr fg = GetForegroundWindow();
@@ -2414,15 +2414,19 @@ namespace TwoCode {
           if (a2) AttachThreadInput(curTid, targetTid, false);
           if (a1) AttachThreadInput(curTid, fgTid, false);
         }
-        if (WaitUntil(() => IsTargetForeground(hWnd), 16)) return;
+        if (WaitUntil(() => IsTargetForeground(hWnd), 14)) return true;
 
         // Non-topmost Z-raise fallback (avoids HWND_TOPMOST flicker and deprecated SwitchToThisWindow)
         if (!targetHung) {
           SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0043); // HWND_TOP | SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
           SetForegroundWindow(hWnd);
           BringWindowToTop(hWnd);
+          return WaitUntil(() => IsTargetForeground(hWnd), 12);
         }
-      } catch {}
+        return IsTargetForeground(hWnd);
+      } catch {
+        return false;
+      }
     }
 
     public static bool IsProtectedSystemOrOwnWindow(IntPtr hWnd, out string reason) {
@@ -2495,6 +2499,7 @@ namespace TwoCode {
     public static string ExecuteWindowActionDetailed(string action, IntPtr hWnd) {
       bool ok = false;
       string localReason = "";
+      string confirmedState = "";
       try {
         RunOnDefaultDesktop(() => {
           IntPtr target;
@@ -2502,77 +2507,91 @@ namespace TwoCode {
             ok = false;
             return;
           }
+          if (action == "close") {
+            bool sent = PostMessage(target, 0x0010, IntPtr.Zero, IntPtr.Zero);
+            if (!sent) sent = PostMessage(target, 0x0112, new IntPtr(0xF060), IntPtr.Zero);
+            ok = sent;
+            if (ok) confirmedState = "closing";
+            else localReason = "close_post_failed";
+            return;
+          }
+          bool targetHung = IsHungAppWindow(target);
+          int primaryWaitMs = targetHung ? 10 : 45;
+          int fallbackWaitMs = targetHung ? 8 : 35;
           if (action == "toggle") {
             if (IsIconic(target)) {
               ShowWindowAsync(target, 9);
-              if (!WaitUntil(() => !IsIconic(target), 80)) {
+              if (!WaitUntil(() => !IsIconic(target), primaryWaitMs) && !targetHung) {
                 PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-                WaitUntil(() => !IsIconic(target), 60);
+                WaitUntil(() => !IsIconic(target), fallbackWaitMs);
               }
-              ForceForeground(target);
-              ok = !IsIconic(target) && WaitUntil(() => IsTargetForeground(target), 28);
-              if (!ok) localReason = "restore_focus_blocked_by_os";
+              bool focused = !IsIconic(target) && ForceForeground(target);
+              ok = focused;
+              if (ok) confirmedState = IsZoomed(target) ? "maximized" : "focused";
+              else localReason = targetHung ? "target_not_responding" : "restore_focus_blocked_by_os";
               return;
             }
             if (IsTargetForeground(target)) {
               ShowWindowAsync(target, 6);
-              if (!WaitUntil(() => IsIconic(target), 80)) {
+              if (!WaitUntil(() => IsIconic(target), primaryWaitMs) && !targetHung) {
                 PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
-                WaitUntil(() => IsIconic(target), 60);
+                WaitUntil(() => IsIconic(target), fallbackWaitMs);
               }
               ok = IsIconic(target);
-              if (!ok) localReason = "minimize_not_confirmed";
+              if (ok) confirmedState = "minimized";
+              else localReason = targetHung ? "target_not_responding" : "minimize_not_confirmed";
               return;
             }
-            ForceForeground(target);
-            ok = !IsIconic(target) && WaitUntil(() => IsTargetForeground(target), 28);
-            if (!ok) localReason = "focus_blocked_by_os";
+            ok = !IsIconic(target) && ForceForeground(target);
+            if (ok) confirmedState = IsZoomed(target) ? "maximized" : "focused";
+            else localReason = targetHung ? "target_not_responding" : "focus_blocked_by_os";
             return;
           }
           if (action == "focus") {
             if (IsIconic(target)) {
               ShowWindowAsync(target, 9);
-              if (!WaitUntil(() => !IsIconic(target), 80)) {
+              if (!WaitUntil(() => !IsIconic(target), primaryWaitMs) && !targetHung) {
                 PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-                WaitUntil(() => !IsIconic(target), 60);
+                WaitUntil(() => !IsIconic(target), fallbackWaitMs);
               }
             }
-            ForceForeground(target);
-            ok = !IsIconic(target) && WaitUntil(() => IsTargetForeground(target), 28);
-            if (!ok) localReason = "focus_blocked_by_os";
+            ok = !IsIconic(target) && ForceForeground(target);
+            if (ok) confirmedState = IsZoomed(target) ? "maximized" : "focused";
+            else localReason = targetHung ? "target_not_responding" : "focus_blocked_by_os";
             return;
           }
           if (action == "min") {
             if (!IsIconic(target)) {
               ShowWindowAsync(target, 6);
-              if (!WaitUntil(() => IsIconic(target), 80)) {
+              if (!WaitUntil(() => IsIconic(target), primaryWaitMs) && !targetHung) {
                 PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
-                WaitUntil(() => IsIconic(target), 60);
+                WaitUntil(() => IsIconic(target), fallbackWaitMs);
               }
             }
             ok = IsIconic(target);
-            if (!ok) localReason = "minimize_not_confirmed";
+            if (ok) confirmedState = "minimized";
+            else localReason = targetHung ? "target_not_responding" : "minimize_not_confirmed";
             return;
           }
           if (action == "max") {
             if (IsIconic(target)) {
               ShowWindowAsync(target, 9);
-              if (!WaitUntil(() => !IsIconic(target), 90)) {
+              if (!WaitUntil(() => !IsIconic(target), primaryWaitMs) && !targetHung) {
                 PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-                WaitUntil(() => !IsIconic(target), 70);
+                WaitUntil(() => !IsIconic(target), fallbackWaitMs);
               }
             }
-            ForceForeground(target);
             if (!IsZoomed(target)) {
               ShowWindowAsync(target, 3);
-              if (!WaitUntil(() => IsZoomed(target), 100)) {
+              if (!WaitUntil(() => IsZoomed(target), targetHung ? 10 : 60) && !targetHung) {
                 PostMessage(target, 0x0112, new IntPtr(0xF030), IntPtr.Zero);
-                WaitUntil(() => IsZoomed(target), 80);
+                WaitUntil(() => IsZoomed(target), 45);
               }
             }
             ForceForeground(target);
             ok = IsZoomed(target);
-            if (!ok) localReason = "maximize_not_supported";
+            if (ok) confirmedState = "maximized";
+            else localReason = targetHung ? "target_not_responding" : "maximize_not_supported";
             return;
           }
           if (action == "restore") {
@@ -2580,20 +2599,14 @@ namespace TwoCode {
             bool wasZoomed = IsZoomed(target);
             ShowWindowAsync(target, 9);
             Func<bool> restoredCheck = () => (wasIconic && !IsIconic(target)) || (!wasIconic && (!wasZoomed || !IsZoomed(target)));
-            if (!WaitUntil(restoredCheck, 80)) {
+            if (!WaitUntil(restoredCheck, primaryWaitMs) && !targetHung) {
               PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
-              WaitUntil(() => !IsIconic(target) && (!wasZoomed || !IsZoomed(target)), 80);
+              WaitUntil(() => !IsIconic(target) && (!wasZoomed || !IsZoomed(target)), fallbackWaitMs);
             }
             ForceForeground(target);
             ok = !IsIconic(target) && (wasIconic || !wasZoomed || !IsZoomed(target));
-            if (!ok) localReason = "restore_not_confirmed";
-            return;
-          }
-          if (action == "close") {
-            bool sent = PostMessage(target, 0x0010, IntPtr.Zero, IntPtr.Zero);
-            if (!sent) sent = PostMessage(target, 0x0112, new IntPtr(0xF060), IntPtr.Zero);
-            ok = sent;
-            if (!ok) localReason = "close_post_failed";
+            if (ok) confirmedState = "restored";
+            else localReason = targetHung ? "target_not_responding" : "restore_not_confirmed";
             return;
           }
           localReason = "unknown_action";
@@ -2601,7 +2614,7 @@ namespace TwoCode {
       } catch (Exception ex) {
         localReason = ex.Message;
       }
-      return ok ? "ok|" : ("err|" + (string.IsNullOrEmpty(localReason) ? "action_failed" : localReason));
+      return ok ? ("ok|" + confirmedState) : ("err|" + (string.IsNullOrEmpty(localReason) ? "action_failed" : localReason));
     }
     public static bool ExecuteWindowAction(string action, IntPtr hWnd, out string reason) {
       string res = ExecuteWindowActionDetailed(action, hWnd);
@@ -5440,13 +5453,14 @@ while ($true) {
       $actMap = @{ window_focus = 'focus'; window_min = 'min'; window_max = 'max'; window_restore = 'restore'; window_close = 'close'; window_toggle = 'toggle' }
       $act = $actMap[$parts[0]]
       $reqId = if ($parts.Count -ge 3) { $parts[2] } else { '' }
-      $wOk = $false; $wReason = ''
+      $wOk = $false; $wReason = ''; $wState = ''
       try {
         [int64]$hwndInt = 0
         if ([int64]::TryParse($parts[1], [ref]$hwndInt) -and $hwndInt -gt 0) {
           $detailed = [TwoCode.Front]::ExecuteWindowActionDetailed($act, [IntPtr]$hwndInt)
           if ($detailed -and $detailed.StartsWith('ok|')) {
             $wOk = $true; $wReason = ''
+            $wState = if ($detailed.Length -gt 3) { $detailed.Substring(3) } else { '' }
           } else {
             $wOk = $false
             $wReason = if ($detailed -and $detailed.Length -gt 4) { $detailed.Substring(4) } else { 'action_failed' }
@@ -5459,9 +5473,9 @@ while ($true) {
         [Console]::Error.WriteLine("[MeNotch PS] $($parts[0]) failed: $wReason")
       }
       if ($reqId) {
-        Say @{ window_action_result = @{ reqId = $reqId; action = $act; hwnd = $parts[1]; ok = $wOk; reason = $wReason } }
+        Say @{ window_action_result = @{ reqId = $reqId; action = $act; hwnd = $parts[1]; ok = $wOk; state = $wState; reason = $wReason } }
       }
-      Reply $script:curReqId $wOk @{ action = $act; hwnd = $parts[1]; ok = $wOk; reason = $wReason } $wReason
+      Reply $script:curReqId $wOk @{ action = $act; hwnd = $parts[1]; ok = $wOk; state = $wState; reason = $wReason } $wReason
       $pending = $reader.ReadLineAsync()
       if (-not $pending.IsCompleted) { GetRunningWindows }
       continue

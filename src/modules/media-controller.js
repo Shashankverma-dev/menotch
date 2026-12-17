@@ -525,10 +525,10 @@ class MediaSessionController extends EventEmitter {
       return Promise.resolve({ ok: false, data: null, reason: 'invalid_window_action', fallback: null });
     }
     const localReqId = this._nextReqId('wa');
-    return this._sendRequest(`${cmd} ${hwnd} ${localReqId}`, timeoutMs, { hwnd: String(hwnd), action }, 'wa')
+    return this._sendRequest(`${cmd} ${hwnd} ${localReqId}`, timeoutMs, { hwnd: String(hwnd), action, state: '' }, 'wa')
       .then((res) => ({
         ok: Boolean(res.ok),
-        data: { hwnd: String(hwnd), action },
+        data: { hwnd: String(hwnd), action, state: String(res.data?.state || '') },
         reason: res.reason || (res.ok ? '' : 'action_failed'),
         fallback: null
       }));

@@ -16241,8 +16241,8 @@ void main() {
         className: `mn-lg-optical-backing ${backend === "webgl2" ? "is-webgl-active" : ""}`,
         style: {
           background: backend === "webgl2" ? "transparent" : optical.background,
-          border: backend === "webgl2" ? "none" : optical.border,
-          boxShadow: resolved.topFlush || backend === "webgl2" ? "none" : optical.boxShadow,
+          border: backend === "webgl2" || role === "popup" ? "none" : optical.border,
+          boxShadow: resolved.topFlush || backend === "webgl2" || role === "popup" ? "none" : optical.boxShadow,
           borderRadius: appliedRadius,
           backdropFilter: useCssBlur ? optical.backdropFilter : "none",
           WebkitBackdropFilter: useCssBlur ? optical.backdropFilter : "none"
