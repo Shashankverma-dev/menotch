@@ -2479,6 +2479,38 @@ namespace TwoCode {
             ok = false;
             return;
           }
+          if (action == "toggle") {
+            if (IsIconic(target)) {
+              ShowWindowAsync(target, 9);
+              for (int i = 0; i < 4 && IsIconic(target); i++) Thread.Sleep(25);
+              if (IsIconic(target)) PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+              ForceForeground(target);
+              Thread.Sleep(20);
+              IntPtr curAfter = GetForegroundWindow();
+              ok = !IsIconic(target) && (curAfter == target || GetAncestor(curAfter, 3) == target);
+              if (!ok) localReason = "restore_focus_blocked_by_os";
+              return;
+            }
+            IntPtr curFg = GetForegroundWindow();
+            bool isLiveForeground = (curFg == target) || (curFg != IntPtr.Zero && GetAncestor(curFg, 3) == target);
+            if (isLiveForeground) {
+              ShowWindowAsync(target, 6);
+              for (int i = 0; i < 4 && !IsIconic(target); i++) Thread.Sleep(25);
+              if (!IsIconic(target)) {
+                PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
+                for (int i = 0; i < 3 && !IsIconic(target); i++) Thread.Sleep(25);
+              }
+              ok = IsIconic(target);
+              if (!ok) localReason = "minimize_not_confirmed";
+              return;
+            }
+            ForceForeground(target);
+            Thread.Sleep(20);
+            IntPtr fgAfter = GetForegroundWindow();
+            ok = !IsIconic(target) && (fgAfter == target || GetAncestor(fgAfter, 3) == target);
+            if (!ok) localReason = "focus_blocked_by_os";
+            return;
+          }
           if (action == "focus") {
             if (IsIconic(target)) {
               ShowWindowAsync(target, 9);
@@ -5395,8 +5427,8 @@ while ($true) {
       Reply $script:curReqId $sdOk @{ target = 'show-desktop' } $sdWhy
       $pending = $reader.ReadLineAsync(); continue
     }
-    if ($parts[0] -in @('window_focus', 'window_min', 'window_max', 'window_restore', 'window_close') -and $parts.Count -ge 2) {
-      $actMap = @{ window_focus = 'focus'; window_min = 'min'; window_max = 'max'; window_restore = 'restore'; window_close = 'close' }
+    if ($parts[0] -in @('window_focus', 'window_min', 'window_max', 'window_restore', 'window_close', 'window_toggle') -and $parts.Count -ge 2) {
+      $actMap = @{ window_focus = 'focus'; window_min = 'min'; window_max = 'max'; window_restore = 'restore'; window_close = 'close'; window_toggle = 'toggle' }
       $act = $actMap[$parts[0]]
       $reqId = if ($parts.Count -ge 3) { $parts[2] } else { '' }
       $wOk = $false; $wReason = ''

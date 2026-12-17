@@ -1124,9 +1124,13 @@
     }).catch(err => console.warn('[Taskbar UI] Window refresh failed:', err));
   }
 
-  function activateTaskbarWindow(item, active) {
+  function activateTaskbarWindow(item, _active) {
     const win = rawWindowsList.find(w => String(w.hwnd) === String(item.hwnd)) || item;
-    const action = win.isMin ? 'restoreWindow' : active ? 'minimizeWindow' : 'focusWindow';
+    if (typeof window.taskbar?.activateOrToggleWindow === 'function') {
+      reconcileWindowControl(window.taskbar.activateOrToggleWindow(win.hwnd));
+      return;
+    }
+    const action = win.isMin ? 'restoreWindow' : _active ? 'minimizeWindow' : 'focusWindow';
     reconcileWindowControl(window.taskbar?.[action]?.(win.hwnd));
   }
 
@@ -6866,7 +6870,7 @@
         : (macMode === 'tinted'
           ? Math.max(0.24, Math.min(0.56, macOpRaw * 0.56))
           : (macMode === 'pearl'
-            ? Math.max(0.40, Math.min(0.76, macOpRaw * 0.78))
+            ? Math.max(0.28, Math.min(0.52, macOpRaw * 0.54))
             : Math.max(0.18, Math.min(0.46, macOpRaw * 0.44))));
       macOverride = {
         finish: macFinish,
@@ -7450,6 +7454,16 @@
 
   if (!IS_POPUP_ROLE) {
     window.taskbar?.onPopupStateChanged?.((st) => {
+      const mySurface = IS_MAC_DOCK_ROLE ? 'mac-dock' : 'bar';
+      if (st?.anchorSurface && st.anchorSurface !== mySurface) {
+        if (!st?.open && !st?.force) return;
+        if (st?.open) {
+          // Shared display popup window was opened by the sibling surface: clear local open state cleanly without touching bar notch state
+          barRemotePopupHovered = false;
+          barRemotePopupState = { open: false, kind: '', ownerKey: '', subView: '' };
+          return;
+        }
+      }
       if (!st?.open || st.ownerKey !== barRemotePopupState.ownerKey) barRemotePopupHovered = false;
       if (st?.open && typeof st.popupHovered === 'boolean') barRemotePopupHovered = st.popupHovered;
       barRemotePopupState = {

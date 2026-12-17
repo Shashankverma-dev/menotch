@@ -22,6 +22,7 @@ contextBridge.exposeInMainWorld('taskbar', {
   getWindows: () => ipcRenderer.invoke('taskbar:get-windows'),
   getTrayApps: () => ipcRenderer.invoke('taskbar:get-tray-apps'),
   focusWindow: (hwnd) => ipcRenderer.invoke('taskbar:focus-window', hwnd),
+  activateOrToggleWindow: (hwnd) => ipcRenderer.invoke('taskbar:activate-or-toggle-window', hwnd),
   minimizeWindow: (hwnd) => ipcRenderer.invoke('taskbar:minimize-window', hwnd),
   maximizeWindow: (hwnd) => ipcRenderer.invoke('taskbar:maximize-window', hwnd),
   restoreWindow: (hwnd) => ipcRenderer.invoke('taskbar:restore-window', hwnd),

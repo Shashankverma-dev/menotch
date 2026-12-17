@@ -91,13 +91,13 @@ body[data-backdrop-tone="light"]:not(.light-theme):not([data-liquid-finish="pear
 /* Explicit Pearl / Light Theme only — never forced automatically by bright wallpaper luminance */
 body.light-theme,
 body[data-liquid-finish="pearl"] {
-  --lg-surface-bg: linear-gradient(160deg, rgba(248, 251, 255, 0.84), rgba(232, 239, 250, 0.80));
-  --lg-surface-deep-bg: linear-gradient(160deg, rgba(250, 252, 255, 0.90), rgba(236, 242, 252, 0.86));
-  --lg-tile-bg: rgba(15, 23, 42, 0.055);
-  --lg-tile-hover: rgba(15, 23, 42, 0.10);
-  --lg-tile-border: rgba(15, 23, 42, 0.09);
-  --lg-rim-border: rgba(255, 255, 255, 0.78);
-  --lg-specular: inset 0 1px 0 rgba(255, 255, 255, 0.90), inset 0 -1px 0 rgba(15, 23, 42, 0.08);
+  --lg-surface-bg: linear-gradient(160deg, rgba(248, 251, 255, 0.54), rgba(232, 240, 250, 0.48));
+  --lg-surface-deep-bg: linear-gradient(160deg, rgba(250, 252, 255, 0.62), rgba(236, 242, 252, 0.56));
+  --lg-tile-bg: rgba(15, 23, 42, 0.06);
+  --lg-tile-hover: rgba(15, 23, 42, 0.11);
+  --lg-tile-border: rgba(15, 23, 42, 0.10);
+  --lg-rim-border: rgba(255, 255, 255, 0.64);
+  --lg-specular: inset 0 1px 0 rgba(255, 255, 255, 0.78), inset 0 -1px 0 rgba(15, 23, 42, 0.08);
   --lg-shadow: 0 5px 12px rgba(15, 23, 42, 0.14), 0 1px 4px rgba(15, 23, 42, 0.08);
   --lg-text-primary: rgba(15, 23, 42, 0.95);
   --lg-text-secondary: rgba(30, 41, 59, 0.78);

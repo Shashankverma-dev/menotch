@@ -517,7 +517,8 @@ class MediaSessionController extends EventEmitter {
       min: 'window_min',
       max: 'window_max',
       restore: 'window_restore',
-      close: 'window_close'
+      close: 'window_close',
+      toggle: 'window_toggle'
     };
     const cmd = cmdMap[action];
     if (!cmd || !hwnd) {
@@ -531,6 +532,9 @@ class MediaSessionController extends EventEmitter {
         reason: res.reason || (res.ok ? '' : 'action_failed'),
         fallback: null
       }));
+  }
+  toggleWindow(hwnd) {
+    if (hwnd) this.sendCommand(`window_toggle ${hwnd}`);
   }
   focusWindow(hwnd) {
     if (hwnd) this.sendCommand(`window_focus ${hwnd}`);
@@ -737,8 +741,11 @@ class MediaSessionController extends EventEmitter {
   }
 
   triggerClipboard() { this.sendCommand(`win_chord ${0x56}`); }
+  triggerClipboardAsync() { return this._sendRequest(`win_chord ${0x56}`, 2000, { target: 'clipboard' }, 'clip'); }
   triggerEmoji() { this.sendCommand(`win_chord ${0xBE}`); }
+  triggerEmojiAsync() { return this._sendRequest(`win_chord ${0xBE}`, 2000, { target: 'emoji' }, 'emoji'); }
   triggerCast() { this.sendCommand(`win_chord ${0x4B}`); }
+  triggerCastAsync() { return this._sendRequest(`win_chord ${0x4B}`, 2000, { target: 'cast' }, 'cast'); }
   triggerPowerMenu() { this.sendCommand('power_menu'); }
   triggerPowerMenuAsync() { return this._sendRequest('power_menu', 2000, { target: 'power-menu' }, 'pm'); }
   openWidgets() { this.sendCommand('open_widgets'); }

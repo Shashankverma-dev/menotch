@@ -84,6 +84,16 @@ class TaskbarWindowController {
     return (this.transitionGenByDisplay.get(this._transitionKey(displayId, role)) || 0) === gen;
   }
 
+  resetSurface(displayId, role = 'bar') {
+    const key = `${displayId}:${role || 'bar'}`;
+    this.lastZOrderByDisplay.delete(key);
+    this.transitionGenByDisplay.delete(key);
+    if (role === 'bar') {
+      this.lastZOrderByDisplay.delete(displayId);
+      this.transitionGenByDisplay.delete(displayId);
+    }
+  }
+
   resetDisplay(displayId) {
     this.lastZOrderByDisplay.delete(displayId);
     this.lastZOrderByDisplay.delete(`${displayId}:bar`);

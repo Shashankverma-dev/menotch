@@ -5891,14 +5891,14 @@ body.position-top .taskbar-container.look-macos-tahoe-dock {
 body.light-theme .taskbar-container.look-macos-tahoe-dock:not([data-mac-glass-mode="tinted"]) .tb-dock-main-cluster,
 body.light-theme .taskbar-container.look-macos-tahoe-dock:not([data-mac-glass-mode="tinted"]) .taskbar-island-tray {
   background: linear-gradient(180deg,
-      rgba(255, 255, 255, 0.78) 0%,
-      rgba(241, 245, 249, 0.66) 55%,
-      rgba(226, 232, 240, 0.74) 100%);
-  border-color: rgba(255, 255, 255, 0.90);
+      rgba(255, 255, 255, 0.52) 0%,
+      rgba(241, 245, 249, 0.44) 55%,
+      rgba(226, 232, 240, 0.48) 100%);
+  border-color: rgba(255, 255, 255, 0.66);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 1px 0 rgba(255, 255, 255, 0.76),
     inset 0 -1px 0 rgba(15, 23, 42, 0.08),
-    0 16px 36px rgba(15, 23, 42, 0.16);
+    0 14px 32px rgba(15, 23, 42, 0.16);
 }
 
 .taskbar-container.has-rdev-glass.look-macos-tahoe-dock .tb-dock-main-cluster,
@@ -6179,8 +6179,8 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock[data-mac-glass-mode=
 
 body.role-mac-dock.light-theme .taskbar-container.look-macos-tahoe-dock:not([data-mac-glass-mode="tinted"]) .tb-dock-main-cluster,
 body.role-mac-dock[data-liquid-finish="pearl"] .taskbar-container.look-macos-tahoe-dock .tb-dock-main-cluster {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.80) 0%, rgba(236, 242, 250, 0.72) 100%);
-  border-color: rgba(255, 255, 255, 0.92);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.50) 0%, rgba(232, 240, 250, 0.44) 100%);
+  border-color: rgba(255, 255, 255, 0.66);
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-dock-main-cluster > .mn-lg-mount {
