@@ -1061,6 +1061,8 @@
 
   // 4. App Strip Renderer (Pinned Apps + Running Apps)
   let currentDisplayInfo = null;
+  let lastAuthoritativeDisplayFilterKey = '';
+  let lastAuthoritativeHwndSet = null;
   let nativeFallbackActive = false;
 
   function updateNativeFallbackLayout(force = false) {
@@ -1098,8 +1100,9 @@
       return !!currentDisplayInfo.isPrimary;
     }
     const pb = currentDisplayInfo.physicalBounds;
-    if (!pb || !Number.isFinite(pb.x) || !Number.isFinite(pb.y) || !(pb.width > 0) || !(pb.height > 0)) {
-      return Boolean(currentDisplayInfo.isPrimary);
+    if (!pb || currentDisplayInfo.physicalBoundsReliable === false ||
+        !Number.isFinite(pb.x) || !Number.isFinite(pb.y) || !(pb.width > 0) || !(pb.height > 0)) {
+      return false;
     }
     const cx = wl + (ww > 0 ? ww / 2 : 0);
     const cy = wt + (wh > 0 ? wh / 2 : 0);
@@ -1406,9 +1409,37 @@
       ? ((activeSettings?.pinnedApps && Array.isArray(activeSettings.pinnedApps)) ? activeSettings.pinnedApps : DEFAULT_PINNED_APPS)
       : [];
 
-    const filteredWindows = showRunning
-      ? rawWindowsList.filter(w => isWindowOnCurrentDisplay(w) && isWindowOnCurrentDesktop(w))
-      : [];
+    let filteredWindows = [];
+    if (showRunning) {
+      const wantsPerDisplayFilter = activeSettings?.allDisplays !== false && activeSettings?.multiDisplayFilter === 'active-display';
+      const dispGeomKey = currentDisplayInfo?.bounds
+        ? `${currentDisplayInfo.id ?? ''}:${currentDisplayInfo.bounds.x},${currentDisplayInfo.bounds.y},${currentDisplayInfo.bounds.width},${currentDisplayInfo.bounds.height}@${currentDisplayInfo.scaleFactor || 1}`
+        : '';
+      const hasReliablePhys = Boolean(
+        currentDisplayInfo?.physicalBounds &&
+        currentDisplayInfo?.physicalBoundsReliable !== false &&
+        Number.isFinite(currentDisplayInfo.physicalBounds.x) &&
+        Number.isFinite(currentDisplayInfo.physicalBounds.y) &&
+        currentDisplayInfo.physicalBounds.width > 0 &&
+        currentDisplayInfo.physicalBounds.height > 0
+      );
+      if (wantsPerDisplayFilter && !hasReliablePhys) {
+        if (lastAuthoritativeHwndSet && dispGeomKey && dispGeomKey === lastAuthoritativeDisplayFilterKey) {
+          filteredWindows = rawWindowsList.filter(w => lastAuthoritativeHwndSet.has(String(w.hwnd || '')) && isWindowOnCurrentDesktop(w));
+        } else {
+          filteredWindows = [];
+        }
+      } else {
+        filteredWindows = rawWindowsList.filter(w => isWindowOnCurrentDisplay(w) && isWindowOnCurrentDesktop(w));
+        if (wantsPerDisplayFilter && hasReliablePhys && dispGeomKey) {
+          lastAuthoritativeDisplayFilterKey = dispGeomKey;
+          lastAuthoritativeHwndSet = new Set(filteredWindows.map(w => String(w.hwnd || '')).filter(Boolean));
+        } else if (!wantsPerDisplayFilter) {
+          lastAuthoritativeDisplayFilterKey = '';
+          lastAuthoritativeHwndSet = null;
+        }
+      }
+    }
     const windowGroups = groupWindows(filteredWindows);
 
     const nextSig = `${computeStripSig(pinnedList, windowGroups)}|mac:${isMacTahoeDock() ? 1 : 0}:${activeSettings?.macDockRecentAppsEnabled !== false ? 1 : 0}:${activeSettings?.macDockTrashEnabled !== false ? 1 : 0}:${macRecentApps.map(r => r.key).join(',')}`;
@@ -7565,16 +7596,34 @@
         default:
           break;
       }
+      const readyPayload = { popupId: cmd.popupId, clientReqId: cmd.clientReqId || '', kind: cmd.kind };
       if (typeof requestAnimationFrame === 'function') {
         requestAnimationFrame(() => {
           if (popupCommand?.popupId === cmd.popupId) {
-            window.taskbar?.notifyPopupContentReady?.({ popupId: cmd.popupId, kind: cmd.kind });
+            window.taskbar?.notifyPopupContentReady?.(readyPayload);
           }
         });
       } else {
-        window.taskbar?.notifyPopupContentReady?.({ popupId: cmd.popupId, kind: cmd.kind });
+        window.taskbar?.notifyPopupContentReady?.(readyPayload);
       }
     });
+
+    if (window.taskbar?.onPopupReadyPing) {
+      window.taskbar.onPopupReadyPing((ping) => {
+        if (!ping || popupCommand?.popupId !== ping.popupId) return;
+        if (ping.clientReqId && popupCommand.clientReqId && ping.clientReqId !== popupCommand.clientReqId) return;
+        const ack = { popupId: popupCommand.popupId, clientReqId: popupCommand.clientReqId || '', kind: popupCommand.kind };
+        if (typeof requestAnimationFrame === 'function') {
+          requestAnimationFrame(() => {
+            if (popupCommand?.popupId === ack.popupId) {
+              window.taskbar?.notifyPopupContentReady?.(ack);
+            }
+          });
+        } else {
+          window.taskbar?.notifyPopupContentReady?.(ack);
+        }
+      });
+    }
   }
 
   if (!IS_POPUP_ROLE) {
@@ -7887,6 +7936,14 @@
   }
   if (window.taskbar?.onNativeAcrylicState) {
     window.taskbar.onNativeAcrylicState((info) => {
+      if (IS_POPUP_ROLE && info?.role === 'popup') {
+        if (info?.popupId != null && popupCommand?.popupId != null && info.popupId !== popupCommand.popupId) {
+          return;
+        }
+        if (info?.clientReqId && popupCommand?.clientReqId && info.clientReqId !== popupCommand.clientReqId) {
+          return;
+        }
+      }
       if (document.body) {
         const isMacDualQs = Boolean(document.body.classList.contains('mac-desktop-enabled') && document.body.dataset.popupKind === 'quick-settings');
         document.body.dataset.nativeAcrylic = (info?.active && !isMacDualQs) ? 'on' : 'off';

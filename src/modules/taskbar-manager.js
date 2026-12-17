@@ -195,6 +195,9 @@ class TaskbarManager {
     this._lastShellRecreateAt = 0;
     this._fallbackBlockedTopoGen = -1;
     this._cancelledPopupClientReqs = new Map();
+    this._topologyPhysicalBoundsCache = new Map();
+    this._pendingPopupRendererReadyResolvers = new Map();
+    this._baselineRecoveryTimer = null;
     this.lifecycleHistory = [];
     this.windowController = new TaskbarWindowController();
   }
@@ -945,11 +948,14 @@ class TaskbarManager {
     if (this.displayEventsBound) return;
     this.displayEventsBound = true;
 
+    const getDisplayTopoKey = (d) => {
+      if (!d?.bounds) return '';
+      return `${d.id}:${d.bounds.x},${d.bounds.y},${d.bounds.width},${d.bounds.height}@${d.scaleFactor || 1}/${d.rotation || 0}`;
+    };
+    this._getDisplayTopoKey = getDisplayTopoKey;
     const getTopologySig = () => {
       const pId = screen.getPrimaryDisplay()?.id ?? '';
-      return `${pId}|` + screen.getAllDisplays()
-        .map(d => `${d.id}:${d.bounds.x},${d.bounds.y},${d.bounds.width},${d.bounds.height}@${d.scaleFactor || 1}/${d.rotation || 0}`).sort()
-        .join(';');
+      return `${pId}|` + screen.getAllDisplays().map(getDisplayTopoKey).sort().join(';');
     };
     this._lastDisplayTopologySig = getTopologySig();
 
@@ -987,6 +993,12 @@ class TaskbarManager {
           this.closePopup(id, { silentConceal: true, force: true });
         }
         this.workAreaStatusByDisplay.clear();
+        if (this._topologyPhysicalBoundsCache) {
+          const liveTopoKeys = new Set(screen.getAllDisplays().map(d => this._getDisplayTopoKey?.(d)).filter(Boolean));
+          for (const k of this._topologyPhysicalBoundsCache.keys()) {
+            if (!liveTopoKeys.has(k)) this._topologyPhysicalBoundsCache.delete(k);
+          }
+        }
         if (recreate || topoChanged) {
           this.createWindows();
         }
@@ -1027,6 +1039,12 @@ class TaskbarManager {
       console.log('[TaskbarManager] Display removed:', oldDisplay?.id);
       ++this.topologyGen;
       if (oldDisplay) {
+        if (this._topologyPhysicalBoundsCache) {
+          const prefix = `${oldDisplay.id}:`;
+          for (const k of this._topologyPhysicalBoundsCache.keys()) {
+            if (String(k).startsWith(prefix)) this._topologyPhysicalBoundsCache.delete(k);
+          }
+        }
         const pWin = this.popupWindows.get(oldDisplay.id);
         if (pWin && !pWin.isDestroyed()) pWin.destroy();
         this.popupWindows.delete(oldDisplay.id);
@@ -1640,6 +1658,24 @@ class TaskbarManager {
     }
   }
 
+  _scheduleBaselineRecovery() {
+    if (this._baselineRecoveryTimer || typeof this.mediaController?.requestWorkAreaBaselineAsync !== 'function') return;
+    const topoAtSchedule = this.topologyGen;
+    this._baselineRecoveryTimer = setTimeout(() => {
+      this._baselineRecoveryTimer = null;
+      if (topoAtSchedule !== this.topologyGen || !this.settings?.customTaskbar?.enabled) return;
+      this.mediaController.requestWorkAreaBaselineAsync().then((res) => {
+        if (topoAtSchedule !== this.topologyGen) return;
+        if (res && (res.monitors || res.data?.monitors)) {
+          this.workAreaBaseline = res.data || res;
+          this.updateBounds();
+          this.broadcastDisplayInfo();
+        }
+      }).catch(() => { });
+    }, 220);
+    if (typeof this._baselineRecoveryTimer.unref === 'function') this._baselineRecoveryTimer.unref();
+  }
+
   sendDisplayInfo(win, display, primaryId) {
     if (!win || win.isDestroyed() || !win.webContents || win.webContents.isDestroyed() || !display) return;
     let physicalBounds = this._resolveMonitorPhysicalBounds(display, win);
@@ -1653,13 +1689,24 @@ class TaskbarManager {
     if (Array.isArray(mon) && mon.length === 4 && mon.every(Number.isFinite) && mon[2] > mon[0] && mon[3] > mon[1]) {
       physicalBounds = { x: mon[0], y: mon[1], width: mon[2] - mon[0], height: mon[3] - mon[1] };
     }
+    const physicalBoundsReliable = Boolean(
+      physicalBounds &&
+      Number.isFinite(physicalBounds.x) &&
+      Number.isFinite(physicalBounds.y) &&
+      physicalBounds.width > 100 &&
+      physicalBounds.height > 100
+    );
+    if (!physicalBoundsReliable) {
+      this._scheduleBaselineRecovery();
+    }
     try {
       win.webContents.send('taskbar:display-info', {
         id: display.id,
         isPrimary: display.id === primaryId,
         bounds: display.bounds,
         workArea: display.workArea || display.bounds,
-        physicalBounds: physicalBounds || null,
+        physicalBounds: physicalBoundsReliable ? physicalBounds : null,
+        physicalBoundsReliable,
         scaleFactor: sf,
         nativeFallback: Boolean(this._nativeTaskbarFallback),
         nativeFallbackReason: this._nativeFallbackReason || '',
@@ -1888,6 +1935,20 @@ class TaskbarManager {
       clearTimeout(this._pendingNativeHideTimer);
       this._pendingNativeHideTimer = null;
     }
+    if (this._baselineRecoveryTimer) {
+      clearTimeout(this._baselineRecoveryTimer);
+      this._baselineRecoveryTimer = null;
+    }
+    if (this._pendingPopupContentResolvers) {
+      for (const oldPid of Array.from(this._pendingPopupContentResolvers.keys())) {
+        this._settlePopupContentWaiter(oldPid, 'cancelled', { reason: 'destroy' });
+      }
+    }
+    if (this._pendingPopupRendererReadyResolvers) {
+      for (const dId of Array.from(this._pendingPopupRendererReadyResolvers.keys())) {
+        this._settlePopupRendererReadyWaiter(dId, false, 'destroy');
+      }
+    }
     if (this._postAppBarVerifyTimer) {
       clearTimeout(this._postAppBarVerifyTimer);
       this._postAppBarVerifyTimer = null;
@@ -1977,6 +2038,20 @@ class TaskbarManager {
     if (this._pendingNativeHideTimer) {
       clearTimeout(this._pendingNativeHideTimer);
       this._pendingNativeHideTimer = null;
+    }
+    if (this._baselineRecoveryTimer) {
+      clearTimeout(this._baselineRecoveryTimer);
+      this._baselineRecoveryTimer = null;
+    }
+    if (this._pendingPopupContentResolvers) {
+      for (const oldPid of Array.from(this._pendingPopupContentResolvers.keys())) {
+        this._settlePopupContentWaiter(oldPid, 'cancelled', { reason: 'destroy' });
+      }
+    }
+    if (this._pendingPopupRendererReadyResolvers) {
+      for (const dId of Array.from(this._pendingPopupRendererReadyResolvers.keys())) {
+        this._settlePopupRendererReadyWaiter(dId, false, 'destroy');
+      }
     }
     if (this._postAppBarVerifyTimer) {
       clearTimeout(this._postAppBarVerifyTimer);
@@ -2220,7 +2295,6 @@ class TaskbarManager {
 
     pWin.webContents.on('did-finish-load', () => {
       if (pWin.isDestroyed()) return;
-      this.popupReadyDisplays.add(dId);
       const livePrimary = screen.getPrimaryDisplay();
       const liveDisplay = screen.getAllDisplays().find(d => d.id === dId) || display;
       this.sendDisplayInfo(pWin, liveDisplay, livePrimary.id);
@@ -2242,10 +2316,16 @@ class TaskbarManager {
           reason: this._nativeFallbackReason || 'Native taskbar fallback active'
         });
       }
-      this.applyDisplayGlass(dId);
+      this.applyPopupGlass(dId);
       if (!this.openPopupDisplays.has(dId) && !pWin.isVisible()) {
         try { pWin.webContents.setBackgroundThrottling(true); } catch { }
       }
+    });
+
+    pWin.webContents.on('render-process-gone', () => {
+      this._settlePopupRendererReadyWaiter(dId, false, 'render_process_gone');
+      const activePid = this.displayMap.get(dId)?.popupAnchorReq?.popupId;
+      if (activePid) this._settlePopupContentWaiter(activePid, 'failed', { reason: 'render_process_gone' });
     });
 
     pWin.on('blur', () => {
@@ -2255,10 +2335,13 @@ class TaskbarManager {
     });
 
     pWin.on('closed', () => {
+      this._settlePopupRendererReadyWaiter(dId, false, 'window_closed');
       if (this.popupWindows.get(dId) === pWin) {
         this.popupWindows.delete(dId);
         this.popupReadyDisplays.delete(dId);
         const st = this.displayMap.get(dId);
+        const activePid = st?.popupAnchorReq?.popupId;
+        if (activePid) this._settlePopupContentWaiter(activePid, 'failed', { reason: 'window_closed' });
         if (st) {
           st.popupWindow = null;
           st.popupOpen = false;
@@ -2881,6 +2964,85 @@ class TaskbarManager {
     this.mediaController.clipWindowRegionAsync(hwnd, clipW, clipH, Math.round(12 * sf)).catch(() => { });
   }
 
+  async applyPopupGlass(displayId, expectedPopupId = null, expectedClientReqId = '') {
+    if (!this.mediaController || !this.glassBackend) {
+      return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', hwnd: '', popupId: expectedPopupId };
+    }
+    const pWin = this.popupWindows.get(displayId);
+    const pHwnd = this.getHwndString(pWin);
+    const st = this.displayMap.get(displayId);
+    const activePopupId = st?.popupAnchorReq?.popupId ?? null;
+    const activeClientReqId = String(st?.popupAnchorReq?.clientReqId || '');
+    const isCurrent = () => {
+      if (!pWin || pWin.isDestroyed() || this.popupWindows.get(displayId) !== pWin) return false;
+      const curSt = this.displayMap.get(displayId);
+      if (!curSt || curSt.popupPhase === 'CLOSING' || curSt.popupPhase === 'CLOSED') return false;
+      if (expectedPopupId != null && curSt.popupAnchorReq?.popupId !== expectedPopupId) return false;
+      if (expectedClientReqId && curSt.popupAnchorReq?.clientReqId !== expectedClientReqId) return false;
+      return true;
+    };
+    if (!pWin || pWin.isDestroyed() || !pHwnd || !isCurrent()) {
+      return {
+        active: false,
+        state: 'CANCELLED',
+        backend: 'css-fallback',
+        hwnd: pHwnd,
+        popupId: expectedPopupId ?? activePopupId,
+        clientReqId: expectedClientReqId || activeClientReqId,
+        cancelled: true
+      };
+    }
+
+    const tbCfg = this.settings.customTaskbar || {};
+    const display = screen.getAllDisplays().find(d => d.id === displayId);
+    const pKind = String(st?.popupKind || '');
+    const pSpec = POPUP_SPECS[pKind] || { requiresAcrylic: true };
+    const isMacTahoe = this.isMacTahoeDesktop(tbCfg) && tbCfg.enabled;
+    const isMacDualQuickSettings = Boolean(isMacTahoe && pKind === 'quick-settings');
+    const roleForPopup = (!isMacTahoe || pSpec.requiresAcrylic === false || isMacDualQuickSettings) ? 'off' : 'popup';
+    const baseTone = this.cachedBackdropTone || { tone: 'dark', luma: 0.25 };
+    const pTone = display ? this.resolveBackdropToneForDisplay(pWin, display, baseTone) : baseTone;
+
+    const popupRes = await this.glassBackend.applyWindowBackdrop(pWin, pHwnd, roleForPopup, tbCfg, pTone, {
+      popupId: expectedPopupId ?? activePopupId,
+      clientReqId: expectedClientReqId || activeClientReqId,
+      surfaceRole: 'popup',
+      isCurrent
+    });
+    if (popupRes?.cancelled || !isCurrent()) {
+      return {
+        active: false,
+        state: 'CANCELLED',
+        backend: popupRes?.backend || 'css-fallback',
+        hwnd: pHwnd,
+        popupId: expectedPopupId ?? activePopupId,
+        clientReqId: expectedClientReqId || activeClientReqId,
+        cancelled: true
+      };
+    }
+    try { pWin.setHasShadow(false); } catch { }
+    if (isMacTahoe && typeof this.mediaController?.clipWindowRegionAsync === 'function') {
+      if (popupRes?.active && display) {
+        const pb = pWin.getBounds();
+        const sf = Number(display.scaleFactor || 1);
+        const physPop = this.dipToPhysForDisplay(display, pWin, pb);
+        const pw = physPop ? physPop.width : Math.round(pb.width * sf);
+        const ph = physPop ? physPop.height : Math.round(pb.height * sf);
+        const rad = Math.max(0, Number(pSpec.cornerRadius || 12));
+        this._clippedWindows?.add(pHwnd);
+        this.mediaController.clipWindowRegionAsync(pHwnd, pw, ph, Math.round(rad * sf)).catch(() => { });
+      } else if (this._clippedWindows?.delete(pHwnd)) {
+        this.mediaController.clipWindowRegionAsync(pHwnd, 0, 0, 0).catch(() => { });
+      }
+    }
+    return {
+      ...popupRes,
+      hwnd: pHwnd,
+      popupId: expectedPopupId ?? activePopupId,
+      clientReqId: expectedClientReqId || activeClientReqId
+    };
+  }
+
   async applyDisplayGlass(displayId) {
     if (!this.mediaController) return { active: false };
     const win = this.windows.get(displayId);
@@ -2912,33 +3074,8 @@ class TaskbarManager {
           this.mediaController.clipWindowRegionAsync(hwnd, 0, 0, 0).catch(() => { });
         }
       }
-      const pWin = this.popupWindows.get(displayId);
-      if (pWin && !pWin.isDestroyed()) {
-        const pHwnd = this.getHwndString(pWin);
-        const st = this.displayMap.get(displayId);
-        const pKind = String(st?.popupKind || '');
-        const pSpec = POPUP_SPECS[pKind] || { requiresAcrylic: true };
-        const isMacDualQuickSettings = Boolean(this.isMacTahoeDesktop(tbCfg) && pKind === 'quick-settings');
-        const roleForPopup = (pSpec.requiresAcrylic === false || isMacDualQuickSettings) ? 'off' : 'popup';
-        if (pHwnd) {
-          const pTone = display ? this.resolveBackdropToneForDisplay(pWin, display, this.cachedBackdropTone || resolvedTone) : resolvedTone;
-          popupRes = await this.glassBackend.applyWindowBackdrop(pWin, pHwnd, roleForPopup, tbCfg, pTone);
-          try { pWin.setHasShadow(false); } catch { }
-          if (typeof this.mediaController?.clipWindowRegionAsync === 'function') {
-            if (popupRes?.active && display) {
-              const pb = pWin.getBounds();
-              const sf = Number(display.scaleFactor || 1);
-              const physPop = this.dipToPhysForDisplay(display, pWin, pb);
-              const pw = physPop ? physPop.width : Math.round(pb.width * sf);
-              const ph = physPop ? physPop.height : Math.round(pb.height * sf);
-              const rad = Math.max(0, Number(pSpec.cornerRadius || 12));
-              this._clippedWindows?.add(pHwnd);
-              this.mediaController.clipWindowRegionAsync(pHwnd, pw, ph, Math.round(rad * sf)).catch(() => { });
-            } else if (this._clippedWindows?.delete(pHwnd)) {
-              this.mediaController.clipWindowRegionAsync(pHwnd, 0, 0, 0).catch(() => { });
-            }
-          }
-        }
+      if (this.popupWindows.has(displayId)) {
+        popupRes = await this.applyPopupGlass(displayId);
       }
       return { bar: barRes, popup: popupRes, active: Boolean(barRes?.active || popupRes?.active) };
     }
@@ -2946,11 +3083,8 @@ class TaskbarManager {
     if (this.glassBackend && hwnd) {
       await this.glassBackend.applyWindowBackdrop(win, hwnd, 'off', tbCfg, resolvedTone);
     }
-    const pWin = this.popupWindows.get(displayId);
-    if (this.glassBackend && pWin && !pWin.isDestroyed()) {
-      const pHwnd = this.getHwndString(pWin);
-      if (pHwnd) await this.glassBackend.applyWindowBackdrop(pWin, pHwnd, 'off', tbCfg, resolvedTone);
-      try { pWin.setHasShadow(false); } catch { }
+    if (this.glassBackend && this.popupWindows.has(displayId)) {
+      await this.applyPopupGlass(displayId);
     }
 
     if (typeof this.mediaController.setWindowGlass !== 'function') return;
@@ -3011,18 +3145,68 @@ class TaskbarManager {
     this.mediaController.setWindowGlass(hwnd, true, scaledRects, radiusPx, false, colHex);
   }
 
-  _waitPopupContentReady(popupId, timeoutMs = 110) {
-    if (!this._pendingPopupContentResolvers) this._pendingPopupContentResolvers = new Map();
+  _settlePopupRendererReadyWaiter(displayId, ready = true, reason = '') {
+    const entry = this._pendingPopupRendererReadyResolvers?.get(displayId);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    this._pendingPopupRendererReadyResolvers.delete(displayId);
+    entry.resolve({ ready: Boolean(ready), reason });
+  }
+
+  _waitPopupRendererReady(displayId, pWin, timeoutMs = 450) {
+    if (this.popupReadyDisplays.has(displayId)) {
+      return Promise.resolve({ ready: true, reason: 'already_ready' });
+    }
+    if (!pWin || pWin.isDestroyed()) {
+      return Promise.resolve({ ready: false, reason: 'window_destroyed' });
+    }
+    this._settlePopupRendererReadyWaiter(displayId, false, 'superseded');
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
-        this._pendingPopupContentResolvers.delete(popupId);
-        resolve({ ready: true, timedOut: true });
+        this._pendingPopupRendererReadyResolvers.delete(displayId);
+        resolve({ ready: this.popupReadyDisplays.has(displayId), reason: 'renderer_ready_timeout' });
       }, timeoutMs);
       if (typeof timer.unref === 'function') timer.unref();
-      this._pendingPopupContentResolvers.set(popupId, () => {
-        clearTimeout(timer);
-        this._pendingPopupContentResolvers.delete(popupId);
-        resolve({ ready: true, timedOut: false });
+      this._pendingPopupRendererReadyResolvers.set(displayId, { timer, resolve });
+    });
+  }
+
+  _settlePopupContentWaiter(popupId, status = 'cancelled', extra = {}) {
+    if (!popupId || !this._pendingPopupContentResolvers) return false;
+    const entry = this._pendingPopupContentResolvers.get(popupId);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    this._pendingPopupContentResolvers.delete(popupId);
+    entry.resolve({
+      status,
+      ready: status === 'confirmed',
+      timedOut: status === 'timed_out',
+      cancelled: status === 'cancelled',
+      failed: status === 'failed',
+      ...extra
+    });
+    return true;
+  }
+
+  _waitPopupContentReady(popupId, timeoutMs = 150, opts = {}) {
+    if (!this._pendingPopupContentResolvers) this._pendingPopupContentResolvers = new Map();
+    if (this._pendingPopupContentResolvers.has(popupId)) {
+      this._settlePopupContentWaiter(popupId, 'cancelled', { reason: 'replaced_waiter' });
+    }
+    const pWin = opts?.win;
+    if (pWin && (pWin.isDestroyed() || pWin.webContents?.isDestroyed())) {
+      return Promise.resolve({ status: 'failed', ready: false, timedOut: false, cancelled: false, failed: true, reason: 'window_destroyed' });
+    }
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this._settlePopupContentWaiter(popupId, 'timed_out', { reason: 'content_ready_timeout' });
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      this._pendingPopupContentResolvers.set(popupId, {
+        timer,
+        resolve,
+        displayId: opts?.displayId ?? null,
+        clientReqId: String(opts?.clientReqId || '')
       });
     });
   }
@@ -3072,7 +3256,19 @@ class TaskbarManager {
       }
     }
 
+    // Cancel any older pending content/material waiters belonging to previous popups on this display
+    if (this._pendingPopupContentResolvers) {
+      for (const [oldPid, entry] of Array.from(this._pendingPopupContentResolvers.entries())) {
+        if (entry?.displayId === displayId && oldPid !== popupId) {
+          this._settlePopupContentWaiter(oldPid, 'cancelled', { reason: 'superseded_by_new_popup' });
+        }
+      }
+    }
     const st = this._ensureDisplayState(display, screen.getPrimaryDisplay().id);
+    const prevHwnd = this.getHwndString(pWin);
+    if (prevHwnd && st?.popupAnchorReq?.popupId && st.popupAnchorReq.popupId !== popupId) {
+      this.glassBackend?.cancelPendingForHwnd?.(prevHwnd, st.popupAnchorReq.popupId);
+    }
     const anchorBounds = anchorWin.getBounds();
     if (!popupFromMacDock) st.barBounds = anchorBounds;
     const nextPopBounds = this.windowController.computePopupBounds(display, anchorBounds, {
@@ -3134,6 +3330,16 @@ class TaskbarManager {
       if (!isPopupStillValid()) {
         return;
       }
+      if (!this.popupReadyDisplays.has(displayId)) {
+        const rr = await this._waitPopupRendererReady(displayId, pWin, 450);
+        if (!rr?.ready || !isPopupStillValid()) {
+          st.popupPhase = isPopupStillValid() ? 'FAILED' : st.popupPhase;
+          if (st.popupAnchorReq?.popupId === popupId) {
+            this.closePopup(displayId, { silentConceal: true, expectedPopupId: popupId, expectedClientReqId: clientReqId, callerSurface: targetSurface });
+          }
+          return;
+        }
+      }
       if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
         if (this.cachedBackdropTone) {
           pWin.webContents.send('taskbar:backdrop-tone-updated', this.resolveBackdropToneForDisplay(pWin, display, this.cachedBackdropTone));
@@ -3148,23 +3354,62 @@ class TaskbarManager {
         });
       }
 
-      // 2. Wait for CONTENT_READY + MATERIAL_READY before showing window (eliminates blank/unclipped flashes)
+      // 2. Wait for confirmed CONTENT_READY + popup-scoped MATERIAL_READY before showing native window
       const needsNativeAcrylic = Boolean(process.env.MENOTCH_NATIVE_ACRYLIC === '1' && spec.requiresAcrylic !== false && !(this.isMacTahoeDesktop(tbCfg) && reqKind === 'quick-settings'));
+      const pHwnd = this.getHwndString(pWin);
       if (!needsNativeAcrylic && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
-        pWin.webContents.send('taskbar:native-acrylic-state', { active: false, reason: 'optical_glass_ready' });
+        pWin.webContents.send('taskbar:native-acrylic-state', {
+          active: false,
+          role: 'popup',
+          reason: 'optical_glass_ready',
+          hwnd: pHwnd,
+          popupId,
+          clientReqId
+        });
       }
       const matTimeoutMs = 95;
-      const [contentAck, matAck] = await Promise.all([
-        this._waitPopupContentReady(popupId, 110),
-        Promise.race([
-          this.applyDisplayGlass(displayId),
-          new Promise((r) => setTimeout(() => r({ timedOut: true }), matTimeoutMs))
-        ])
+      const matRacePromise = Promise.race([
+        this.applyPopupGlass(displayId, popupId, clientReqId),
+        new Promise((r) => setTimeout(() => r({
+          timedOut: true,
+          active: false,
+          hwnd: pHwnd,
+          popupId,
+          clientReqId
+        }), matTimeoutMs))
       ]);
-      if (!isPopupStillValid()) {
+      const [initialContentAck, matAck] = await Promise.all([
+        this._waitPopupContentReady(popupId, 160, { win: pWin, displayId, clientReqId }),
+        matRacePromise
+      ]);
+      let contentAck = initialContentAck;
+      if (contentAck?.status === 'timed_out' && isPopupStillValid() && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
+        try {
+          pWin.webContents.send('taskbar:popup-ready-ping', { popupId, clientReqId });
+        } catch { }
+        contentAck = await this._waitPopupContentReady(popupId, 120, { win: pWin, displayId, clientReqId });
+      }
+      if (!isPopupStillValid() || contentAck?.status !== 'confirmed' || matAck?.cancelled) {
+        if (st.popupAnchorReq?.popupId === popupId && st.popupPhase !== 'CLOSING' && st.popupPhase !== 'CLOSED') {
+          st.popupPhase = contentAck?.status === 'cancelled' || matAck?.cancelled ? 'CLOSED' : 'FAILED';
+          this.closePopup(displayId, {
+            silentConceal: true,
+            expectedPopupId: popupId,
+            expectedClientReqId: clientReqId,
+            callerSurface: targetSurface
+          });
+        }
         return;
       }
-      st.popupPhase = (matAck && matAck.active) || !needsNativeAcrylic ? 'MATERIAL_READY' : 'CONTENT_READY';
+      const matConfirmedForPopup = Boolean(
+        matAck &&
+        matAck.hwnd === pHwnd &&
+        matAck.popupId === popupId &&
+        !matAck.timedOut &&
+        !matAck.cancelled &&
+        (matAck.active || !needsNativeAcrylic)
+      );
+      st.popupPhase = matConfirmedForPopup ? 'MATERIAL_READY' : 'CONTENT_READY';
       // The renderer may have measured the content during the material wait.
       // Keep its latest size for this popup ID when revealing the native window.
       this.windowController.commitPopupBounds(displayId, pWin, st.popupBounds, display, 'openPopup:reveal', 'TaskbarManager');
@@ -3203,17 +3448,9 @@ class TaskbarManager {
       }
     };
 
-    if (this.popupReadyDisplays.has(displayId) || !pWin.webContents.isLoadingMainFrame()) {
-      revealSequence().catch((err) => {
-        console.error('[TaskbarManager] revealSequence error:', err?.stack || err);
-      });
-    } else {
-      pWin.webContents.once('did-finish-load', () => {
-        revealSequence().catch((err) => {
-          console.error('[TaskbarManager] revealSequence(did-finish-load) error:', err?.stack || err);
-        });
-      });
-    }
+    revealSequence().catch((err) => {
+      console.error('[TaskbarManager] revealSequence error:', err?.stack || err);
+    });
     return { ok: true, bounds: nextPopBounds, popupId, clientReqId };
   }
 
@@ -3295,6 +3532,13 @@ class TaskbarManager {
       this.macDockOpenPopupDisplays.delete(displayId);
     } else {
       this.openPopupDisplays.delete(displayId);
+    }
+    if (activePopupId) {
+      this._settlePopupContentWaiter(activePopupId, 'cancelled', { reason: 'popup_closed' });
+    }
+    const closingHwnd = this.getHwndString(pWin);
+    if (closingHwnd) {
+      this.glassBackend?.cancelPendingForHwnd?.(closingHwnd, activePopupId);
     }
     if (st) {
       st.popupPhase = 'CLOSING';
@@ -3930,16 +4174,24 @@ class TaskbarManager {
   _resolveMonitorPhysicalBounds(display, win = null) {
     if (!display?.bounds) return null;
     const sf = Number(display.scaleFactor || 1);
+    const topoKey = `${display.id}:${display.bounds.x},${display.bounds.y},${display.bounds.width},${display.bounds.height}@${sf}/${display.rotation || 0}`;
+    const cacheResolved = (rect) => {
+      if (rect && Number.isFinite(rect.x) && Number.isFinite(rect.y) && rect.width > 100 && rect.height > 100) {
+        this._topologyPhysicalBoundsCache ||= new Map();
+        this._topologyPhysicalBoundsCache.set(topoKey, { ...rect });
+      }
+      return rect;
+    };
     const liveMon = this.workAreaStatusByDisplay.get(display.id)?.monitor;
     if (Array.isArray(liveMon) && liveMon.length === 4 && liveMon.every(Number.isFinite) &&
         (liveMon[2] - liveMon[0]) > 100 && (liveMon[3] - liveMon[1]) > 100) {
-      return {
+      return cacheResolved({
         x: Math.round(liveMon[0]),
         y: Math.round(liveMon[1]),
         width: Math.round(liveMon[2] - liveMon[0]),
         height: Math.round(liveMon[3] - liveMon[1]),
         source: 'win32-workarea'
-      };
+      });
     }
     const fullPhys = this._physicalMonitorBounds(display);
     const baselineMon = this._findBaselineMonitor(display, fullPhys);
@@ -3947,36 +4199,41 @@ class TaskbarManager {
         baselineMon.mon.every(Number.isFinite) &&
         (baselineMon.mon[2] - baselineMon.mon[0]) > 100 && (baselineMon.mon[3] - baselineMon.mon[1]) > 100) {
       const [mL, mT, mR, mB] = baselineMon.mon;
-      return {
+      return cacheResolved({
         x: Math.round(mL),
         y: Math.round(mT),
         width: Math.round(mR - mL),
         height: Math.round(mB - mT),
         source: 'win32-baseline'
-      };
+      });
     }
     if (fullPhys && fullPhys.width > 100 && fullPhys.height > 100 &&
         Number.isFinite(fullPhys.x) && Number.isFinite(fullPhys.y)) {
-      return { ...fullPhys, source: 'electron-point' };
+      return cacheResolved({ ...fullPhys, source: 'electron-point' });
     }
     try {
       if (typeof screen.dipToScreenRect === 'function') {
         const rectPhys = screen.dipToScreenRect(win && !win.isDestroyed() ? win : null, display.bounds);
         if (rectPhys && rectPhys.width > 100 && rectPhys.height > 100 &&
             Number.isFinite(rectPhys.x) && Number.isFinite(rectPhys.y)) {
-          return { ...rectPhys, source: 'electron-rect' };
+          return cacheResolved({ ...rectPhys, source: 'electron-rect' });
         }
       }
     } catch { }
+    const cachedTopo = this._topologyPhysicalBoundsCache?.get(topoKey);
+    if (cachedTopo && Number.isFinite(cachedTopo.x) && Number.isFinite(cachedTopo.y) &&
+        cachedTopo.width > 100 && cachedTopo.height > 100) {
+      return { ...cachedTopo, source: `${cachedTopo.source || 'topology'}:cached` };
+    }
     const primary = screen.getPrimaryDisplay();
     if (primary && display.id === primary.id) {
-      return {
+      return cacheResolved({
         x: 0,
         y: 0,
         width: Math.max(1, Math.round(display.bounds.width * sf)),
         height: Math.max(1, Math.round(display.bounds.height * sf)),
         source: 'primary-origin'
-      };
+      });
     }
     return null;
   }
@@ -5557,7 +5814,11 @@ Add-Type -TypeDefinition $c -Language CSharp
             });
           }
         }
-        mc.getRunningWindows?.();
+        // media-session.ps1 already executes GetRunningWindows after each window_* command;
+        // only trigger an extra enum pass if confirmation failed or window is asynchronously closing.
+        if (!result?.ok || action === 'close') {
+          mc.getRunningWindows?.();
+        }
         return result;
       }
       return this.actionResult(false, { hwnd: String(hwnd), action }, 'window_action_unsupported');
@@ -5754,6 +6015,7 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (dId !== null) {
         if (this.popupWindows.get(dId) === win) {
           this.popupReadyDisplays.add(dId);
+          this._settlePopupRendererReadyWaiter(dId, true, 'ipc:renderer-ready');
           return;
         }
         if (this.cachedActivityState) {
@@ -6897,11 +7159,16 @@ Add-Type -TypeDefinition $c -Language CSharp
         barWin.webContents.send('taskbar:mac-activity-popup-hover', { hovered });
       }
     });
-    ipcMain.on('taskbar:popup-content-ready', (_event, payload = {}) => {
+    ipcMain.on('taskbar:popup-content-ready', (event, payload = {}) => {
       const pid = payload?.popupId;
       if (!pid || !this._pendingPopupContentResolvers) return;
-      const fn = this._pendingPopupContentResolvers.get(pid);
-      if (typeof fn === 'function') fn();
+      const win = BrowserWindow.fromWebContents(event.sender);
+      const dId = this.getDisplayIdForWindow(win);
+      if (dId === null || this.popupWindows.get(dId) !== win) return;
+      const activeReq = this.displayMap.get(dId)?.popupAnchorReq;
+      if (!activeReq || activeReq.popupId !== pid) return;
+      if (payload?.clientReqId && activeReq.clientReqId && payload.clientReqId !== activeReq.clientReqId) return;
+      this._settlePopupContentWaiter(pid, 'confirmed', { kind: payload?.kind || '' });
     });
     ipcMain.handle('taskbar:clear-notifications', () => {
       if (!this.mediaController?.clearAllNotifications) {

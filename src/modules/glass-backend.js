@@ -155,10 +155,48 @@ class GlassBackend {
     }
   }
 
-  async applyWindowBackdrop(win, hwnd, role, tbCfg = {}, backdropTone = null) {
+  cancelPendingForHwnd(hwnd, expectedPopupId = null) {
+    if (!hwnd) return;
+    const rec = this.hwndState.get(hwnd);
+    if (!rec) return;
+    if (rec.pendingDesiredMaterial) {
+      const pendingPid = rec.pendingDesiredMaterial.meta?.popupId ?? null;
+      if (expectedPopupId == null || pendingPid === expectedPopupId) {
+        rec.pendingDesiredMaterial = null;
+      }
+    }
+    if (expectedPopupId != null && rec.activePopupId === expectedPopupId) {
+      rec.cancelledPopupId = expectedPopupId;
+    }
+  }
+
+  async applyWindowBackdrop(win, hwnd, role, tbCfg = {}, backdropTone = null, meta = null) {
+    const scope = (meta && typeof meta === 'object') ? meta : null;
+    const scopePopupId = scope?.popupId ?? null;
+    const scopeClientReqId = String(scope?.clientReqId || '');
     if (!hwnd || !this.mediaController || typeof this.mediaController.setNativeAcrylicAsync !== 'function') {
-      this._notifyRenderer(win, { active: false, state: 'FALLBACK_ACTIVE', role, backend: 'css-fallback', reason: 'helper_missing' });
-      return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: false, nativeError: 'helper_missing' };
+      if (!scope?.isCurrent || scope.isCurrent()) {
+        this._notifyRenderer(win, {
+          active: false,
+          state: 'FALLBACK_ACTIVE',
+          role,
+          backend: 'css-fallback',
+          reason: 'helper_missing',
+          hwnd,
+          popupId: scopePopupId,
+          clientReqId: scopeClientReqId
+        });
+      }
+      return {
+        active: false,
+        state: 'FALLBACK_ACTIVE',
+        backend: 'css-fallback',
+        success: false,
+        nativeError: 'helper_missing',
+        hwnd,
+        popupId: scopePopupId,
+        clientReqId: scopeClientReqId
+      };
     }
 
     const rec = this._getOrCreateState(hwnd);
@@ -181,19 +219,47 @@ class GlassBackend {
         cornerPref: cp,
         abgrHex: hex,
         generation: rec.generation,
+        hwnd,
+        popupId: scopePopupId,
+        clientReqId: scopeClientReqId,
         cached: true
       };
     }
 
     if (rec.inFlightPromise) {
-      if (rec.requestedSignature === desiredSig) {
+      if (rec.requestedSignature === desiredSig && rec.activePopupId === scopePopupId) {
         return rec.inFlightPromise;
       }
-      rec.pendingDesiredMaterial = { win, hwnd, role, tbCfg, backdropTone };
+      rec.pendingDesiredMaterial = { win, hwnd, role, tbCfg, backdropTone, meta: scope };
       return rec.inFlightPromise;
     }
 
-    const executeOne = async (targetWin, targetHwnd, targetRole, targetCfg, targetTone) => {
+    const executeOne = async (targetWin, targetHwnd, targetRole, targetCfg, targetTone, targetMeta = null) => {
+      const m = (targetMeta && typeof targetMeta === 'object') ? targetMeta : null;
+      const pid = m?.popupId ?? null;
+      const crid = String(m?.clientReqId || '');
+      const isScopeValid = () => {
+        if (!targetWin || targetWin.isDestroyed()) return false;
+        if (pid != null && rec.cancelledPopupId === pid) return false;
+        if (typeof m?.isCurrent === 'function' && !m.isCurrent()) return false;
+        return true;
+      };
+      if (!isScopeValid()) {
+        return {
+          active: false,
+          state: 'CANCELLED',
+          backend: rec.backend,
+          generation: rec.generation,
+          hwnd: targetHwnd,
+          popupId: pid,
+          clientReqId: crid,
+          cancelled: true
+        };
+      }
+      rec.activePopupId = pid;
+      if (pid != null && rec.cancelledPopupId === pid) {
+        rec.cancelledPopupId = null;
+      }
       const c = this.probeCapabilities(targetCfg);
       const enable = Boolean(process.env.MENOTCH_NATIVE_ACRYLIC === '1' && c.nativeAcrylicAvailable && targetRole === 'popup');
 
@@ -201,14 +267,41 @@ class GlassBackend {
         rec.requestedSignature = 'off';
         if (rec.sig === 'off' && rec.backend === 'css-fallback') {
           rec.state = 'FALLBACK_ACTIVE';
-          this._notifyRenderer(targetWin, { active: false, state: 'FALLBACK_ACTIVE', role: targetRole, backend: 'css-fallback', generation: rec.generation });
-          return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: true, capabilities: c };
+          this._notifyRenderer(targetWin, {
+            active: false,
+            state: 'FALLBACK_ACTIVE',
+            role: targetRole,
+            backend: 'css-fallback',
+            generation: rec.generation,
+            hwnd: targetHwnd,
+            popupId: pid,
+            clientReqId: crid
+          });
+          return {
+            active: false,
+            state: 'FALLBACK_ACTIVE',
+            backend: 'css-fallback',
+            success: true,
+            capabilities: c,
+            hwnd: targetHwnd,
+            popupId: pid,
+            clientReqId: crid
+          };
         }
         const gen = ++rec.generation;
         rec.state = 'APPLYING';
         const offRes = await this.mediaController.setNativeAcrylicAsync(targetHwnd, false, 0, '00000000', gen, 1500);
-        if (gen !== rec.generation) {
-          return { active: false, state: rec.state, stale: true, generation: gen };
+        if (gen !== rec.generation || !isScopeValid()) {
+          return {
+            active: false,
+            state: isScopeValid() ? rec.state : 'CANCELLED',
+            stale: true,
+            cancelled: !isScopeValid(),
+            generation: gen,
+            hwnd: targetHwnd,
+            popupId: pid,
+            clientReqId: crid
+          };
         }
         rec.sig = 'off';
         rec.state = 'FALLBACK_ACTIVE';
@@ -216,8 +309,26 @@ class GlassBackend {
         rec.lastError = offRes?.nativeError || '';
         rec.appliedCornerPreference = 0;
         rec.appliedMaterial = 'none';
-        this._notifyRenderer(targetWin, { active: false, state: 'FALLBACK_ACTIVE', role: targetRole, backend: 'css-fallback', generation: gen });
-        return { active: false, state: 'FALLBACK_ACTIVE', backend: 'css-fallback', success: Boolean(offRes?.success), capabilities: c };
+        this._notifyRenderer(targetWin, {
+          active: false,
+          state: 'FALLBACK_ACTIVE',
+          role: targetRole,
+          backend: 'css-fallback',
+          generation: gen,
+          hwnd: targetHwnd,
+          popupId: pid,
+          clientReqId: crid
+        });
+        return {
+          active: false,
+          state: 'FALLBACK_ACTIVE',
+          backend: 'css-fallback',
+          success: Boolean(offRes?.success),
+          capabilities: c,
+          hwnd: targetHwnd,
+          popupId: pid,
+          clientReqId: crid
+        };
       }
 
       const cornerPref = c.supportsDwmRoundCorners ? 2 : 0;
@@ -234,6 +345,9 @@ class GlassBackend {
           cornerPref,
           abgrHex,
           generation: rec.generation,
+          hwnd: targetHwnd,
+          popupId: pid,
+          clientReqId: crid,
           cached: true
         };
       }
@@ -241,8 +355,17 @@ class GlassBackend {
       const gen = ++rec.generation;
       rec.state = 'APPLYING';
       const ack = await this.mediaController.setNativeAcrylicAsync(targetHwnd, true, cornerPref, abgrHex, gen, 2000);
-      if (gen !== rec.generation) {
-        return { active: rec.backend === 'native-swca-hybrid', state: rec.state, stale: true, generation: gen };
+      if (gen !== rec.generation || !isScopeValid()) {
+        return {
+          active: false,
+          state: isScopeValid() ? rec.state : 'CANCELLED',
+          stale: true,
+          cancelled: !isScopeValid(),
+          generation: gen,
+          hwnd: targetHwnd,
+          popupId: pid,
+          clientReqId: crid
+        };
       }
 
       if (ack && ack.success) {
@@ -260,7 +383,10 @@ class GlassBackend {
           requestId: ack.requestId,
           generation: gen,
           cornerPref: ack.appliedCornerPreference,
-          abgrHex
+          abgrHex,
+          hwnd: targetHwnd,
+          popupId: pid,
+          clientReqId: crid
         });
         return {
           active: true,
@@ -270,6 +396,9 @@ class GlassBackend {
           abgrHex,
           requestId: ack.requestId,
           generation: gen,
+          hwnd: targetHwnd,
+          popupId: pid,
+          clientReqId: crid,
           success: true
         };
       }
@@ -288,25 +417,32 @@ class GlassBackend {
         role: targetRole,
         backend: 'css-fallback',
         generation: gen,
-        nativeError: rec.lastError
+        nativeError: rec.lastError,
+        hwnd: targetHwnd,
+        popupId: pid,
+        clientReqId: crid
       });
       return {
         active: false,
         state: 'FALLBACK_ACTIVE',
         backend: 'css-fallback',
         generation: gen,
+        hwnd: targetHwnd,
+        popupId: pid,
+        clientReqId: crid,
         success: false,
         nativeError: rec.lastError
       };
     };
 
     const runner = (async () => {
-      let result = await executeOne(win, hwnd, role, tbCfg, backdropTone);
+      let result = await executeOne(win, hwnd, role, tbCfg, backdropTone, scope);
       while (rec.pendingDesiredMaterial) {
         const nextReq = rec.pendingDesiredMaterial;
         rec.pendingDesiredMaterial = null;
         if (!nextReq.win || nextReq.win.isDestroyed()) break;
-        result = await executeOne(nextReq.win, nextReq.hwnd, nextReq.role, nextReq.tbCfg, nextReq.backdropTone);
+        if (typeof nextReq.meta?.isCurrent === 'function' && !nextReq.meta.isCurrent()) continue;
+        result = await executeOne(nextReq.win, nextReq.hwnd, nextReq.role, nextReq.tbCfg, nextReq.backdropTone, nextReq.meta);
       }
       return result;
     })();
