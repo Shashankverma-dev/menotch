@@ -50,15 +50,15 @@
   --lg-slider-track: rgba(255, 255, 255, 0.22);
   --lg-slider-fill: rgba(255, 255, 255, 0.92);
 
-  /* Dock tokens refined from Reference (1648x928) */
-  --dock-height: 70px;
-  --dock-icon-size: 46px;
-  --dock-icon-gap: 12px;
-  --dock-padding-x: 18px;
-  --dock-padding-y: 9px;
-  --dock-radius: 24px;
-  --dock-bottom-offset: 18px;
-  --running-indicator-size: 5px;
+  /* Compact Apple macOS Tahoe Dock tokens */
+  --dock-height: 54px;
+  --dock-icon-size: 38px;
+  --dock-icon-gap: 8px;
+  --dock-padding-x: 12px;
+  --dock-padding-y: 6px;
+  --dock-radius: 19px;
+  --dock-bottom-offset: 8px;
+  --running-indicator-size: 4px;
 }
 
 /* Busy / Colorful Wallpaper Adaptation: increase separation & legibility */

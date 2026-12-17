@@ -1162,12 +1162,24 @@
 
               <div class="setting-row">
                 <div class="setting-info">
+                  <span class="setting-title">Dock Visibility</span>
+                  <span class="setting-desc">Keep visible with reserved work area, smart-hide under active apps, or auto-hide</span>
+                </div>
+                <div class="segmented-control" id="segMacDockVisibility">
+                  <button class="seg-btn active" data-val="always">Always</button>
+                  <button class="seg-btn" data-val="smart">Smart Hide</button>
+                  <button class="seg-btn" data-val="auto-hide">Auto-Hide</button>
+                </div>
+              </div>
+
+              <div class="setting-row">
+                <div class="setting-info">
                   <span class="setting-title">Dock Icon Size &amp; Spacing</span>
-                  <span class="setting-desc">Tile size (<span id="txtMacDockIconSize">42px</span>) &amp; gap (<span id="txtMacDockIconSpacing">12px</span>)</span>
+                  <span class="setting-desc">Tile size (<span id="txtMacDockIconSize">38px</span>) &amp; gap (<span id="txtMacDockIconSpacing">8px</span>)</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
-                  <input type="range" id="rngMacDockIconSize" min="28" max="64" step="2" value="42" style="width:92px;accent-color:#60cdff;cursor:pointer;">
-                  <input type="range" id="rngMacDockIconSpacing" min="2" max="18" step="1" value="12" style="width:76px;accent-color:#60cdff;cursor:pointer;">
+                  <input type="range" id="rngMacDockIconSize" min="28" max="64" step="2" value="38" style="width:92px;accent-color:#60cdff;cursor:pointer;">
+                  <input type="range" id="rngMacDockIconSpacing" min="2" max="18" step="1" value="8" style="width:76px;accent-color:#60cdff;cursor:pointer;">
                 </div>
               </div>
 

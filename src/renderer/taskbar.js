@@ -1993,10 +1993,10 @@
   function reportDockGeometry() {
     updateTaskbarContour();
     if (!window.taskbar?.reportDockRect || !container) return;
-    if (wrapper?.classList?.contains('is-hidden')) return;
+    const isHidden = Boolean(wrapper?.classList?.contains('is-hidden'));
+    if (isHidden && !IS_MAC_DOCK_ROLE) return;
     const isIslands = container.classList.contains('look-islands');
     const isDock = container.classList.contains('look-dock') || container.classList.contains('look-macos-tahoe-dock');
-    const isMacTahoe = container.classList.contains('look-macos-tahoe-dock');
     const targets = isIslands
       ? [islandStart, document.getElementById('tbIslandApps'), islandTray].filter(Boolean)
       : (isDock
@@ -2004,19 +2004,25 @@
         : [container]);
     const wRect = wrapper ? wrapper.getBoundingClientRect() : null;
     const isTop = getEffectiveTaskbarPosition() === 'top';
-    const vh = window.innerHeight || 780;
+    const vh = window.innerHeight || 72;
     const rects = [];
     for (const el of targets) {
       const r = el.getBoundingClientRect();
       if (r && r.width > 4 && r.height > 4) {
-        // Compute un-slid window-relative coordinates so .is-hidden translateY never skews hit-test rects
-        const top = wRect
-          ? (isTop ? (r.top - wRect.top) : (vh - (wRect.bottom - r.top)))
-          : r.top;
-        const bottom = wRect
-          ? (isTop ? (r.bottom - wRect.top) : (vh - (wRect.bottom - r.bottom)))
-          : r.bottom;
-        rects.push({ left: Math.round(r.left), top: Math.round(top), right: Math.round(r.right), bottom: Math.round(bottom), width: Math.round(r.width), height: Math.round(r.height) });
+        if (IS_MAC_DOCK_ROLE && el === tbDockMainClusterEl) {
+          // Always compute resting un-translated capsule geometry for mac-dock so hit-testing never depends on hidden transform
+          const restBottom = Math.max(40, vh - 8);
+          const restTop = Math.max(0, restBottom - r.height);
+          rects.push({ left: Math.round(r.left), top: Math.round(restTop), right: Math.round(r.right), bottom: Math.round(restBottom), width: Math.round(r.width), height: Math.round(r.height) });
+        } else if (!isHidden) {
+          const top = wRect
+            ? (isTop ? (r.top - wRect.top) : (vh - (wRect.bottom - r.top)))
+            : r.top;
+          const bottom = wRect
+            ? (isTop ? (r.bottom - wRect.top) : (vh - (wRect.bottom - r.bottom)))
+            : r.bottom;
+          rects.push({ left: Math.round(r.left), top: Math.round(top), right: Math.round(r.right), bottom: Math.round(bottom), width: Math.round(r.width), height: Math.round(r.height) });
+        }
       }
     }
     if (rects.length > 0) {
@@ -6619,20 +6625,19 @@
 
     if (document.documentElement?.style) {
       if (isMacTahoe) {
-        const macIco = Math.max(28, Math.min(64, Number(cfg.macDockIconSize) || 42));
-        const macGap = Math.max(2, Math.min(18, Number(cfg.macDockIconSpacing ?? 12)));
-        const macSpeed = Math.max(80, Math.min(360, Number(cfg.macDockAnimationSpeed) || 160));
-        const macSpring = Math.max(0.2, Math.min(1.0, Number(cfg.macDockSpringStrength) || 0.65));
-        const springOver = (1 + macSpring * 0.48).toFixed(2);
-        const dockRadius = Math.round((macIco + 24) * 0.45);
-        const macH = Math.max(58, Math.min(82, macIco + 24));
+        const macIco = Math.max(28, Math.min(64, Number(cfg.macDockIconSize) || 38));
+        const macGap = Math.max(2, Math.min(18, Number(cfg.macDockIconSpacing ?? 8)));
+        const macSpeed = Math.max(80, Math.min(260, Number(cfg.macDockAnimationSpeed) || 140));
+        const macH = Math.max(50, Math.min(80, Math.round(macIco + 16)));
+        const macPadX = Math.max(10, Math.min(16, Math.round(macIco * 0.30)));
+        const dockRadius = Math.max(16, Math.min(26, Math.round(macH * 0.36)));
         const macOp = Math.max(0.35, Math.min(0.95, Number(cfg.macDockOpacity ?? 68) / 100));
         document.documentElement.style.setProperty('--mac-icon-size', `${macIco}px`);
         document.documentElement.style.setProperty('--mac-icon-gap', `${macGap}px`);
         document.documentElement.style.setProperty('--mac-dock-height', `${macH}px`);
+        document.documentElement.style.setProperty('--mac-dock-pad-x', `${macPadX}px`);
         document.documentElement.style.setProperty('--mac-dock-radius', `${dockRadius}px`);
         document.documentElement.style.setProperty('--mac-anim-speed', `${macSpeed}ms`);
-        document.documentElement.style.setProperty('--mac-spring-curve', `cubic-bezier(0.22, ${springOver}, 0.36, 1)`);
         document.documentElement.style.setProperty('--mac-dock-opacity', macOp.toFixed(2));
         if (cfg.macDockTintColor) {
           document.documentElement.style.setProperty('--mac-dock-tint', cfg.macDockTintColor);
@@ -6672,7 +6677,8 @@
       wrapper.classList.remove('align-center', 'align-left');
       wrapper.classList.add(effectiveAlignment === 'left' ? 'align-left' : 'align-center');
 
-      if (cfg.autoHide === false) {
+      const macDockAlways = (cfg.macDockVisibilityMode || 'always') === 'always';
+      if (IS_MAC_DOCK_ROLE ? macDockAlways : (isMacTahoe || cfg.autoHide === false)) {
         wrapper.classList.remove('is-hidden');
         wrapper.classList.add('is-revealed');
       }
@@ -6847,8 +6853,9 @@
     let macOverride = {};
     if (isMacTahoe) {
       const macOpRaw = Number(cfg?.macDockOpacity ?? 68) / 100;
-      const macIco = Math.max(28, Math.min(64, Number(cfg?.macDockIconSize) || 44));
-      const macRadius = Math.max(18, Math.min(28, Math.round(macIco * 0.48)));
+      const macIco = Math.max(28, Math.min(64, Number(cfg?.macDockIconSize) || 38));
+      const macH = Math.max(50, Math.min(80, Math.round(macIco + 16)));
+      const macRadius = Math.max(16, Math.min(26, Math.round(macH * 0.36)));
       const macPerf = Boolean(cfg?.macDockPerformanceMode);
       const macFinish = macMode === 'clear'
         ? 'clear'
@@ -7001,8 +7008,9 @@
       container.classList.toggle('has-rdev-glass', glassActive);
     }
     const applyDockDimensions = !(isMacTahoe && !IS_MAC_DOCK_ROLE);
+    const macIcoNow = Math.max(28, Math.min(64, Number(cfg?.macDockIconSize) || 38));
     const barHVal = isMacTahoe
-      ? `${Math.min(76, Math.max(54, Math.max(28, Math.min(64, Number(cfg?.macDockIconSize) || 42)) + 26))}px`
+      ? `${Math.max(50, Math.min(80, Math.round(macIcoNow + 16)))}px`
       : (cfg?.barHeight ? `${Math.max(38, Math.min(64, Number(cfg.barHeight)))}px` : '');
     if (tbDockMainClusterEl) {
       tbDockMainClusterEl.style.borderRadius = (applyDockDimensions && isDock) ? `${cr}px` : '';
@@ -7240,7 +7248,9 @@
       }
       return;
     }
-    if (isMouseOverAnyPopup || (container && container.matches(':hover'))) {
+    const overContainer = Boolean(container && container.matches(':hover'));
+    const overRemotePopup = Boolean(barRemotePopupState.open && barRemotePopupHovered);
+    if (isMouseOverAnyPopup || overContainer || overRemotePopup) {
       window.taskbar?.setIgnoreMouse?.(false);
       window.taskbar?.notifyHover?.(true);
     } else {

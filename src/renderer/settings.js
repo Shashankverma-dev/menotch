@@ -2522,6 +2522,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   // Optional macOS Tahoe Dock Controls
   const segMacDockPosition = document.getElementById('segMacDockPosition');
   const segMacDockAlign = document.getElementById('segMacDockAlign');
+  const segMacDockVisibility = document.getElementById('segMacDockVisibility');
   const rngMacDockIconSize = document.getElementById('rngMacDockIconSize');
   const txtMacDockIconSize = document.getElementById('txtMacDockIconSize');
   const rngMacDockIconSpacing = document.getElementById('rngMacDockIconSpacing');
@@ -2585,6 +2586,15 @@ document.addEventListener('DOMContentLoaded', async () => {
         segMacDockAlign.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
         patchMacDock({ macDockAlignment: btn.dataset.val === 'left' ? 'left' : 'center' });
+      });
+    });
+  }
+  if (segMacDockVisibility) {
+    segMacDockVisibility.querySelectorAll('.seg-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        segMacDockVisibility.querySelectorAll('.seg-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        patchMacDock({ macDockVisibilityMode: btn.dataset.val || 'always' });
       });
     });
   }
@@ -4591,13 +4601,17 @@ document.addEventListener('DOMContentLoaded', async () => {
       const alignVal = tb.macDockAlignment === 'left' ? 'left' : 'center';
       segMacDockAlign.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.val === alignVal));
     }
+    if (segMacDockVisibility) {
+      const visVal = ['always', 'smart', 'auto-hide'].includes(tb.macDockVisibilityMode) ? tb.macDockVisibilityMode : 'always';
+      segMacDockVisibility.querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.val === visVal));
+    }
     if (rngMacDockIconSize) {
-      const v = Number(tb.macDockIconSize ?? 42);
+      const v = Number(tb.macDockIconSize ?? 38);
       rngMacDockIconSize.value = v;
       if (txtMacDockIconSize) txtMacDockIconSize.textContent = `${v}px`;
     }
     if (rngMacDockIconSpacing) {
-      const v = Number(tb.macDockIconSpacing ?? 12);
+      const v = Number(tb.macDockIconSpacing ?? 8);
       rngMacDockIconSpacing.value = v;
       if (txtMacDockIconSpacing) txtMacDockIconSpacing.textContent = `${v}px`;
     }

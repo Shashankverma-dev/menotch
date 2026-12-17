@@ -137,8 +137,9 @@ function createDefaultSettings() {
       macDockEnabled: false,
       macDockPosition: 'top',
       macDockAlignment: 'center',
-      macDockIconSize: 42,
-      macDockIconSpacing: 12,
+      macDockIconSize: 38,
+      macDockIconSpacing: 8,
+      macDockVisibilityMode: 'always',
       macDockMagnificationEnabled: false,
       macDockMagnificationScale: 1,
       macDockMagnificationRadius: 0,
@@ -486,8 +487,11 @@ function normalizeSettings(raw, currentBase = null) {
         macDockPreviousStyle: prevStyle,
         macDockPosition: macPos,
         macDockAlignment: macAlign,
-        macDockIconSize: clamp(rawTb.macDockIconSize ?? baseTb.macDockIconSize ?? 42, 28, 64),
-        macDockIconSpacing: clamp(rawTb.macDockIconSpacing ?? baseTb.macDockIconSpacing ?? 12, 2, 18),
+        macDockIconSize: clamp(rawTb.macDockIconSize ?? baseTb.macDockIconSize ?? 38, 28, 64),
+        macDockIconSpacing: clamp(rawTb.macDockIconSpacing ?? baseTb.macDockIconSpacing ?? 8, 2, 18),
+        macDockVisibilityMode: ['always', 'smart', 'auto-hide'].includes(rawTb.macDockVisibilityMode)
+          ? rawTb.macDockVisibilityMode
+          : (baseTb.macDockVisibilityMode || 'always'),
         // Static hover policy: always migrate legacy magnification settings to disabled / 1.0x
         macDockMagnificationEnabled: false,
         macDockMagnificationScale: 1,

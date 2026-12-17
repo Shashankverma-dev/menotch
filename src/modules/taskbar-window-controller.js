@@ -65,18 +65,23 @@ class TaskbarWindowController {
     }
   }
 
-  nextTransitionGen(displayId) {
-    const next = (this.transitionGenByDisplay.get(displayId) || 0) + 1;
-    this.transitionGenByDisplay.set(displayId, next);
+  _transitionKey(displayId, role = 'bar') {
+    return `${displayId}:${role || 'bar'}`;
+  }
+
+  nextTransitionGen(displayId, role = 'bar') {
+    const key = this._transitionKey(displayId, role);
+    const next = (this.transitionGenByDisplay.get(key) || 0) + 1;
+    this.transitionGenByDisplay.set(key, next);
     return next;
   }
 
-  getTransitionGen(displayId) {
-    return this.transitionGenByDisplay.get(displayId) || 0;
+  getTransitionGen(displayId, role = 'bar') {
+    return this.transitionGenByDisplay.get(this._transitionKey(displayId, role)) || 0;
   }
 
-  isTransitionCurrent(displayId, gen) {
-    return (this.transitionGenByDisplay.get(displayId) || 0) === gen;
+  isTransitionCurrent(displayId, gen, role = 'bar') {
+    return (this.transitionGenByDisplay.get(this._transitionKey(displayId, role)) || 0) === gen;
   }
 
   resetDisplay(displayId) {
@@ -85,6 +90,9 @@ class TaskbarWindowController {
     this.lastZOrderByDisplay.delete(`${displayId}:mac-dock`);
     this.lastZOrderByDisplay.delete(`${displayId}:popup`);
     this.transitionGenByDisplay.delete(displayId);
+    this.transitionGenByDisplay.delete(`${displayId}:bar`);
+    this.transitionGenByDisplay.delete(`${displayId}:mac-dock`);
+    this.transitionGenByDisplay.delete(`${displayId}:popup`);
   }
 
   isMacTahoeDock(tbCfg = {}) {
@@ -122,19 +130,19 @@ class TaskbarWindowController {
     return Math.min(this.getBarHeight(tbCfg, opts), Math.max(30, Math.round(h - 20)));
   }
 
-  // Static-hover floating Dock: no magnification or bounce clearance needed; keep generous bottom margin so dots never clip.
+  // Compact static-hover floating Dock: matches modern Apple Dock geometry (~54 DIP at 38 DIP icons) with 8 DIP clearance.
   getMacDockReserveHeight(tbCfg = {}) {
-    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 42));
-    const capsuleH = Math.max(58, Math.min(82, Math.round(iconSize + 24)));
-    return capsuleH + 12;
+    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 38));
+    const capsuleH = Math.max(50, Math.min(80, Math.round(iconSize + 16)));
+    return capsuleH + 8;
   }
 
   getMacDockCanvasHeight(display, tbCfg = {}) {
     const displayHeight = Number(display?.bounds?.height || 1080);
-    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 42));
-    const capsuleH = Math.max(58, Math.min(82, Math.round(iconSize + 24)));
-    const desired = capsuleH + 24;
-    return Math.min(desired, Math.max(78, Math.round(displayHeight - 20)));
+    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 38));
+    const capsuleH = Math.max(50, Math.min(80, Math.round(iconSize + 16)));
+    const desired = Math.max(66, capsuleH + 18);
+    return Math.min(desired, Math.max(66, Math.round(displayHeight - 20)));
   }
 
   computeMacDockBounds(display, tbCfg = {}) {

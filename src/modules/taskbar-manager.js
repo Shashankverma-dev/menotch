@@ -92,6 +92,14 @@ class TaskbarManager {
     this.macDockWindows = new Map(); // displayId -> bottom macOS Dock BrowserWindow
     this.macDockCovered = new Set();
     this.macDockPeek = new Set();
+    this.macDockRevealedDisplays = new Set();
+    this.macDockHideTimers = new Map();
+    this.macDockHoveredDisplays = new Set();
+    this.macDockDisplayStates = new Map();
+    this.macDockOpenPopupDisplays = new Set();
+    this.hoverPreviewSurfaceByDisplay = new Map(); // displayId -> 'bar' | 'mac-dock'
+    this.macDockLastCapsuleWidth = new Map(); // displayId -> last measured capsule width (DIP)
+    this.macDockReservedDisplays = new Set(); // displayIds with bottom AppBar reserved for Mac Dock
     this.popupWindows = new Map(); // displayId -> popup BrowserWindow
     this.popupSequence = 0;
     this.displayMap = new Map(); // displayId -> DisplayState
@@ -946,7 +954,10 @@ class TaskbarManager {
         ++this.nativeVisibilityGen;
         this.workAreaBaseline = null;
         this._fallbackBlockedTopoGen = -1;
-        for (const id of [...this.openPopupDisplays]) this.closePopup(id);
+        this._lastWorkAreaMutationAt = Date.now();
+        for (const id of new Set([...this.openPopupDisplays, ...this.macDockOpenPopupDisplays])) {
+          this.closePopup(id, { silentConceal: true, force: true });
+        }
         this.workAreaStatusByDisplay.clear();
         if (recreate || topoChanged) {
           this.createWindows();
@@ -1115,8 +1126,10 @@ class TaskbarManager {
     for (const candidate of this.cachedWindows || []) {
       if (!candidate?.isActive || !candidate?.isMax || candidate?.isMin || candidate?.onCurrentDesktop === false) continue;
       if (Number(candidate.pid) === process.pid) continue;
+      const clsLow = String(candidate.className || '').toLowerCase();
+      if (clsLow === 'applicationframewindow' || clsLow === 'progman' || clsLow === 'workerw' ||
+          clsLow === 'shell_traywnd' || clsLow === 'shell_secondarytraywnd') continue;
       if (/^MeNotch/i.test(String(candidate.title || ''))) continue;
-      if (candidate.className === 'ApplicationFrameWindow') continue;
       const bounds = candidate.bounds;
       const left = Number(bounds?.left);
       const top = Number(bounds?.top);
@@ -1227,20 +1240,60 @@ class TaskbarManager {
     }
   }
 
+  getMacDockVisibilityMode(tbCfg = this.settings?.customTaskbar || {}) {
+    const mode = String(tbCfg?.macDockVisibilityMode || '').toLowerCase();
+    if (mode === 'always' || mode === 'smart' || mode === 'auto-hide') return mode;
+    return 'always';
+  }
+
+  getSurfaceForWindow(win) {
+    if (!win) return null;
+    for (const [displayId, w] of this.windows.entries()) {
+      if (w === win) return { displayId, role: 'bar' };
+    }
+    for (const [displayId, dockWin] of this.macDockWindows.entries()) {
+      if (dockWin === win) return { displayId, role: 'mac-dock' };
+    }
+    for (const [displayId, pWin] of this.popupWindows.entries()) {
+      if (pWin === win) return { displayId, role: 'popup' };
+    }
+    return null;
+  }
+
+  hasAnyOpenPopup(displayId) {
+    return this.openPopupDisplays.has(displayId) || this.macDockOpenPopupDisplays.has(displayId);
+  }
+
+  hasSurfacePopup(displayId, role = 'bar') {
+    return role === 'mac-dock'
+      ? this.macDockOpenPopupDisplays.has(displayId)
+      : this.openPopupDisplays.has(displayId);
+  }
+
+  hasSurfacePreview(displayId, role = 'bar') {
+    if (!this.hoverPreviewDisplays.has(displayId)) return false;
+    const ownerRole = this.hoverPreviewSurfaceByDisplay.get(displayId) || 'bar';
+    return ownerRole === role;
+  }
+
   syncMacTopSurfaceSafety(activeDisplays, tbCfg = this.settings?.customTaskbar || {}, reason = '') {
     if (!this.settings?.customTaskbar?.enabled) return;
     const macDesktop = this.isMacTahoeDesktop(tbCfg);
     if (macDesktop && this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) {
       return;
     }
+    const reservationSettling = Boolean(this._workAreaInFlight) || (Date.now() - (this._lastWorkAreaMutationAt || 0) < 1500);
     const activeIds = new Set((activeDisplays || []).map(d => d.id));
     for (const displayId of this.windows.keys()) {
       if (!macDesktop || !activeIds.has(displayId)) {
         this.setMacTopSurfaceSafety(displayId, false, reason || 'non-mac');
         continue;
       }
-      if (this.openPopupDisplays.has(displayId) || this.hoverPreviewDisplays.has(displayId)) {
+      if (this.hasSurfacePopup(displayId, 'bar') || this.hasSurfacePreview(displayId, 'bar')) {
         this.setMacTopSurfaceSafety(displayId, false, reason || 'popup-open');
+        continue;
+      }
+      if (reservationSettling) {
         continue;
       }
       const display = (activeDisplays || []).find(d => d.id === displayId) || screen.getAllDisplays().find(d => d.id === displayId);
@@ -1259,6 +1312,9 @@ class TaskbarManager {
     const hideTimer = this.hideTimers.get(displayId);
     if (hideTimer) clearTimeout(hideTimer);
     this.hideTimers.delete(displayId);
+    const macDockHideTimer = this.macDockHideTimers.get(displayId);
+    if (macDockHideTimer) clearTimeout(macDockHideTimer);
+    this.macDockHideTimers.delete(displayId);
     for (const timerMap of [this._exitIgnoreTimers, this._enterIgnoreTimers, this._dockGlassTimers, this._popupIdleTimers]) {
       for (const [key, timer] of timerMap?.entries?.() || []) {
         if (key === displayId || String(key).startsWith(`${displayId}:`)) {
@@ -1270,6 +1326,13 @@ class TaskbarManager {
     this.revealedDisplays.delete(displayId);
     this.hoveredDisplays.delete(displayId);
     this.openPopupDisplays.delete(displayId);
+    this.macDockRevealedDisplays.delete(displayId);
+    this.macDockHoveredDisplays.delete(displayId);
+    this.macDockOpenPopupDisplays.delete(displayId);
+    this.macDockDisplayStates.delete(displayId);
+    this.hoverPreviewSurfaceByDisplay.delete(displayId);
+    this.macDockLastCapsuleWidth.delete(displayId);
+    this.macDockReservedDisplays.delete(displayId);
     this.hoverPreviewDisplays.delete(displayId);
     this.hoverPreviewBounds.delete(displayId);
     this.dockRects.delete(displayId);
@@ -1326,7 +1389,7 @@ class TaskbarManager {
     const layoutKey = JSON.stringify([tbCfg.enabled, tbCfg.style, tbCfg.position, tbCfg.allDisplays,
       tbCfg.nativeTaskbar, tbCfg.workAreaMode, tbCfg.autoHide, tbCfg.barHeight, tbCfg.macDockIconSize,
       tbCfg.fullscreenEdgeReveal, tbCfg.alignment, tbCfg.macDockAlignment, tbCfg.height,
-      tbCfg.macDockIconSpacing, tbCfg.macDockMagnificationEnabled, tbCfg.macDockMagnificationScale,
+      tbCfg.macDockIconSpacing, tbCfg.macDockVisibilityMode, tbCfg.macDockMagnificationEnabled, tbCfg.macDockMagnificationScale,
       tbCfg.showHoverPreviews]);
     const layoutChanged = this._layoutKey !== layoutKey;
     if (layoutChanged) {
@@ -1335,15 +1398,18 @@ class TaskbarManager {
       ++this.nativeVisibilityGen;
       this._fallbackBlockedTopoGen = -1;
       this._lastAppliedWorkAreaKey = null;
+      this._lastWorkAreaMutationAt = Date.now();
       this.workAreaStatusByDisplay.clear();
-      for (const id of [...this.popupWindows.keys()]) this.closePopup(id, { silentConceal: true });
+      for (const id of [...this.popupWindows.keys()]) this.closePopup(id, { silentConceal: true, force: true });
       this.dockRects.clear();
       this.macDockRects.clear();
       this.hoveredDisplays.clear();
       this.revealedDisplays.clear();
+      this.macDockHoveredDisplays.clear();
+      this.macDockRevealedDisplays.clear();
       this.ignoreMouseState.clear();
       this.mouseStateByWindow = new WeakMap();
-      for (const timers of [this.hideTimers, this._exitIgnoreTimers, this._enterIgnoreTimers]) {
+      for (const timers of [this.hideTimers, this.macDockHideTimers, this._exitIgnoreTimers, this._enterIgnoreTimers]) {
         if (!timers) continue;
         for (const timer of timers.values()) clearTimeout(timer);
         timers.clear();
@@ -1351,12 +1417,14 @@ class TaskbarManager {
     }
     if (tbCfg.enabled) {
       if (layoutChanged || !this.windows.size) this.createWindows();
+      const isMac = this.isMacTahoeDesktop(tbCfg);
+      const dockMode = this.getMacDockVisibilityMode(tbCfg);
       for (const [dId, win] of this.windows.entries()) {
-        if (!this.isMacTahoeDesktop(tbCfg)) {
+        if (!isMac) {
           this.suppressedMacTopDisplays.delete(dId);
         }
-        const canShowMacTop = !this.isMacTahoeDesktop(tbCfg) || !this.suppressedMacTopDisplays.has(dId);
-        if (tbCfg.autoHide === false && canShowMacTop && win && !win.isDestroyed() && !win.isVisible() && !this.lastFullscreenByDisplay.get(dId)) {
+        const canShowMacTop = !isMac || !this.suppressedMacTopDisplays.has(dId);
+        if ((isMac || tbCfg.autoHide === false) && canShowMacTop && win && !win.isDestroyed() && !win.isVisible() && !this.lastFullscreenByDisplay.get(dId)) {
           this.windowController.commitVisibility(dId, win, true, 'updateSettings');
         }
       }
@@ -1366,18 +1434,37 @@ class TaskbarManager {
       }
       this.broadcast('taskbar:settings-updated', this.buildRendererTaskbarSettings());
       const activeIdsNow = this._getActiveDisplayIds();
-      if (tbCfg.autoHide === false) {
+      if (isMac || tbCfg.autoHide === false) {
         for (const displayId of activeIdsNow) {
           const timer = this.hideTimers.get(displayId);
           if (timer) { clearTimeout(timer); this.hideTimers.delete(displayId); }
-          if (!this.lastFullscreenByDisplay.get(displayId)) {
-            this.revealTaskbar(displayId);
+          if (!this.lastFullscreenByDisplay.get(displayId) && (!isMac || this.windows.has(displayId))) {
+            this.revealSurface(displayId, 'bar');
           }
         }
       } else {
         for (const displayId of activeIdsNow) {
-          if (!this.hoveredDisplays.has(displayId) && !this.openPopupDisplays.has(displayId) && !this.hoverPreviewDisplays.has(displayId)) {
-            this.concealTaskbar(displayId, 0);
+          if (!this.hoveredDisplays.has(displayId) && !this.hasSurfacePopup(displayId, 'bar') && !this.hasSurfacePreview(displayId, 'bar')) {
+            this.concealSurface(displayId, 0, 'bar');
+          }
+        }
+      }
+      if (isMac) {
+        for (const displayId of this.macDockWindows.keys()) {
+          if (this.lastFullscreenByDisplay.get(displayId)) continue;
+          if (dockMode === 'always') {
+            this.macDockCovered.delete(displayId);
+            this.macDockPeek.delete(displayId);
+            this.revealSurface(displayId, 'mac-dock');
+          } else if (dockMode === 'auto-hide') {
+            this.macDockCovered.delete(displayId);
+            this.macDockPeek.delete(displayId);
+            if (!this.macDockHoveredDisplays.has(displayId) && !this.hasSurfacePopup(displayId, 'mac-dock') && !this.hasSurfacePreview(displayId, 'mac-dock')) {
+              this.concealSurface(displayId, 0, 'mac-dock');
+            }
+          } else {
+            const d = screen.getAllDisplays().find(x => x.id === displayId);
+            if (d) this.syncMacDockCoverage(d);
           }
         }
       }
@@ -1689,6 +1776,8 @@ class TaskbarManager {
     }
     for (const timer of this.hideTimers.values()) clearTimeout(timer);
     this.hideTimers.clear();
+    for (const timer of this.macDockHideTimers.values()) clearTimeout(timer);
+    this.macDockHideTimers.clear();
     if (this._popupPrewarmTimer) {
       clearTimeout(this._popupPrewarmTimer);
       this._popupPrewarmTimer = null;
@@ -1708,12 +1797,13 @@ class TaskbarManager {
     this.popupWindows.clear();
     for (const [dId, win] of this.windows.entries()) {
       if (win && !win.isDestroyed()) {
-        this.windowController.nextTransitionGen(dId);
+        this.windowController.nextTransitionGen(dId, 'bar');
         this.windowController.commitVisibility(dId, win, false, 'hide');
       }
     }
     for (const [dId, dockWin] of this.macDockWindows.entries()) {
       if (dockWin && !dockWin.isDestroyed()) {
+        this.windowController.nextTransitionGen(dId, 'mac-dock');
         this.setWinIgnoreMouse(dockWin, dId, true, 'mac-dock');
         this.windowController.commitVisibility(dId, dockWin, false, 'hide:mac-dock');
       }
@@ -1721,6 +1811,11 @@ class TaskbarManager {
     this.revealedDisplays.clear();
     this.hoveredDisplays.clear();
     this.openPopupDisplays.clear();
+    this.macDockRevealedDisplays.clear();
+    this.macDockHoveredDisplays.clear();
+    this.macDockOpenPopupDisplays.clear();
+    this.macDockDisplayStates.clear();
+    this.hoverPreviewSurfaceByDisplay.clear();
     this.hoverPreviewDisplays.clear();
     // hide() retains bar windows. Reusing them does not emit renderer-ready again.
     for (const id of this.readyDisplays) {
@@ -1820,6 +1915,15 @@ class TaskbarManager {
     this.macDockWindows.clear();
     this.macDockPeek.clear();
     this.macDockCovered.clear();
+    this.macDockRevealedDisplays.clear();
+    this.macDockHoveredDisplays.clear();
+    this.macDockOpenPopupDisplays.clear();
+    this.macDockDisplayStates.clear();
+    for (const timer of this.macDockHideTimers.values()) clearTimeout(timer);
+    this.macDockHideTimers.clear();
+    this.hoverPreviewSurfaceByDisplay.clear();
+    this.macDockLastCapsuleWidth.clear();
+    this.macDockReservedDisplays.clear();
     this.displayMap.clear();
     this.revealedDisplays.clear();
     this.hoveredDisplays.clear();
@@ -2042,6 +2146,41 @@ class TaskbarManager {
     if (!dock || dock.isDestroyed() || this.lastFullscreenByDisplay.get(id)) return;
     if (!cursor && this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) return;
     const cfg = this.settings.customTaskbar || {};
+    const dockMode = this.getMacDockVisibilityMode(cfg);
+
+    if (dockMode === 'always') {
+      this.macDockCovered.delete(id);
+      this.macDockPeek.delete(id);
+      const visible = true;
+      if (dock.isVisible() !== visible) {
+        this.windowController.commitVisibility(id, dock, true, 'mac-dock:always');
+      }
+      this.windowController.commitZOrder(id, dock, true, 'status', 'mac-dock:always-z', 'TaskbarManager', 'mac-dock');
+      dock.webContents.setBackgroundThrottling(false);
+      dock.webContents.send('taskbar:visibility-state', { visible: true });
+      dock.webContents.send('taskbar:set-revealed', true);
+      return;
+    }
+
+    if (dockMode === 'auto-hide') {
+      this.macDockCovered.delete(id);
+      this.macDockPeek.delete(id);
+      const shouldShow = this.macDockRevealedDisplays.has(id) ||
+        this.macDockHoveredDisplays.has(id) ||
+        this.macDockOpenPopupDisplays.has(id) ||
+        this.hasSurfacePreview(id, 'mac-dock');
+      if (dock.isVisible() === shouldShow) {
+        if (shouldShow) {
+          this.windowController.commitZOrder(id, dock, true, 'screen-saver', 'mac-dock:auto-hide-z', 'TaskbarManager', 'mac-dock');
+        }
+        return;
+      }
+      if (shouldShow) this.revealSurface(id, 'mac-dock');
+      else this.doConcealSurface(id, 'mac-dock');
+      return;
+    }
+
+    // dockMode === 'smart' (Intelligent Hide)
     if (!cursor) {
       const monitor = this.workAreaStatusByDisplay.get(id)?.monitor;
       let monPhys = (Array.isArray(monitor) && monitor.length === 4) ? monitor : null;
@@ -2049,10 +2188,13 @@ class TaskbarManager {
         const pb = this.dipToPhysForDisplay(display, dock, display.bounds);
         if (pb) monPhys = [pb.x, pb.y, pb.x + pb.width, pb.y + pb.height];
       }
-      const reserveH = this.windowController?.getMacDockReserveHeight ? this.windowController.getMacDockReserveHeight(cfg) : 78;
+      const reserveH = this.windowController?.getMacDockReserveHeight ? this.windowController.getMacDockReserveHeight(cfg) : 62;
       const dockBounds = typeof dock.getBounds === 'function' ? dock.getBounds() : this.getMacDockBounds(display, cfg);
       const sf = Number(display?.scaleFactor || 1);
       const reported = this.macDockRects?.get?.(id);
+      const fallbackWidth = Math.min(Math.max(220, dockBounds.width - 24), this.macDockLastCapsuleWidth.get(id) || 520);
+      const isLeftAlign = (cfg.macDockAlignment || cfg.alignment) === 'left';
+      const fallbackX = isLeftAlign ? dockBounds.x + 12 : Math.round(dockBounds.x + Math.max(0, (dockBounds.width - fallbackWidth) / 2));
       const capDip = (Array.isArray(reported) && reported.length > 0 && reported[0]?.width > 20)
         ? {
             x: dockBounds.x + reported[0].left,
@@ -2061,9 +2203,9 @@ class TaskbarManager {
             height: reported[0].height
           }
         : {
-            x: Math.round(dockBounds.x + Math.max(0, (dockBounds.width - Math.min(dockBounds.width, 640)) / 2)),
+            x: fallbackX,
             y: Math.round(dockBounds.y + dockBounds.height - reserveH),
-            width: Math.min(dockBounds.width, 640),
+            width: fallbackWidth,
             height: reserveH
           };
       const dockPhys = this.dipToPhysForDisplay(display, dock, capDip);
@@ -2072,11 +2214,13 @@ class TaskbarManager {
       const capR = capL + (dockPhys ? dockPhys.width : Math.round(capDip.width * sf));
       const capB = capT + (dockPhys ? dockPhys.height : Math.round(capDip.height * sf));
 
-      // Intelligent-hide: if this monitor owns the active foreground window, follow its actual
-      // dock-surface intersection (ignoring unrelated background maximized windows behind it);
-      // otherwise conceal if a maximized non-minimized window occupies this monitor's dock band.
+      // Filter out minimized, other-desktop, shell/desktop background, and MeNotch-owned windows.
+      // EnumWindows order places topmost Z-order visible windows first.
       const monWindows = (this.cachedWindows || []).filter(w => {
-        if (w.isMin || w.onCurrentDesktop === false) return false;
+        if (!w || w.isMin || w.onCurrentDesktop === false) return false;
+        if (Number(w.pid) === process.pid || /^MeNotch/i.test(String(w.title || ''))) return false;
+        const clsLow = String(w.className || '').toLowerCase();
+        if (clsLow === 'progman' || clsLow === 'workerw' || clsLow === 'shell_traywnd' || clsLow === 'shell_secondarytraywnd') return false;
         const [x, y, width, height] = String(w.screen || '').split(',').map(Number);
         if (width > 0 && height > 0) {
           if (monPhys) return Math.abs(monPhys[0] - x) <= 8 && Math.abs(monPhys[1] - y) <= 8;
@@ -2098,10 +2242,11 @@ class TaskbarManager {
         }
         return Boolean(w.isMax);
       };
+      // Only let the active window on this monitor (or topmost visible window when focus is on another monitor) suppress the dock.
+      // Background maximized windows behind a non-overlapping active/top window must never trigger suppression.
       const activeOnMon = monWindows.find(w => w.isActive === true);
-      const covered = activeOnMon
-        ? intersectsDock(activeOnMon)
-        : monWindows.some(w => Boolean(w.isMax) && intersectsDock(w));
+      const relevanceTarget = activeOnMon || monWindows[0] || null;
+      const covered = Boolean(relevanceTarget && intersectsDock(relevanceTarget));
       if (covered) this.macDockCovered.add(id);
       else {
         this.macDockCovered.delete(id);
@@ -2116,9 +2261,11 @@ class TaskbarManager {
       else if (!inside || dist > gap + this.windowController.getMacDockCanvasHeight(display, cfg) + 12) this.macDockPeek.delete(id);
     }
     const isPeeking = this.macDockCovered.has(id) && this.macDockPeek.has(id);
-    const visible = (cfg.autoHide === false || this.revealedDisplays.has(id)) &&
-      (!this.macDockCovered.has(id) || this.macDockPeek.has(id) ||
-        (this.openPopupDisplays.has(id) && this.displayMap.get(id)?.popupAnchorReq?.anchorSurface === 'mac-dock'));
+    const visible = !this.macDockCovered.has(id) ||
+      this.macDockPeek.has(id) ||
+      this.macDockHoveredDisplays.has(id) ||
+      this.macDockOpenPopupDisplays.has(id) ||
+      this.hasSurfacePreview(id, 'mac-dock');
     const targetZ = isPeeking ? 'screen-saver' : 'status';
     if (dock.isVisible() === visible) {
       if (visible) {
@@ -2142,10 +2289,16 @@ class TaskbarManager {
   getMacDockBounds(display, tbCfg) {
     const bounds = this.windowController.computeMacDockBounds(display, tbCfg);
     if (!bounds) return null;
-    const work = display.workArea;
-    const gap = work ? display.bounds.y + display.bounds.height - work.y - work.height : 0;
-    const inset = gap > 4 ? gap : 0;
-    bounds.y -= Math.max(0, Math.min(bounds.y - display.bounds.y, Math.round(inset)));
+    const dockMode = this.getMacDockVisibilityMode(tbCfg);
+    const nativeMode = tbCfg?.nativeTaskbar || 'hide';
+    const ownsBottomReservation = this.macDockReservedDisplays.has(display.id) ||
+      (dockMode === 'always' && tbCfg?.macDockWorkArea !== 'overlay' && nativeMode === 'hide' && !this._nativePartialVisibility);
+    if (!ownsBottomReservation) {
+      const work = display.workArea;
+      const gap = work ? display.bounds.y + display.bounds.height - work.y - work.height : 0;
+      const inset = gap > 4 ? gap : 0;
+      bounds.y -= Math.max(0, Math.min(bounds.y - display.bounds.y, Math.round(inset)));
+    }
     return bounds;
   }
 
@@ -2221,12 +2374,17 @@ class TaskbarManager {
         if (this.cachedBackdropTone) {
           dockWin.webContents.send('taskbar:backdrop-tone-updated', this.resolveBackdropToneForDisplay(dockWin, liveDisplay, this.cachedBackdropTone));
         }
-        const visible = !this.lastFullscreenByDisplay.get(displayId) && (current.autoHide === false || this.revealedDisplays.has(displayId));
+        const dockMode = this.getMacDockVisibilityMode(current);
+        const visible = !this.lastFullscreenByDisplay.get(displayId) &&
+          (dockMode === 'always' ||
+            (dockMode === 'smart' && (!this.macDockCovered.has(displayId) || this.macDockPeek.has(displayId))) ||
+            this.macDockRevealedDisplays.has(displayId));
         dockWin.webContents.send('taskbar:visibility-state', { visible });
         dockWin.webContents.send('taskbar:set-revealed', visible);
         try { dockWin.webContents.setBackgroundThrottling(!visible); } catch { }
         this.syncMacDockCoverage(liveDisplay);
         this.pushWallpaperBackdropToDock(displayId);
+        try { dockWin.webContents.send('taskbar:request-geometry'); } catch { }
       });
       dockWin.on('closed', () => {
         if (this.macDockWindows.get(displayId) === dockWin) {
@@ -2406,13 +2564,15 @@ class TaskbarManager {
           }
           const isFs = Boolean(this.lastFullscreenByDisplay.get(dId));
           const current = this.settings.customTaskbar || {};
-          const canShowMacTop = !this.isMacTahoeDesktop(current) || !this.suppressedMacTopDisplays.has(dId);
+          const isMac = this.isMacTahoeDesktop(current);
+          const canShowMacTop = !isMac || !this.suppressedMacTopDisplays.has(dId);
           const shouldStayVisible = current.enabled && canShowMacTop && !isFs && (
+            isMac ||
             current.autoHide === false ||
             this.revealedDisplays.has(dId) ||
             this.hoveredDisplays.has(dId) ||
-            this.openPopupDisplays.has(dId) ||
-            this.hoverPreviewDisplays.has(dId)
+            this.hasSurfacePopup(dId, 'bar') ||
+            this.hasSurfacePreview(dId, 'bar')
           );
           if (shouldStayVisible) {
             this.windowController.commitVisibility(dId, win, true, 'did-finish-load');
@@ -2674,7 +2834,7 @@ class TaskbarManager {
     const lgCfg = tbCfg.liquidGlass || {};
     const osTransOk = this.mediaController?.osTransparency !== false;
     const glassOn = Boolean(!this.isMacTahoeDesktop(tbCfg) && tbCfg.enabled && tbCfg.theme === 'liquid-glass' && lgCfg.enabled !== false && osTransOk);
-    const popupOpen = this.openPopupDisplays.has(displayId) || this.hoverPreviewDisplays.has(displayId);
+    const popupOpen = this.hasAnyOpenPopup(displayId) || this.hoverPreviewDisplays.has(displayId);
     const isVisibleDock = (tbCfg.autoHide === false) || this.revealedDisplays.has(displayId);
     const isFullscreenHidden = Boolean(this.lastFullscreenByDisplay.get(displayId));
 
@@ -2760,7 +2920,7 @@ class TaskbarManager {
 
     // Close popups on other displays first so stale popups never stay open across screens
     for (const [otherId] of this.popupWindows.entries()) {
-      if (otherId !== displayId && this.openPopupDisplays.has(otherId)) {
+      if (otherId !== displayId && this.hasAnyOpenPopup(otherId)) {
         this.closePopup(otherId, { silentConceal: true });
       }
     }
@@ -2776,6 +2936,7 @@ class TaskbarManager {
     if (!nextPopBounds) return { ok: false, reason: 'invalid_popup_bounds' };
 
     this.hoverPreviewDisplays.delete(displayId);
+    this.hoverPreviewSurfaceByDisplay.delete(displayId);
     this.hoverPreviewBounds.delete(displayId);
     st.popupPhase = 'PREPARING';
     st.popupAnchorReq = { ...popupReq };
@@ -2784,11 +2945,20 @@ class TaskbarManager {
     st.popupOwnerKey = String(popupReq.ownerKey || reqKind);
     const asTooltip = Boolean(popupReq.asTooltip);
     st.popupOpen = !asTooltip;
+    const targetSurface = popupFromMacDock ? 'mac-dock' : 'bar';
     if (!asTooltip) {
-      this.openPopupDisplays.add(displayId);
-      const timer = this.hideTimers.get(displayId);
-      if (timer) { clearTimeout(timer); this.hideTimers.delete(displayId); }
-      this.revealTaskbar(displayId);
+      if (popupFromMacDock) {
+        this.macDockOpenPopupDisplays.add(displayId);
+        this.openPopupDisplays.delete(displayId);
+        const dockTimer = this.macDockHideTimers.get(displayId);
+        if (dockTimer) { clearTimeout(dockTimer); this.macDockHideTimers.delete(displayId); }
+      } else {
+        this.openPopupDisplays.add(displayId);
+        this.macDockOpenPopupDisplays.delete(displayId);
+        const barTimer = this.hideTimers.get(displayId);
+        if (barTimer) { clearTimeout(barTimer); this.hideTimers.delete(displayId); }
+      }
+      this.revealSurface(displayId, targetSurface);
     }
 
     // 1. BOUNDS_COMMITTED while window stays hidden / staged
@@ -2923,11 +3093,19 @@ class TaskbarManager {
     const barWin = this.windows.get(displayId);
     const st = this.displayMap.get(displayId);
     const wasVisible = Boolean(pWin && !pWin.isDestroyed() && pWin.isVisible());
-    const wasOpen = this.openPopupDisplays.has(displayId) || Boolean(st?.popupOpen) || wasVisible;
+    const closingFromMacDock = st?.popupAnchorReq?.anchorSurface === 'mac-dock' ||
+      (!this.openPopupDisplays.has(displayId) && this.macDockOpenPopupDisplays.has(displayId));
+    const closingSurface = closingFromMacDock ? 'mac-dock' : 'bar';
+    const wasOpen = this.hasAnyOpenPopup(displayId) || Boolean(st?.popupOpen) || wasVisible;
     this.hoverPreviewDisplays.delete(displayId);
+    this.hoverPreviewSurfaceByDisplay.delete(displayId);
     this.hoverPreviewBounds.delete(displayId);
-    if (st?.popupHover) this.hoveredDisplays.delete(displayId);
+    if (st?.popupHover) {
+      if (closingFromMacDock) this.macDockHoveredDisplays.delete(displayId);
+      else this.hoveredDisplays.delete(displayId);
+    }
     this.openPopupDisplays.delete(displayId);
+    this.macDockOpenPopupDisplays.delete(displayId);
     if (st) {
       st.popupPhase = 'CLOSING';
       st.popupOpen = false;
@@ -2964,7 +3142,7 @@ class TaskbarManager {
           const curWin = this.popupWindows.get(displayId);
           const curSt = this.displayMap.get(displayId);
           if (!curWin || curWin.isDestroyed()) return;
-          if (this.openPopupDisplays.has(displayId) || this.hoverPreviewDisplays.has(displayId) || curSt?.popupOpen || curWin.isVisible()) {
+          if (this.hasAnyOpenPopup(displayId) || this.hoverPreviewDisplays.has(displayId) || curSt?.popupOpen || curWin.isVisible()) {
             return;
           }
           this.popupWindows.delete(displayId);
@@ -2985,22 +3163,40 @@ class TaskbarManager {
       macDockWin.webContents.send('taskbar:popup-state-changed', { open: false, kind: '', ownerKey: '' });
     }
     const tbCfg = this.settings.customTaskbar || {};
-    if (!opts?.silentConceal && (tbCfg.autoHide !== false || this.lastFullscreenByDisplay.get(displayId)) && !this.hoveredDisplays.has(displayId) && !this.hoverPreviewDisplays.has(displayId)) {
+    const isFullscreen = Boolean(this.lastFullscreenByDisplay.get(displayId));
+    const isMacDesktop = this.isMacTahoeDesktop(tbCfg);
+    if (!opts?.silentConceal) {
       const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
-      this.concealTaskbar(displayId, hideDelay);
+      if (closingSurface === 'mac-dock') {
+        const dockMode = this.getMacDockVisibilityMode(tbCfg);
+        if ((dockMode === 'auto-hide' || isFullscreen) && !this.macDockHoveredDisplays.has(displayId) && !this.hasSurfacePreview(displayId, 'mac-dock')) {
+          this.concealSurface(displayId, hideDelay, 'mac-dock');
+        } else if (isMacDesktop && dockMode === 'smart' && !isFullscreen) {
+          const disp = screen.getAllDisplays().find(d => d.id === displayId);
+          if (disp) this.syncMacDockCoverage(disp);
+        }
+      } else if (((!isMacDesktop && tbCfg.autoHide !== false) || isFullscreen) &&
+        !this.hoveredDisplays.has(displayId) && !this.hasSurfacePreview(displayId, 'bar')) {
+        this.concealSurface(displayId, hideDelay, 'bar');
+      }
     }
     return { ok: true };
   }
 
   expandCanvas(win, requestedHeight = 520, options = {}) {
     if (!win || win.isDestroyed()) return;
-    const dId = this.getDisplayIdForWindow(win);
-    if (dId === null) return;
+    const surface = this.getSurfaceForWindow(win);
+    if (!surface) return;
+    const { displayId: dId, role } = surface;
     if (options?.asTooltip) {
-      this.setWinIgnoreMouse(win, dId, false, 'popup');
+      this.setWinIgnoreMouse(win, dId, false, role);
       return;
     }
-    this.openPopupDisplays.add(dId);
+    const ownerSurface = role === 'popup'
+      ? (this.displayMap.get(dId)?.popupAnchorReq?.anchorSurface === 'mac-dock' ? 'mac-dock' : 'bar')
+      : role;
+    if (ownerSurface === 'mac-dock') this.macDockOpenPopupDisplays.add(dId);
+    else this.openPopupDisplays.add(dId);
   }
 
   collapseCanvas(win) {
@@ -3008,6 +3204,7 @@ class TaskbarManager {
     const dId = this.getDisplayIdForWindow(win);
     if (dId !== null) {
       this.openPopupDisplays.delete(dId);
+      this.macDockOpenPopupDisplays.delete(dId);
     }
   }
 
@@ -3034,16 +3231,25 @@ class TaskbarManager {
       if (Array.isArray(rects) && rects.length > 0) {
         const validRects = rects.filter(r => r && r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < b.height);
         if (validRects.length > 0) {
-          const pad = 12;
+          const pad = rectMap === this.macDockRects ? 8 : 12;
+          const bottomPad = rectMap === this.macDockRects ? 10 : 12;
           return validRects.some(r =>
             lx >= (r.left - pad) && lx <= (r.right + pad) &&
-            ly >= (r.top - pad) && ly <= (r.bottom + pad)
+            ly >= (r.top - pad) && ly <= (r.bottom + bottomPad)
           );
         }
       }
       if (rectMap === this.macDockRects) {
-        const macCenterMargin = Math.max(0, (b.width - 780) / 2);
-        return lx >= macCenterMargin && lx <= (b.width - macCenterMargin);
+        const reserveH = this.windowController?.getMacDockReserveHeight ? this.windowController.getMacDockReserveHeight(tbCfg) : 62;
+        const itemStride = (Math.max(28, Math.min(64, Number(tbCfg.macDockIconSize) || 38)) +
+          Math.max(2, Math.min(18, Number(tbCfg.macDockIconSpacing) || 8)) + 6);
+        const estItems = (Array.isArray(tbCfg.pinnedApps) ? tbCfg.pinnedApps.length : 6) + Math.min(6, this.cachedWindows?.length || 2);
+        const estW = Math.max(220, Math.min(b.width - 24, this.macDockLastCapsuleWidth.get(display.id) || (estItems * itemStride + 36)));
+        const isLeftAlign = (tbCfg.macDockAlignment || tbCfg.alignment) === 'left';
+        const leftBound = isLeftAlign ? 8 : Math.max(8, Math.round((b.width - estW) / 2));
+        const rightBound = Math.min(b.width - 8, leftBound + estW);
+        const topBound = Math.max(0, b.height - reserveH - 8);
+        return lx >= leftBound && lx <= rightBound && ly >= topBound && ly <= b.height;
       }
       // Fallback before renderer reports rects: keep entire bar height interactive across Start/Apps/Tray
       return lx >= 0 && lx < b.width && ly >= 0 && ly < b.height;
@@ -3067,15 +3273,14 @@ class TaskbarManager {
 
     const barHeight = this.getWorkAreaReserveHeight(tbCfg);
     const isTop = this.getEffectivePosition(tbCfg) === 'top';
-    const isMacDesktop = String(tbCfg.style || tbCfg.look || '').toLowerCase() === 'macos-tahoe-dock';
+    const isMacDesktop = this.isMacTahoeDesktop(tbCfg);
+    const dockMode = isMacDesktop ? this.getMacDockVisibilityMode(tbCfg) : (tbCfg.autoHide !== false ? 'auto-hide' : 'always');
     const dockCanvasHeight = isMacDesktop
       ? this.windowController.getMacDockCanvasHeight(display, tbCfg)
       : barHeight;
     const distanceFromTop = cursor.y - display.bounds.y;
     const distanceFromBottom = (display.bounds.y + display.bounds.height) - cursor.y;
-    const distFromEdge = isTop
-      ? distanceFromTop
-      : distanceFromBottom;
+    const distFromEdge = isTop ? distanceFromTop : distanceFromBottom;
 
     const isFs = Boolean(this.lastFullscreenByDisplay.get(display.id));
     const isD3DFs = Boolean(this.lastFullscreenIsD3DByDisplay.get(display.id));
@@ -3083,34 +3288,58 @@ class TaskbarManager {
       if (!isD3DFs && tbCfg.fullscreenEdgeReveal !== false) {
         const triggerSensitivity = Math.max(4, Number(tbCfg.revealSensitivity || 4));
         const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 350;
-        const reachedRevealEdge = isMacDesktop
-          ? (distanceFromTop <= triggerSensitivity || distanceFromBottom <= triggerSensitivity)
-          : distFromEdge <= triggerSensitivity;
-        const safelyAwayFromMacSurfaces = distanceFromTop > (barHeight + 20) && distanceFromBottom > (dockCanvasHeight + 20);
-        if (reachedRevealEdge) {
-          this.revealTaskbar(display.id);
-        } else if ((isMacDesktop ? safelyAwayFromMacSurfaces : distFromEdge > (barHeight + 20)) && !this.openPopupDisplays.has(display.id) && !this.hoverPreviewDisplays.has(display.id)) {
-          if (this.revealedDisplays.has(display.id)) {
-            this.concealTaskbar(display.id, hideDelay);
+        const barDist = isMacDesktop ? distanceFromTop : distFromEdge;
+        if (this.windows.has(display.id)) {
+          if (barDist <= triggerSensitivity) {
+            this.revealSurface(display.id, 'bar');
+          } else if (barDist > (barHeight + 20) && !this.hoveredDisplays.has(display.id) &&
+            !this.hasSurfacePopup(display.id, 'bar') && !this.hasSurfacePreview(display.id, 'bar')) {
+            if (this.revealedDisplays.has(display.id)) {
+              this.concealSurface(display.id, hideDelay, 'bar');
+            }
+          }
+        }
+        if (isMacDesktop && this.macDockWindows.has(display.id)) {
+          if (distanceFromBottom <= triggerSensitivity) {
+            this.revealSurface(display.id, 'mac-dock');
+          } else if (distanceFromBottom > (dockCanvasHeight + 20) && !this.macDockHoveredDisplays.has(display.id) &&
+            !this.hasSurfacePopup(display.id, 'mac-dock') && !this.hasSurfacePreview(display.id, 'mac-dock')) {
+            if (this.macDockRevealedDisplays.has(display.id)) {
+              this.concealSurface(display.id, hideDelay, 'mac-dock');
+            }
           }
         }
       }
-    } else if (tbCfg.autoHide !== false) {
+    } else {
       const triggerSensitivity = Math.max(8, tbCfg.revealSensitivity ? Number(tbCfg.revealSensitivity) : 8);
       const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
-
-      if (distFromEdge <= triggerSensitivity || (isMacDesktop && distanceFromBottom <= triggerSensitivity)) {
-        this.revealTaskbar(display.id);
-      } else if (distFromEdge > (barHeight + 20) && (!isMacDesktop || distanceFromBottom > dockCanvasHeight) && !this.hoveredDisplays.has(display.id) && !this.openPopupDisplays.has(display.id) && !this.hoverPreviewDisplays.has(display.id)) {
-        if (this.revealedDisplays.has(display.id)) {
-          this.concealTaskbar(display.id, hideDelay);
+      if (!isMacDesktop && tbCfg.autoHide !== false) {
+        if (distFromEdge <= triggerSensitivity) {
+          this.revealSurface(display.id, 'bar');
+        } else if (distFromEdge > (barHeight + 20) && !this.hoveredDisplays.has(display.id) &&
+          !this.hasSurfacePopup(display.id, 'bar') && !this.hasSurfacePreview(display.id, 'bar')) {
+          if (this.revealedDisplays.has(display.id)) {
+            this.concealSurface(display.id, hideDelay, 'bar');
+          }
+        }
+      }
+      if (isMacDesktop && dockMode === 'auto-hide' && this.macDockWindows.has(display.id)) {
+        if (distanceFromBottom <= triggerSensitivity) {
+          this.revealSurface(display.id, 'mac-dock');
+        } else if (distanceFromBottom > (dockCanvasHeight + 8) && !this.macDockHoveredDisplays.has(display.id) &&
+          !this.hasSurfacePopup(display.id, 'mac-dock') && !this.hasSurfacePreview(display.id, 'mac-dock')) {
+          if (this.macDockRevealedDisplays.has(display.id)) {
+            this.concealSurface(display.id, hideDelay, 'mac-dock');
+          }
         }
       }
     }
 
     if (isMacDesktop) {
-      for (const d of displays) {
-        if (d.id === display.id || this.macDockPeek.has(d.id)) this.syncMacDockCoverage(d, cursor);
+      if (dockMode === 'smart') {
+        for (const d of displays) {
+          if (d.id === display.id || this.macDockPeek.has(d.id)) this.syncMacDockCoverage(d, cursor);
+        }
       }
       const nowGaze = Date.now();
       if (!this._lastEyeGazeAt || (nowGaze - this._lastEyeGazeAt) >= 48) {
@@ -3180,109 +3409,206 @@ class TaskbarManager {
       const dockWin = this.macDockWindows.get(dId);
       const pWin = this.popupWindows.get(dId);
       const st = this.displayMap.get(dId);
-      if (pWin && !pWin.isDestroyed() && (this.openPopupDisplays.has(dId) || st?.popupOpen)) {
+      if (pWin && !pWin.isDestroyed() && (this.hasAnyOpenPopup(dId) || st?.popupOpen)) {
         this.setWinIgnoreMouse(pWin, dId, false, 'popup');
       }
-      const isMac = this.isMacTahoeDesktop(tbCfg);
       const isFullscreen = Boolean(this.lastFullscreenByDisplay.get(dId));
-      if (tbCfg.autoHide !== false && !this.revealedDisplays.has(dId) && !this.openPopupDisplays.has(dId) && !this.hoverPreviewDisplays.has(dId)) {
-        // Keep the slim Mac top menu bar pinned & interactive unless an app is fullscreen.
-        if (win && !win.isDestroyed()) {
-          if (isMac && !isFullscreen && !this.suppressedMacTopDisplays.has(dId) && dId === display.id) {
-            const overTopSurface = this.isCursorInsideDockOrPopup(display, win, cursor, this.dockRects);
-            setIgnoreWithHysteresis(win, dId, !overTopSurface, 'bar');
-          } else {
-            setIgnoreWithHysteresis(win, dId, true, 'bar');
-          }
-        }
-        if (dockWin && !dockWin.isDestroyed()) setIgnoreWithHysteresis(dockWin, dId, true, 'mac-dock');
-        continue;
-      }
-      if (dId === display.id) {
-        if (win && !win.isDestroyed()) {
+      const isOnThisDisplay = dId === display.id;
+
+      // 1. Independent Upper Bar hit-testing (bar role)
+      if (win && !win.isDestroyed()) {
+        const barInteractiveEligible = isMacDesktop
+          ? (!isFullscreen && !this.suppressedMacTopDisplays.has(dId)) || this.revealedDisplays.has(dId) || this.hasSurfacePopup(dId, 'bar') || this.hasSurfacePreview(dId, 'bar')
+          : (tbCfg.autoHide === false || this.revealedDisplays.has(dId) || this.hasSurfacePopup(dId, 'bar') || this.hasSurfacePreview(dId, 'bar'));
+        if (isOnThisDisplay && barInteractiveEligible && win.isVisible()) {
           const overTopSurface = this.isCursorInsideDockOrPopup(display, win, cursor, this.dockRects);
           setIgnoreWithHysteresis(win, dId, !overTopSurface, 'bar');
+        } else {
+          setIgnoreWithHysteresis(win, dId, true, 'bar');
         }
-        if (dockWin && !dockWin.isDestroyed()) {
+      }
+
+      // 2. Independent Bottom Mac Dock hit-testing (mac-dock role)
+      if (dockWin && !dockWin.isDestroyed()) {
+        const dockVisibleNow = isFullscreen
+          ? (this.macDockRevealedDisplays.has(dId) || this.hasSurfacePopup(dId, 'mac-dock') || this.hasSurfacePreview(dId, 'mac-dock'))
+          : (dockMode === 'always' ||
+            (dockMode === 'smart' && (!this.macDockCovered.has(dId) || this.macDockPeek.has(dId))) ||
+            this.macDockRevealedDisplays.has(dId) ||
+            this.macDockHoveredDisplays.has(dId) ||
+            this.hasSurfacePopup(dId, 'mac-dock') ||
+            this.hasSurfacePreview(dId, 'mac-dock'));
+        if (isOnThisDisplay && dockVisibleNow && dockWin.isVisible()) {
           const overBottomDock = this.isCursorInsideDockOrPopup(display, dockWin, cursor, this.macDockRects);
           setIgnoreWithHysteresis(dockWin, dId, !overBottomDock, 'mac-dock');
+        } else {
+          setIgnoreWithHysteresis(dockWin, dId, true, 'mac-dock');
         }
-      } else {
-        if (win && !win.isDestroyed()) setIgnoreWithHysteresis(win, dId, true, 'bar');
-        if (dockWin && !dockWin.isDestroyed()) setIgnoreWithHysteresis(dockWin, dId, true, 'mac-dock');
       }
     }
   }
 
-  revealTaskbar(displayId) {
+  revealTaskbar(displayId, role = 'bar') {
+    this.revealSurface(displayId, role);
+  }
+
+  revealSurface(displayId, role = 'bar') {
     if (!this.settings?.customTaskbar?.enabled) return;
     const isFs = Boolean(this.lastFullscreenByDisplay.get(displayId));
     const isD3D = Boolean(this.lastFullscreenIsD3DByDisplay.get(displayId));
     if (isFs && (isD3D || this.settings?.customTaskbar?.fullscreenEdgeReveal === false)) return;
+
+    if (role === 'mac-dock') {
+      const dockWin = this.macDockWindows.get(displayId);
+      const timer = this.macDockHideTimers.get(displayId);
+      if (timer) {
+        clearTimeout(timer);
+        this.macDockHideTimers.delete(displayId);
+      }
+      this.windowController.nextTransitionGen(displayId, 'mac-dock');
+      this.macDockDisplayStates.set(displayId, 'VISIBLE');
+      const alreadyRevealed = this.macDockRevealedDisplays.has(displayId);
+      this.macDockRevealedDisplays.add(displayId);
+      if (dockWin && !dockWin.isDestroyed() && dockWin.webContents && !dockWin.webContents.isDestroyed()) {
+        if (!alreadyRevealed || !dockWin.isVisible()) {
+          try { dockWin.webContents.setBackgroundThrottling(false); } catch { }
+          dockWin.webContents.send('taskbar:visibility-state', { visible: true });
+          dockWin.webContents.send('taskbar:set-revealed', true);
+          this.windowController.commitVisibility(displayId, dockWin, true, 'revealSurface:mac-dock');
+        }
+        const zLevel = (isFs || (this.macDockCovered.has(displayId) && this.macDockPeek.has(displayId)) || this.getMacDockVisibilityMode() === 'auto-hide')
+          ? 'screen-saver'
+          : 'status';
+        this.windowController.commitZOrder(displayId, dockWin, true, zLevel, 'revealSurface:mac-dock', 'TaskbarManager', 'mac-dock');
+        this.setWinIgnoreMouse(dockWin, displayId, false, 'mac-dock');
+        try { dockWin.webContents.send('taskbar:request-geometry'); } catch { }
+      }
+      return;
+    }
+
     const timer = this.hideTimers.get(displayId);
     if (timer) {
       clearTimeout(timer);
       this.hideTimers.delete(displayId);
     }
-    const gen = this.windowController.nextTransitionGen(displayId);
+    const gen = this.windowController.nextTransitionGen(displayId, 'bar');
     this.displayStates.set(displayId, 'VISIBLE');
-    if (this.revealedDisplays.has(displayId)) return;
-    this.revealedDisplays.add(displayId);
-
     const win = this.windows.get(displayId);
+    const alreadyRevealed = this.revealedDisplays.has(displayId);
+    this.revealedDisplays.add(displayId);
+    if (alreadyRevealed && win && !win.isDestroyed() && win.isVisible()) return;
+
     if (!this.suppressedMacTopDisplays.has(displayId) && win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
       try { win.webContents.setBackgroundThrottling(false); } catch { }
       win.webContents.send('taskbar:visibility-state', { visible: true });
-      this.windowController.commitVisibility(displayId, win, true, 'revealTaskbar');
-      this.windowController.commitZOrder(displayId, win, true, this.getBarZOrderLevel(), 'revealTaskbar');
+      this.windowController.commitVisibility(displayId, win, true, 'revealSurface:bar');
+      this.windowController.commitZOrder(displayId, win, true, this.getBarZOrderLevel(), 'revealSurface:bar', 'TaskbarManager', 'bar');
       win.webContents.send('taskbar:set-revealed', true);
-      this.setWinIgnoreMouse(win, displayId, false);
+      this.setWinIgnoreMouse(win, displayId, false, 'bar');
       setTimeout(() => {
-        if (this.windowController.isTransitionCurrent(displayId, gen)) {
+        if (this.windowController.isTransitionCurrent(displayId, gen, 'bar')) {
           this.applyDisplayGlass(displayId);
         }
       }, 180);
     }
-    const dockWin = this.macDockWindows.get(displayId);
-    if (dockWin && !dockWin.isDestroyed() && dockWin.webContents && !dockWin.webContents.isDestroyed()) {
-      try { dockWin.webContents.setBackgroundThrottling(false); } catch { }
-      dockWin.webContents.send('taskbar:visibility-state', { visible: true });
-      dockWin.webContents.send('taskbar:set-revealed', true);
-      this.windowController.commitVisibility(displayId, dockWin, true, 'revealTaskbar:mac-dock');
-      this.windowController.commitZOrder(displayId, dockWin, true, 'status', 'revealTaskbar:mac-dock', 'TaskbarManager', 'mac-dock');
-      this.setWinIgnoreMouse(dockWin, displayId, false, 'mac-dock');
-    }
   }
 
-  concealTaskbar(displayId, delay = 400) {
+  concealTaskbar(displayId, delay = 400, role = 'bar') {
+    this.concealSurface(displayId, delay, role);
+  }
+
+  concealSurface(displayId, delay = 400, role = 'bar') {
+    const tbCfg = this.settings?.customTaskbar || {};
     const isFullscreen = Boolean(this.lastFullscreenByDisplay.get(displayId));
-    if (this.settings?.customTaskbar?.autoHide === false && !isFullscreen) return;
-    if (this.hoveredDisplays.has(displayId) || this.openPopupDisplays.has(displayId) || this.hoverPreviewDisplays.has(displayId)) return;
+    const isMacDesktop = this.isMacTahoeDesktop(tbCfg);
+
+    if (role === 'mac-dock') {
+      const dockMode = this.getMacDockVisibilityMode(tbCfg);
+      if (dockMode === 'always' && !isFullscreen) return;
+      if (this.macDockHoveredDisplays.has(displayId) || this.hasSurfacePopup(displayId, 'mac-dock') || this.hasSurfacePreview(displayId, 'mac-dock')) {
+        return;
+      }
+      if (delay > 0) {
+        if (this.macDockHideTimers.has(displayId)) return;
+        this.macDockDisplayStates.set(displayId, 'HIDING');
+        const t = setTimeout(() => {
+          this.macDockHideTimers.delete(displayId);
+          this.doConcealSurface(displayId, 'mac-dock');
+        }, delay);
+        this.macDockHideTimers.set(displayId, t);
+      } else {
+        this.doConcealSurface(displayId, 'mac-dock');
+      }
+      return;
+    }
+
+    // Upper menu bar in Mac Desktop mode never conceals outside fullscreen.
+    if (isMacDesktop && !isFullscreen) return;
+    if (!isMacDesktop && tbCfg.autoHide === false && !isFullscreen) return;
+    if (this.hoveredDisplays.has(displayId) || this.hasSurfacePopup(displayId, 'bar') || this.hasSurfacePreview(displayId, 'bar')) return;
 
     if (delay > 0) {
       if (this.hideTimers.has(displayId)) return;
       this.displayStates.set(displayId, 'HIDING');
       const t = setTimeout(() => {
         this.hideTimers.delete(displayId);
-        this.doConceal(displayId);
+        this.doConcealSurface(displayId, 'bar');
       }, delay);
       this.hideTimers.set(displayId, t);
     } else {
-      this.doConceal(displayId);
+      this.doConcealSurface(displayId, 'bar');
     }
   }
 
-  doConceal(displayId) {
-    if (this.hoveredDisplays.has(displayId) || this.openPopupDisplays.has(displayId) || this.hoverPreviewDisplays.has(displayId)) {
+  doConceal(displayId, role = 'bar') {
+    this.doConcealSurface(displayId, role);
+  }
+
+  doConcealSurface(displayId, role = 'bar') {
+    const isMacDesktop = this.isMacTahoeDesktop(this.settings?.customTaskbar || {});
+    const isFullscreen = Boolean(this.lastFullscreenByDisplay.get(displayId));
+
+    if (role === 'mac-dock') {
+      if (this.macDockHoveredDisplays.has(displayId) || this.hasSurfacePopup(displayId, 'mac-dock') || this.hasSurfacePreview(displayId, 'mac-dock')) {
+        this.macDockDisplayStates.set(displayId, 'VISIBLE');
+        return;
+      }
+      const gen = this.windowController.nextTransitionGen(displayId, 'mac-dock');
+      this.macDockRevealedDisplays.delete(displayId);
+      this.macDockDisplayStates.set(displayId, isFullscreen ? 'FULLSCREEN' : 'HIDDEN');
+      if (this.dwmPreviewOwnerDisplayId === displayId && (this.hoverPreviewSurfaceByDisplay.get(displayId) || 'mac-dock') === 'mac-dock') {
+        this.dwmPreviewOwnerDisplayId = null;
+        try { this.mediaController?.clearDwmPreviews?.(); } catch { }
+      }
+      const dockWin = this.macDockWindows.get(displayId);
+      if (dockWin && !dockWin.isDestroyed() && dockWin.webContents && !dockWin.webContents.isDestroyed()) {
+        dockWin.webContents.send('taskbar:set-revealed', false);
+        this.setWinIgnoreMouse(dockWin, displayId, true, 'mac-dock');
+        setTimeout(() => {
+          if (!this.windowController.isTransitionCurrent(displayId, gen, 'mac-dock') || this.macDockRevealedDisplays.has(displayId)) return;
+          if (!isFullscreen && this.getMacDockVisibilityMode() === 'always') return;
+          if (isFullscreen || this.getMacDockVisibilityMode() === 'auto-hide') {
+            this.windowController.commitZOrder(displayId, dockWin, false, 'normal', 'doConcealSurface:mac-dock', 'TaskbarManager', 'mac-dock');
+            this.windowController.commitVisibility(displayId, dockWin, false, 'doConcealSurface:mac-dock');
+          }
+          if (!dockWin.isDestroyed() && dockWin.webContents && !dockWin.webContents.isDestroyed()) {
+            dockWin.webContents.send('taskbar:visibility-state', { visible: false });
+            try { dockWin.webContents.setBackgroundThrottling(true); } catch { }
+          }
+        }, 220);
+      }
+      return;
+    }
+
+    if (isMacDesktop && !isFullscreen) return;
+    if (this.hoveredDisplays.has(displayId) || this.hasSurfacePopup(displayId, 'bar') || this.hasSurfacePreview(displayId, 'bar')) {
       this.displayStates.set(displayId, 'VISIBLE');
       return;
     }
-    const gen = this.windowController.nextTransitionGen(displayId);
-    const isMacDesktop = this.isMacTahoeDesktop(this.settings?.customTaskbar || {});
-    const isFullscreen = Boolean(this.lastFullscreenByDisplay.get(displayId));
+    const gen = this.windowController.nextTransitionGen(displayId, 'bar');
     this.revealedDisplays.delete(displayId);
     this.displayStates.set(displayId, isFullscreen ? 'FULLSCREEN' : 'HIDDEN');
-    if (this.dwmPreviewOwnerDisplayId === displayId) {
+    if (this.dwmPreviewOwnerDisplayId === displayId && (this.hoverPreviewSurfaceByDisplay.get(displayId) || 'bar') === 'bar') {
       this.dwmPreviewOwnerDisplayId = null;
       try {
         this.mediaController?.clearDwmPreviews?.();
@@ -3292,16 +3618,14 @@ class TaskbarManager {
     }
 
     const win = this.windows.get(displayId);
-    // In Mac Tahoe Desktop mode, the 32px upper menu bar owns a reserved top strip and must never
-    // vanish on non-fullscreen auto-hide transitions (which only conceal the bottom Mac dock).
     if ((!isMacDesktop || isFullscreen) && win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
       win.webContents.send('taskbar:set-revealed', false);
-      this.setWinIgnoreMouse(win, displayId, true);
+      this.setWinIgnoreMouse(win, displayId, true, 'bar');
       setTimeout(() => {
-        if (!this.windowController.isTransitionCurrent(displayId, gen)) return;
+        if (!this.windowController.isTransitionCurrent(displayId, gen, 'bar')) return;
         if (!this.revealedDisplays.has(displayId)) {
           if (this.lastFullscreenByDisplay.get(displayId) && win && !win.isDestroyed()) {
-            this.windowController.commitZOrder(displayId, win, false, 'normal', 'doConceal:fullscreen');
+            this.windowController.commitZOrder(displayId, win, false, 'normal', 'doConceal:fullscreen', 'TaskbarManager', 'bar');
             this.windowController.commitVisibility(displayId, win, false, 'doConceal:fullscreen');
           }
           if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
@@ -3312,25 +3636,35 @@ class TaskbarManager {
         }
       }, 220);
     }
-    const dockWin = this.macDockWindows.get(displayId);
-    if (dockWin && !dockWin.isDestroyed() && dockWin.webContents && !dockWin.webContents.isDestroyed()) {
-      dockWin.webContents.send('taskbar:set-revealed', false);
-      this.setWinIgnoreMouse(dockWin, displayId, true, 'mac-dock');
-      setTimeout(() => {
-        if (!this.windowController.isTransitionCurrent(displayId, gen) || this.revealedDisplays.has(displayId)) return;
-        if (this.lastFullscreenByDisplay.get(displayId)) {
-          this.windowController.commitZOrder(displayId, dockWin, false, 'normal', 'doConceal:fullscreen:mac-dock', 'TaskbarManager', 'mac-dock');
-          this.windowController.commitVisibility(displayId, dockWin, false, 'doConceal:fullscreen:mac-dock');
-        }
-        if (!dockWin.isDestroyed() && dockWin.webContents && !dockWin.webContents.isDestroyed()) {
-          dockWin.webContents.send('taskbar:visibility-state', { visible: false });
-          try { dockWin.webContents.setBackgroundThrottling(true); } catch { }
-        }
-      }, 220);
-    }
   }
 
-  setHoverState(displayId, hovered) {
+  setHoverState(displayId, hovered, role = 'bar') {
+    const tbCfg = this.settings.customTaskbar || {};
+    const isMacDesktop = this.isMacTahoeDesktop(tbCfg);
+    if (role === 'mac-dock') {
+      if (hovered) {
+        this.macDockHoveredDisplays.add(displayId);
+        const timer = this.macDockHideTimers.get(displayId);
+        if (timer) {
+          clearTimeout(timer);
+          this.macDockHideTimers.delete(displayId);
+        }
+        const dockMode = this.getMacDockVisibilityMode(tbCfg);
+        if (dockMode === 'auto-hide' || Boolean(this.lastFullscreenByDisplay.get(displayId))) {
+          this.revealSurface(displayId, 'mac-dock');
+        }
+      } else {
+        this.macDockHoveredDisplays.delete(displayId);
+        const dockMode = this.getMacDockVisibilityMode(tbCfg);
+        const isFs = Boolean(this.lastFullscreenByDisplay.get(displayId));
+        if ((dockMode === 'auto-hide' || isFs) && !this.hasSurfacePopup(displayId, 'mac-dock') && !this.hasSurfacePreview(displayId, 'mac-dock')) {
+          const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
+          this.concealSurface(displayId, hideDelay, 'mac-dock');
+        }
+      }
+      return;
+    }
+
     if (hovered) {
       this.hoveredDisplays.add(displayId);
       const timer = this.hideTimers.get(displayId);
@@ -3338,13 +3672,13 @@ class TaskbarManager {
         clearTimeout(timer);
         this.hideTimers.delete(displayId);
       }
-      this.revealTaskbar(displayId);
+      this.revealSurface(displayId, 'bar');
     } else {
       this.hoveredDisplays.delete(displayId);
-      const tbCfg = this.settings.customTaskbar || {};
       const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
-      if (tbCfg.autoHide !== false) {
-        this.concealTaskbar(displayId, hideDelay);
+      const isFs = Boolean(this.lastFullscreenByDisplay.get(displayId));
+      if ((!isMacDesktop && tbCfg.autoHide !== false) || isFs) {
+        this.concealSurface(displayId, hideDelay, 'bar');
       }
     }
   }
@@ -3488,11 +3822,17 @@ class TaskbarManager {
     const autoHide = tbCfg.autoHide !== false;
     const isTop = this.getEffectivePosition(tbCfg) === 'top';
     const rawWorkAreaMode = tbCfg.workAreaMode || 'reserved';
-    const isTahoeTopMenuBar = String(tbCfg.style || tbCfg.look || '').toLowerCase() === 'macos-tahoe-dock';
+    const isTahoeTopMenuBar = this.isMacTahoeDesktop(tbCfg);
+    const dockMode = isTahoeTopMenuBar ? this.getMacDockVisibilityMode(tbCfg) : 'always';
+    const reserveMacBottomDock = isTahoeTopMenuBar && dockMode === 'always' && (tbCfg.macDockWorkArea !== 'overlay');
+    const dockReserveHeight = reserveMacBottomDock && this.windowController?.getMacDockReserveHeight
+      ? this.windowController.getMacDockReserveHeight(tbCfg)
+      : 0;
 
     // Real per-monitor SHAppBarMessage edge reservation:
     // - When native taskbar is hidden and custom bar is fixed (not autoHide) and reserved: reserve on every active display (top or bottom).
     // - When native bottom taskbar is kept visible and custom bar is fixed at top + reserved: register top AppBar alongside Windows' bottom taskbar!
+    // - In Mac Tahoe Always-Visible Dock mode, reserve top edge on primary display AND bottom dock edge on each active dock display.
     const shouldReserve = (isTahoeTopMenuBar || (rawWorkAreaMode === 'reserved' && !autoHide)) && (
       nativeMode === 'hide' ||
       (nativeMode === 'keep' && isTop)
@@ -3503,7 +3843,7 @@ class TaskbarManager {
       .map(d => `${d.id}:${d.bounds.x},${d.bounds.y},${d.bounds.width},${d.bounds.height}@${d.scaleFactor || 1}`)
       .join(';');
     const fullscreenReleased = Array.from(this.fullscreenWorkAreaReleasedDisplays).sort().join(',');
-    const targetKey = `${mode}|${nativeMode}|${allDisplaysEnabled}|${autoHide}|${this._nativePartialVisibility ? 'partial' : 'full'}|${tbCfg.style || 'dock'}|${barHeight}|${canvasHeight}|${isTop}|${fullscreenReleased}|${displaySig}|${primary.id}`;
+    const targetKey = `${mode}|${nativeMode}|${allDisplaysEnabled}|${autoHide}|${this._nativePartialVisibility ? 'partial' : 'full'}|${tbCfg.style || 'dock'}|${dockMode}|${dockReserveHeight}|${barHeight}|${canvasHeight}|${isTop}|${fullscreenReleased}|${displaySig}|${primary.id}`;
     if (this._lastAppliedWorkAreaKey === targetKey) {
       return { ok: true, mode, cached: true };
     }
@@ -3527,6 +3867,7 @@ class TaskbarManager {
         }
         this.workAreaStatusByDisplay.set(d.id, { mode: 'overlay', reservedConfirmed: false, reason: '' });
       }
+      this.macDockReservedDisplays.clear();
       this.syncMacTopSurfaceSafety(activeDisplays, tbCfg, 'overlay-mode');
       this.broadcastDisplayInfo();
       return { ok: true, mode: 'overlay', monitors: [] };
@@ -3534,6 +3875,7 @@ class TaskbarManager {
 
     const specs = [];
     const specDisplayIds = [];
+    const specRoles = [];
     const reservationDisplays = ((isTahoeTopMenuBar || (this._nativePartialVisibility && nativeMode === 'hide' && !isTop))
       ? activeDisplays.filter(display => display.id === primary.id)
       : activeDisplays).filter(display => !this.fullscreenWorkAreaReleasedDisplays.has(display.id));
@@ -3558,6 +3900,36 @@ class TaskbarManager {
         hwnd: '0'
       });
       specDisplayIds.push(display.id);
+      specRoles.push('bar');
+    }
+    if (reserveMacBottomDock && dockReserveHeight > 0) {
+      const dockResDisplays = activeDisplays.filter(display =>
+        !this.fullscreenWorkAreaReleasedDisplays.has(display.id) &&
+        (nativeMode === 'hide' || display.id !== primary.id)
+      );
+      for (const display of dockResDisplays) {
+        const dockWin = this.macDockWindows.get(display.id) || this.windows.get(display.id) || null;
+        const { x, y, width, height } = display.bounds;
+        const dockDip = {
+          x,
+          y: y + height - dockReserveHeight,
+          width,
+          height: dockReserveHeight
+        };
+        const physDock = this.dipToPhysForDisplay(display, dockWin, dockDip);
+        const bm = this._findBaselineMonitor(display, null);
+        specs.push({
+          device: bm?.device || '',
+          left: physDock.x,
+          top: physDock.y,
+          right: physDock.x + physDock.width,
+          bottom: physDock.y + physDock.height,
+          edge: 3,
+          hwnd: '0'
+        });
+        specDisplayIds.push(display.id);
+        specRoles.push('mac-dock');
+      }
     }
 
     if (!this.mediaController || typeof this.mediaController.syncAppBarsAsync !== 'function') {
@@ -3581,31 +3953,53 @@ class TaskbarManager {
     }
 
     const monResults = Array.isArray(syncRes?.data?.monitors) ? syncRes.data.monitors : [];
-    const matchedIds = new Set();
-    let anyUnconfirmed = !syncRes?.ok || monResults.length !== specs.length;
+    const matchedSpecIndices = new Set();
+    const matchedBarDisplayIds = new Set();
+    this.macDockReservedDisplays.clear();
+    let anyBarUnconfirmed = false;
 
-    const matchDisplayForResult = (mr, idx) => {
+    const matchSpecIndexForResult = (mr, idx) => {
+      if (idx < specs.length && !matchedSpecIndices.has(idx)) {
+        const spDirect = specs[idx];
+        const devOk = !mr?.device || !spDirect?.device ||
+          String(spDirect.device).toLowerCase() === String(mr.device).toLowerCase();
+        if (devOk) return idx;
+      }
+      if (mr?.device && Array.isArray(mr?.requestedWork) && mr.requestedWork.length === 4) {
+        const [rl, rt, rr, rb] = mr.requestedWork.map(Number);
+        const byReq = specs.findIndex((sp, sIdx) => !matchedSpecIndices.has(sIdx) &&
+          sp.device && String(sp.device).toLowerCase() === String(mr.device).toLowerCase() &&
+          Math.abs(sp.top - rt) <= 12 && Math.abs(sp.bottom - rb) <= 12 && Math.abs(sp.left - rl) <= 12 && Math.abs(sp.right - rr) <= 12);
+        if (byReq >= 0) return byReq;
+      }
       if (mr?.device) {
-        const idxByDev = specs.findIndex((sp, sIdx) => !matchedIds.has(specDisplayIds[sIdx]) && sp.device && String(sp.device).toLowerCase() === String(mr.device).toLowerCase());
-        if (idxByDev >= 0) return specDisplayIds[idxByDev];
+        const idxByDev = specs.findIndex((sp, sIdx) => !matchedSpecIndices.has(sIdx) && sp.device && String(sp.device).toLowerCase() === String(mr.device).toLowerCase());
+        if (idxByDev >= 0) return idxByDev;
       }
       if (Array.isArray(mr?.monitor) && mr.monitor.length === 4) {
         const [ml, mt, mrR, mb] = mr.monitor.map(Number);
-        const idxByRect = specs.findIndex((sp, sIdx) => !matchedIds.has(specDisplayIds[sIdx]) && sp.left >= ml - 8 && sp.right <= mrR + 8 && sp.top >= mt - 8 && sp.bottom <= mb + 8);
-        if (idxByRect >= 0) return specDisplayIds[idxByRect];
+        const idxByRect = specs.findIndex((sp, sIdx) => !matchedSpecIndices.has(sIdx) && sp.left >= ml - 8 && sp.right <= mrR + 8 && sp.top >= mt - 8 && sp.bottom <= mb + 8);
+        if (idxByRect >= 0) return idxByRect;
       }
-      if (mr?.device || Array.isArray(mr?.monitor) || matchedIds.has(specDisplayIds[idx])) return undefined;
-      return specDisplayIds[idx];
+      if (!matchedSpecIndices.has(idx) && idx < specs.length) return idx;
+      return -1;
     };
 
     monResults.forEach((mr, idx) => {
-      const dId = matchDisplayForResult(mr, idx);
-      if (dId === undefined) return;
-      matchedIds.add(dId);
+      const sIdx = matchSpecIndexForResult(mr, idx);
+      if (sIdx < 0) return;
+      matchedSpecIndices.add(sIdx);
+      const dId = specDisplayIds[sIdx];
+      const specRole = specRoles[sIdx] || 'bar';
+      if (specRole !== 'bar') {
+        if (mr?.reservedConfirmed) this.macDockReservedDisplays.add(dId);
+        return;
+      }
+      matchedBarDisplayIds.add(dId);
       const st = this.displayMap.get(dId);
       const disp = displays.find(d => d.id === dId);
       const confirmed = Boolean(mr?.reservedConfirmed);
-      if (!confirmed) anyUnconfirmed = true;
+      if (!confirmed) anyBarUnconfirmed = true;
       const dipWork = confirmed && disp ? this.physWorkToDip(disp, mr.actualWork) : null;
       if (st) {
         st.reservationMode = confirmed ? 'reserved' : 'overlay';
@@ -3635,8 +4029,9 @@ class TaskbarManager {
       });
     });
 
+    const barSpecDisplayIds = specDisplayIds.filter((_, i) => specRoles[i] === 'bar');
     for (const d of displays) {
-      if (!matchedIds.has(d.id)) {
+      if (!matchedBarDisplayIds.has(d.id)) {
         const st = this.displayMap.get(d.id);
         if (st) {
           st.reservationMode = 'overlay';
@@ -3646,19 +4041,20 @@ class TaskbarManager {
         this.workAreaStatusByDisplay.set(d.id, {
           mode: 'overlay',
           reservedConfirmed: false,
-          reason: specDisplayIds.includes(d.id) ? (syncRes?.reason || 'appbar_missing_result') : 'display_not_active'
+          reason: barSpecDisplayIds.includes(d.id) ? (syncRes?.reason || 'appbar_missing_result') : 'display_not_active'
         });
       }
     }
 
-    if (specDisplayIds.some(id => !matchedIds.has(id))) anyUnconfirmed = true;
+    if (barSpecDisplayIds.some(id => !matchedBarDisplayIds.has(id))) anyBarUnconfirmed = true;
+    const anyUnconfirmed = anyBarUnconfirmed;
     if (anyUnconfirmed) this._lastAppliedWorkAreaKey = null;
     this.broadcast('taskbar:workarea-status', {
       ok: !anyUnconfirmed,
       mode: anyUnconfirmed ? 'overlay-fallback' : 'reserved',
       monitors: monResults
     });
-    if (!this.openPopupDisplays.size) {
+    if (!this.hasAnyOpenPopup(primary.id)) {
       this.syncMacTopSurfaceSafety(activeDisplays, tbCfg, anyUnconfirmed ? 'reservation-unconfirmed' : 'reservation-confirmed');
       this.scheduleMacTopSurfaceSafetyVerification(activeDisplays, tbCfg, anyUnconfirmed ? 'reservation-unconfirmed' : 'reservation-confirmed');
     }
@@ -4683,7 +5079,7 @@ Add-Type -TypeDefinition $c -Language CSharp
           if (typeof this.mediaController.getRunningWindows === 'function') {
             this.mediaController.getRunningWindows();
           }
-          if (this.openPopupDisplays.size > 0 && typeof this.mediaController.getSystemTrayApps === 'function') {
+          if ((this.openPopupDisplays.size > 0 || this.macDockOpenPopupDisplays.size > 0) && typeof this.mediaController.getSystemTrayApps === 'function') {
             this.mediaController.getSystemTrayApps();
           }
         }, 10000);
@@ -4755,15 +5151,20 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (hideForFullscreen) {
         this.macDockPeek.delete(displayId);
         this.hoveredDisplays.delete(displayId);
+        this.macDockHoveredDisplays.delete(displayId);
         this.hoverPreviewDisplays.delete(displayId);
-        if (this.openPopupDisplays.has(displayId)) {
-          this.closePopup(displayId, { silentConceal: true });
+        this.hoverPreviewSurfaceByDisplay.delete(displayId);
+        if (this.hasAnyOpenPopup(displayId)) {
+          this.closePopup(displayId, { silentConceal: true, force: true });
         }
         this.openPopupDisplays.delete(displayId);
-        this.doConceal(displayId);
-        this.windowController.nextTransitionGen(displayId);
+        this.macDockOpenPopupDisplays.delete(displayId);
+        this.doConcealSurface(displayId, 'bar');
+        this.doConcealSurface(displayId, 'mac-dock');
+        this.windowController.nextTransitionGen(displayId, 'bar');
+        this.windowController.nextTransitionGen(displayId, 'mac-dock');
         if (win && !win.isDestroyed()) {
-          this.windowController.commitZOrder(displayId, win, false, 'normal', 'fullscreen:enter');
+          this.windowController.commitZOrder(displayId, win, false, 'normal', 'fullscreen:enter', 'TaskbarManager', 'bar');
           this.setWinIgnoreMouse(win, displayId, true, 'bar');
           this.windowController.commitVisibility(displayId, win, false, 'fullscreen:enter');
         }
@@ -4773,30 +5174,32 @@ Add-Type -TypeDefinition $c -Language CSharp
           this.windowController.commitVisibility(displayId, dockWin, false, 'fullscreen:enter:mac-dock');
         }
       } else {
+        const dockMode = this.getMacDockVisibilityMode(tbCfgNow);
         if (tbCfgNow.enabled) {
           if (win && !win.isDestroyed()) {
             if (isTahoeNow) {
               this.suppressedMacTopDisplays.delete(displayId);
-              this.windowController.commitVisibility(displayId, win, true, 'fullscreen:exit:mac-bar');
+              this.revealSurface(displayId, 'bar');
               this.alignMacMenu(displayId, win);
-              this.windowController.commitZOrder(displayId, win, true, this.getBarZOrderLevel(tbCfgNow), 'fullscreen:exit:mac-bar');
-              this.setWinIgnoreMouse(win, displayId, false, 'bar');
+            } else if (tbCfgNow.autoHide === false) {
+              this.revealSurface(displayId, 'bar');
             } else if (!this.suppressedMacTopDisplays.has(displayId)) {
-              this.windowController.commitVisibility(displayId, win, true, 'fullscreen:exit');
-              this.windowController.commitZOrder(displayId, win, true, this.getBarZOrderLevel(tbCfgNow), 'fullscreen:exit');
+              this.applyDisplayGlass(displayId);
             }
           }
           if (dockWin && !dockWin.isDestroyed()) {
-            this.windowController.commitVisibility(displayId, dockWin, true, 'fullscreen:exit:mac-dock');
-            this.windowController.commitZOrder(displayId, dockWin, true, 'status', 'fullscreen:exit:mac-dock', 'TaskbarManager', 'mac-dock');
-            this.setWinIgnoreMouse(dockWin, displayId, false, 'mac-dock');
+            if (dockMode === 'always') {
+              this.macDockCovered.delete(displayId);
+              this.macDockPeek.delete(displayId);
+              this.revealSurface(displayId, 'mac-dock');
+            } else if (dockMode === 'smart') {
+              this.syncMacDockCoverage(display);
+            } else {
+              this.doConcealSurface(displayId, 'mac-dock');
+            }
           }
         }
-        if (tbCfgNow.enabled && tbCfgNow.autoHide === false) {
-          this.revealTaskbar(displayId);
-        } else {
-          this.applyDisplayGlass(displayId);
-        }
+        this.applyDisplayGlass(displayId);
       }
     }
     if (workAreaReservationChanged) {
@@ -5598,6 +6001,7 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (dId === null) return;
       const st = this.displayMap.get(dId);
       if (st) st.popupHover = Boolean(hovered);
+      const targetRole = st?.popupAnchorReq?.anchorSurface === 'mac-dock' ? 'mac-dock' : 'bar';
       const barWin = this.windows.get(dId);
       for (const surface of [barWin, this.macDockWindows.get(dId)]) {
         if (!surface || surface.isDestroyed() || surface.webContents.isDestroyed()) continue;
@@ -5611,16 +6015,36 @@ Add-Type -TypeDefinition $c -Language CSharp
         } catch { }
       }
       if (hovered) {
-        this.hoveredDisplays.add(dId);
-        const timer = this.hideTimers.get(dId);
-        if (timer) { clearTimeout(timer); this.hideTimers.delete(dId); }
-        this.revealTaskbar(dId);
+        if (targetRole === 'mac-dock') {
+          this.macDockHoveredDisplays.add(dId);
+          const timer = this.macDockHideTimers.get(dId);
+          if (timer) { clearTimeout(timer); this.macDockHideTimers.delete(dId); }
+          if (this.getMacDockVisibilityMode() === 'auto-hide' || Boolean(this.lastFullscreenByDisplay.get(dId))) {
+            this.revealSurface(dId, 'mac-dock');
+          }
+        } else {
+          this.hoveredDisplays.add(dId);
+          const timer = this.hideTimers.get(dId);
+          if (timer) { clearTimeout(timer); this.hideTimers.delete(dId); }
+          this.revealSurface(dId, 'bar');
+        }
       } else {
-        this.hoveredDisplays.delete(dId);
         const tbCfg = this.settings.customTaskbar || {};
-        if (tbCfg.autoHide !== false && !this.openPopupDisplays.has(dId) && !this.hoverPreviewDisplays.has(dId)) {
-          const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
-          this.concealTaskbar(dId, hideDelay);
+        const isMacDesktop = this.isMacTahoeDesktop(tbCfg);
+        const isFs = Boolean(this.lastFullscreenByDisplay.get(dId));
+        const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
+        if (targetRole === 'mac-dock') {
+          this.macDockHoveredDisplays.delete(dId);
+          if ((this.getMacDockVisibilityMode(tbCfg) === 'auto-hide' || isFs) &&
+            !this.hasSurfacePopup(dId, 'mac-dock') && !this.hasSurfacePreview(dId, 'mac-dock')) {
+            this.concealSurface(dId, hideDelay, 'mac-dock');
+          }
+        } else {
+          this.hoveredDisplays.delete(dId);
+          if (((!isMacDesktop && tbCfg.autoHide !== false) || isFs) &&
+            !this.hasSurfacePopup(dId, 'bar') && !this.hasSurfacePreview(dId, 'bar')) {
+            this.concealSurface(dId, hideDelay, 'bar');
+          }
         }
       }
     });
@@ -5639,8 +6063,21 @@ Add-Type -TypeDefinition $c -Language CSharp
           Math.abs((p.width || 0) - (r.width || 0)) < 3 && Math.abs((p.height || 0) - (r.height || 0)) < 3;
       });
       rectMap.set(dId, rects);
+      if (fromMacDock && rects[0]?.width > 20) {
+        this.macDockLastCapsuleWidth.set(dId, Math.round(rects[0].width));
+      }
       if (sameEnough) return;
-      if (fromMacDock) return;
+      if (fromMacDock) {
+        try {
+          const disp = screen.getAllDisplays().find(d => d.id === dId);
+          const cursor = screen.getCursorScreenPoint();
+          if (disp && win && !win.isDestroyed()) {
+            const overBottomDock = this.isCursorInsideDockOrPopup(disp, win, cursor, this.macDockRects);
+            if (overBottomDock) this.setWinIgnoreMouse(win, dId, false, 'mac-dock');
+          }
+        } catch { }
+        return;
+      }
       if (!this._dockGlassTimers) this._dockGlassTimers = new Map();
       const prevT = this._dockGlassTimers.get(dId);
       if (prevT) clearTimeout(prevT);
@@ -5652,14 +6089,20 @@ Add-Type -TypeDefinition $c -Language CSharp
 
     ipcMain.on('taskbar:popup-state', (event, isOpen) => {
       const win = BrowserWindow.fromWebContents(event.sender);
-      const dId = this.getDisplayIdForWindow(win);
-      if (dId !== null) {
+      const surface = this.getSurfaceForWindow(win);
+      if (surface) {
+        const { displayId: dId, role } = surface;
+        const ownerSurface = role === 'popup'
+          ? (this.displayMap.get(dId)?.popupAnchorReq?.anchorSurface === 'mac-dock' ? 'mac-dock' : 'bar')
+          : role;
         if (isOpen) {
-          this.openPopupDisplays.add(dId);
-          this.setWinIgnoreMouse(win, dId, false);
+          if (ownerSurface === 'mac-dock') this.macDockOpenPopupDisplays.add(dId);
+          else this.openPopupDisplays.add(dId);
+          this.setWinIgnoreMouse(win, dId, false, role);
           this.applyDisplayGlass(dId);
         } else {
-          this.openPopupDisplays.delete(dId);
+          if (ownerSurface === 'mac-dock') this.macDockOpenPopupDisplays.delete(dId);
+          else this.openPopupDisplays.delete(dId);
           if (win && !win.isDestroyed()) {
             try {
               win.setFocusable(false);
@@ -5675,17 +6118,18 @@ Add-Type -TypeDefinition $c -Language CSharp
     ipcMain.on('taskbar:set-ignore-mouse', (event, ignore) => {
       const win = BrowserWindow.fromWebContents(event.sender);
       if (win && !win.isDestroyed()) {
-        const dId = this.getDisplayIdForWindow(win);
-        if (dId === null) return;
+        const surface = this.getSurfaceForWindow(win);
+        if (!surface) return;
+        const { displayId: dId, role } = surface;
         if (!ignore) {
-          this.setWinIgnoreMouse(win, dId, false);
-        } else if (!this.openPopupDisplays.has(dId)) {
+          this.setWinIgnoreMouse(win, dId, false, role);
+        } else if (!this.hasSurfacePopup(dId, role)) {
           // Verify cursor is genuinely outside interactive dock before allowing pass-through
           const display = screen.getAllDisplays().find(d => d.id === dId);
           const cursor = screen.getCursorScreenPoint();
-          const rects = this.macDockWindows.get(dId) === win ? this.macDockRects : this.dockRects;
+          const rects = role === 'mac-dock' ? this.macDockRects : this.dockRects;
           if (display && !this.isCursorInsideDockOrPopup(display, win, cursor, rects)) {
-            this.setWinIgnoreMouse(win, dId, true);
+            this.setWinIgnoreMouse(win, dId, true, role);
           }
         }
       }
@@ -5707,13 +6151,9 @@ Add-Type -TypeDefinition $c -Language CSharp
 
     ipcMain.on('taskbar:hover-state', (event, hovered) => {
       const win = BrowserWindow.fromWebContents(event.sender);
-      if (win) {
-        for (const [dId, w] of this.windows.entries()) {
-          if (w === win) {
-            this.setHoverState(dId, hovered);
-            break;
-          }
-        }
+      const surface = this.getSurfaceForWindow(win);
+      if (surface && (surface.role === 'bar' || surface.role === 'mac-dock')) {
+        this.setHoverState(surface.displayId, hovered, surface.role);
       }
     });
 
@@ -5940,14 +6380,21 @@ Add-Type -TypeDefinition $c -Language CSharp
       const win = BrowserWindow.fromWebContents(event.sender);
       const dId = this.getDisplayIdForWindow(win);
       if (dId === null) return;
+      const st = this.displayMap.get(dId);
+      const prevOwner = this.hoverPreviewSurfaceByDisplay.get(dId);
+      const targetRole = (st?.popupAnchorReq?.anchorSurface === 'mac-dock' || prevOwner === 'mac-dock')
+        ? 'mac-dock'
+        : 'bar';
       if (payload && payload.active) {
-        if (this.displayMap.get(dId)?.popupKind !== 'hover-preview' || this.popupWindows.get(dId) !== win) return;
+        if (st?.popupKind !== 'hover-preview' || this.popupWindows.get(dId) !== win) return;
         this.hoverPreviewDisplays.add(dId);
+        this.hoverPreviewSurfaceByDisplay.set(dId, targetRole);
         if (payload.bounds) this.hoverPreviewBounds.set(dId, payload.bounds);
-        this.setWinIgnoreMouse(win, dId, false);
+        this.setWinIgnoreMouse(win, dId, false, 'popup');
         this.applyDisplayGlass(dId);
       } else {
         this.hoverPreviewDisplays.delete(dId);
+        this.hoverPreviewSurfaceByDisplay.delete(dId);
         this.hoverPreviewBounds.delete(dId);
         this.pruneCaches('hover-preview-close');
         try {
@@ -5957,9 +6404,17 @@ Add-Type -TypeDefinition $c -Language CSharp
         }
         setTimeout(() => this.applyDisplayGlass(dId), 120);
         const tbCfg = this.settings.customTaskbar || {};
-        if ((tbCfg.autoHide !== false || this.lastFullscreenByDisplay.get(dId)) && !this.hoveredDisplays.has(dId) && !this.openPopupDisplays.has(dId)) {
-          const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
-          this.concealTaskbar(dId, hideDelay);
+        const isMacDesktop = this.isMacTahoeDesktop(tbCfg);
+        const isFs = Boolean(this.lastFullscreenByDisplay.get(dId));
+        const hideDelay = tbCfg.hideDelay !== undefined ? Number(tbCfg.hideDelay) : 400;
+        if (targetRole === 'mac-dock') {
+          if ((this.getMacDockVisibilityMode(tbCfg) === 'auto-hide' || isFs) &&
+            !this.macDockHoveredDisplays.has(dId) && !this.hasSurfacePopup(dId, 'mac-dock')) {
+            this.concealSurface(dId, hideDelay, 'mac-dock');
+          }
+        } else if (((!isMacDesktop && tbCfg.autoHide !== false) || isFs) &&
+          !this.hoveredDisplays.has(dId) && !this.hasSurfacePopup(dId, 'bar')) {
+          this.concealSurface(dId, hideDelay, 'bar');
         }
       }
     });

@@ -5854,10 +5854,10 @@ body.position-top .taskbar-container.look-macos-tahoe-dock {
   align-items: center;
   width: max-content;
   max-width: calc(100vw - 240px);
-  height: var(--mac-dock-height, 60px);
-  border-radius: var(--mac-dock-radius, 22px);
-  padding: 0 12px;
-  gap: var(--mac-icon-gap, 6px);
+  height: var(--mac-dock-height, 54px);
+  border-radius: var(--mac-dock-radius, 19px);
+  padding: 0 var(--mac-dock-pad-x, 12px);
+  gap: var(--mac-icon-gap, 8px);
   overflow: visible !important;
   background: linear-gradient(180deg,
       rgba(255, 255, 255, 0.22) 0%,
@@ -5945,13 +5945,13 @@ body.light-theme .taskbar-container.look-macos-tahoe-dock:not([data-mac-glass-mo
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn,
 .taskbar-container.look-macos-tahoe-dock #tbIslandStart .tb-item {
-  width: calc(var(--mac-icon-size, 42px) + 6px);
-  height: calc(var(--mac-icon-size, 42px) + 12px);
-  padding: 2px 0 9px 0;
-  border-radius: 13px;
+  width: calc(var(--mac-icon-size, 38px) + 6px);
+  height: calc(var(--mac-icon-size, 38px) + 10px);
+  padding: 2px 0 8px 0;
+  border-radius: 12px;
   overflow: visible !important;
   margin: 0;
-  transition: background-color 120ms ease;
+  transition: opacity 110ms ease;
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn:hover {
@@ -5959,27 +5959,29 @@ body.light-theme .taskbar-container.look-macos-tahoe-dock:not([data-mac-glass-mo
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-visual {
-  transform: none;
-  transition: opacity 120ms ease;
+  transform: none !important;
+  transition: opacity 110ms ease, filter 110ms ease;
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn:hover .tb-app-visual {
-  transform: none;
+  transform: none !important;
   opacity: 0.92;
+  filter: brightness(1.06);
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn:active .tb-app-visual {
-  transform: none;
-  opacity: 0.78;
+  transform: none !important;
+  opacity: 0.76;
+  filter: brightness(0.94);
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-icon img,
 .taskbar-container.look-macos-tahoe-dock .tb-app-icon svg {
-  width: var(--mac-icon-size, 42px);
-  height: var(--mac-icon-size, 42px);
-  border-radius: calc(var(--mac-icon-size, 42px) * 0.22);
+  width: var(--mac-icon-size, 38px);
+  height: var(--mac-icon-size, 38px);
+  border-radius: calc(var(--mac-icon-size, 38px) * 0.22);
   object-fit: contain;
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.26));
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.24));
 }
 
 .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-indicator {
@@ -6062,12 +6064,12 @@ body.mac-desktop-enabled[data-liquid-finish="pearl"] {
 body.role-mac-dock .taskbar-wrapper {
   box-sizing: border-box;
   align-items: flex-end !important;
-  padding: 0 0 12px !important;
+  padding: 0 0 8px !important;
   --motion-fast: 110ms;
-  --motion-hover: 150ms;
-  --motion-standard: 180ms;
-  --motion-panel: 220ms;
-  --motion-exit: 150ms;
+  --motion-hover: 140ms;
+  --motion-standard: 170ms;
+  --motion-panel: 200ms;
+  --motion-exit: 140ms;
   --motion-easing: cubic-bezier(.2, .8, .2, 1);
 }
 
@@ -6105,11 +6107,11 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-star
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart {
-  width: calc(var(--mac-icon-size, 42px) + 6px);
-  height: calc(var(--mac-icon-size, 42px) + 12px);
-  padding: 2px 0 9px 0 !important;
+  width: calc(var(--mac-icon-size, 38px) + 6px);
+  height: calc(var(--mac-icon-size, 38px) + 10px);
+  padding: 2px 0 8px 0 !important;
   margin: 0;
-  border-radius: 13px;
+  border-radius: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -6119,47 +6121,49 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart {
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart .tb-start-icon-wrap {
-  width: var(--mac-icon-size, 42px);
-  height: var(--mac-icon-size, 42px);
-  border-radius: calc(var(--mac-icon-size, 42px) * 0.22);
+  width: var(--mac-icon-size, 38px);
+  height: var(--mac-icon-size, 38px);
+  border-radius: calc(var(--mac-icon-size, 38px) * 0.22);
   background: transparent;
   border: 0;
   box-shadow: none;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: opacity 120ms ease;
-  transform: none;
+  transition: opacity 110ms ease, filter 110ms ease;
+  transform: none !important;
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart:hover .tb-start-icon-wrap {
-  transform: none;
+  transform: none !important;
   opacity: 0.92;
+  filter: brightness(1.06);
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart:active .tb-start-icon-wrap {
-  transform: none;
-  opacity: 0.78;
+  transform: none !important;
+  opacity: 0.76;
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock #tbBtnStart .tb-start-icon {
-  width: calc(var(--mac-icon-size, 42px) * 0.76);
-  height: calc(var(--mac-icon-size, 42px) * 0.76);
-  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.28));
+  width: calc(var(--mac-icon-size, 38px) * 0.76);
+  height: calc(var(--mac-icon-size, 38px) * 0.76);
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.24));
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-dock-main-cluster {
   position: relative;
   box-sizing: border-box;
-  height: var(--mac-dock-height, 66px) !important;
+  width: max-content !important;
+  height: var(--mac-dock-height, 54px) !important;
   max-width: calc(100vw - 24px);
-  padding: 0 18px !important;
-  border-radius: var(--mac-dock-radius, 23px) !important;
-  background: linear-gradient(150deg, #ffffff24, transparent 42%, #bfdcff1c), var(--lg-surface-bg);
+  padding: 0 var(--mac-dock-pad-x, 12px) !important;
+  border-radius: var(--mac-dock-radius, 19px) !important;
+  background: linear-gradient(150deg, #ffffff22, transparent 42%, #bfdcff1a), var(--lg-surface-bg);
   border: 1px solid color-mix(in srgb, var(--lg-rim-border), white 18%);
   backdrop-filter: var(--lg-blur);
   -webkit-backdrop-filter: var(--lg-blur);
-  box-shadow: var(--lg-specular), 0 3px 9px #03091945 !important;
+  box-shadow: var(--lg-specular), 0 3px 9px #03091940 !important;
   overflow: visible !important;
 }
 
@@ -6194,7 +6198,7 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-dock-main-cluste
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-apps {
   display: flex !important;
   align-items: flex-end !important;
-  gap: 8px !important;
+  gap: var(--mac-icon-gap, 8px) !important;
   min-width: 0;
   overflow: visible !important;
 }
@@ -6202,12 +6206,12 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .taskbar-island-apps
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-pinned-apps {
   min-width: 0;
   max-width: calc(100vw - 110px - 2 * var(--mac-icon-size)) !important;
-  padding-top: 4px;
-  margin-top: -4px;
+  padding-top: 2px;
+  margin-top: -2px;
   overflow-x: auto !important;
   overflow-y: hidden !important;
   scrollbar-width: none;
-  gap: var(--mac-icon-gap, 10px);
+  gap: var(--mac-icon-gap, 8px);
 }
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-icon {
@@ -6233,8 +6237,8 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-btn:hover {
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-btn .tb-app-indicator {
   bottom: 2px !important;
-  width: 4px !important;
-  height: 4px !important;
+  width: 3.5px !important;
+  height: 3.5px !important;
   border-radius: 999px !important;
   background: rgba(255, 255, 255, 0.86) !important;
   box-shadow: none !important;
@@ -6255,11 +6259,11 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-badge {
   top: -1px;
   right: -1px;
   z-index: 4;
-  min-width: 17px;
-  height: 17px;
-  padding: 0 5px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
   border-radius: 999px;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   background: rgba(15, 23, 42, 0.90);
   color: #f8fafc;
@@ -6269,8 +6273,8 @@ body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-app-badge {
 
 body.role-mac-dock .taskbar-container.look-macos-tahoe-dock .tb-mac-separator {
   width: 1px;
-  height: 28px;
-  margin: 0 6px;
+  height: 22px;
+  margin: 0 4px;
   background: rgba(255, 255, 255, 0.24);
   align-self: center;
   flex-shrink: 0;
