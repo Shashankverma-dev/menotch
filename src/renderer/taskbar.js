@@ -1149,6 +1149,10 @@
   let lastStructuralSig = '';
 
   let windowActionRevision = 0;
+  let previewActivationGen = 0;
+  let popupRevealedId = null;
+  let lastStartClickAt = 0;
+
   function reconcileWindowControl(actionPromise) {
     if (!actionPromise?.then) return;
     const revision = ++windowActionRevision;
@@ -1161,6 +1165,65 @@
       rawWindowsList = windows;
       if (!IS_POPUP_ROLE) renderAppStrip(false);
     }).catch(err => console.warn('[Taskbar UI] Window refresh failed:', err));
+  }
+
+  function activatePreviewWindow(hwnd, targetEl, dismissFn) {
+    const hwndStr = String(hwnd || '').trim();
+    if (!/^\d+$/.test(hwndStr)) return;
+    const actGen = ++previewActivationGen;
+    const cmdAtClick = popupCommand;
+    lastControlActionAt = Date.now();
+    if (targetEl) {
+      targetEl.classList.remove('is-activation-blocked');
+      targetEl.classList.add('is-activating');
+    }
+    const focusPromise = window.taskbar?.focusWindow?.(hwndStr);
+    if (!focusPromise?.then) {
+      if (targetEl) targetEl.classList.remove('is-activating');
+      return;
+    }
+    focusPromise.then(async (res) => {
+      if (actGen !== previewActivationGen || cmdAtClick !== popupCommand || isWindowSuspended) return;
+      if (targetEl) targetEl.classList.remove('is-activating');
+      const state = String(res?.data?.state || '');
+      const confirmed = Boolean(
+        res?.ok && (
+          res?.data?.isForeground ||
+          state === 'focused' ||
+          state === 'maximized' ||
+          state === 'restored'
+        )
+      );
+      if (confirmed) {
+        if (typeof dismissFn === 'function') dismissFn();
+        if (!IS_POPUP_ROLE) {
+          const windows = await window.taskbar?.getWindows?.();
+          if (Array.isArray(windows) && !isWindowSuspended) {
+            rawWindowsList = windows;
+            renderAppStrip(false);
+          }
+        }
+      } else {
+        console.warn('[Taskbar UI] Preview activation unconfirmed:', res?.reason || 'focus_blocked');
+        if (targetEl && targetEl.isConnected) {
+          targetEl.classList.add('is-activation-blocked');
+          const reasonMsg = res?.reason === 'target_not_responding'
+            ? 'Window is not responding'
+            : 'Windows restricted switching focus to this window';
+          targetEl.setAttribute('title', reasonMsg);
+          setTimeout(() => {
+            if (targetEl.isConnected) {
+              targetEl.classList.remove('is-activation-blocked');
+              targetEl.removeAttribute('title');
+            }
+          }, 1600);
+        }
+      }
+    }).catch((err) => {
+      if (actGen !== previewActivationGen || cmdAtClick !== popupCommand) return;
+      if (targetEl) targetEl.classList.remove('is-activating');
+      console.warn('[Taskbar UI] Preview activation failed:', err?.message || err);
+    });
   }
 
   function activateTaskbarWindow(item, _active) {
@@ -1965,8 +2028,8 @@
       clientReqId,
       anchorSurface: mySurface,
       anchorScreenX: computeAnchorScreenX(anchorElOrPt),
-      width: Math.max(opts.asTooltip ? 60 : 110, Math.round((Number(opts.width) || 360) + padX)),
-      height: Math.max(28, Math.round((Number(opts.height) || 320) + padY)),
+      width: Math.max(opts.asTooltip ? 48 : 110, Math.round((Number(opts.width) || 360) + padX)),
+      height: Math.max(opts.asTooltip ? 24 : 28, Math.round((Number(opts.height) || 320) + padY)),
       align: opts.align || 'center',
       gapY: Number.isFinite(opts.gapY) ? opts.gapY : 6,
       focusable: Boolean(opts.focusable),
@@ -2093,9 +2156,9 @@
       let measuredW = widthOverride ? Math.round(widthOverride + bodyPadX) : command.width;
       if (isTooltip && !widthOverride) {
         const tipRectW = Math.ceil(el.getBoundingClientRect().width || el.scrollWidth || 0);
-        if (tipRectW > 0) measuredW = Math.max(84, Math.min(400, tipRectW + 12 + bodyPadX));
+        if (tipRectW > 0) measuredW = Math.max(48, Math.min(360, tipRectW + 4 + bodyPadX));
       }
-      const measuredH = Math.min(maxViewportH, Math.max(isTooltip ? 28 : 44, Math.ceil(rawContentH + bodyPadY)));
+      const measuredH = Math.min(maxViewportH, Math.max(isTooltip ? 24 : 44, Math.ceil(rawContentH + bodyPadY)));
       const curW = Math.round(window.innerWidth || 0);
       const curH = Math.round(window.innerHeight || 0);
       if (curW > 0 && curH > 0 && Math.abs(measuredW - curW) <= 2 && Math.abs(measuredH - curH) <= 2) {
@@ -2416,9 +2479,11 @@
   let hoverCloseAnimTimer = null;
   function syncVisibleDwmThumbnails() {
     const command = popupCommand;
-    const generation = ++dwmSyncGeneration;
     if (command?.kind !== 'hover-preview') return;
     if (!hoverPreview || hoverPreview.classList.contains('hidden') || hoverPreview.classList.contains('is-closing') || !window.taskbar?.syncDwmPreviews) return;
+    // Wait until the main process reveals the popup HWND so media-session never sees !IsWindowVisible(ownerHwnd)
+    if (popupRevealedId == null || popupRevealedId !== command.popupId) return;
+    const generation = ++dwmSyncGeneration;
     if (hoverPreview.classList.contains('is-compact-list')) {
       window.taskbar?.clearDwmPreviews?.();
       return;
@@ -2431,7 +2496,7 @@
       if (tw && w?.hwnd && !w.isMin) {
         const r = tw.getBoundingClientRect();
         if (r.width >= 24 && r.height >= 24) {
-          targets.push({ el: tw, img: hoverThumbImg, ph: hoverThumbPlaceholder, hwnd: w.hwnd, x: r.left, y: r.top, w: r.width, h: r.height, radius: 7 });
+          targets.push({ el: tw, img: hoverThumbImg, ph: hoverThumbPlaceholder, hwnd: w.hwnd, x: r.left, y: r.top, w: r.width, h: r.height, radius: 6 });
         }
       }
     } else if (hoverCardsRow) {
@@ -2443,8 +2508,8 @@
         const tw = mc.querySelector('.tb-hover-mini-thumb');
         if (!tw || !hwnd || isMin) continue;
         const r = tw.getBoundingClientRect();
-        if (r.width >= 24 && r.height >= 24 && r.left >= previewRect.left && r.right <= previewRect.right) {
-          targets.push({ el: tw, img: tw.querySelector('img'), ph: tw.querySelector('.tb-hover-thumb-placeholder'), hwnd, x: r.left, y: r.top, w: r.width, h: r.height, radius: 7 });
+        if (r.width >= 24 && r.height >= 24 && Math.floor(r.left) >= Math.floor(previewRect.left) - 1 && Math.ceil(r.right) <= Math.ceil(previewRect.right) + 1) {
+          targets.push({ el: tw, img: tw.querySelector('img'), ph: tw.querySelector('.tb-hover-thumb-placeholder'), hwnd, x: r.left, y: r.top, w: r.width, h: r.height, radius: 6 });
         }
       }
     }
@@ -2475,6 +2540,34 @@
       ({ hwnd, x, y, w, h, radius }))).then(apply, () => apply([]));
   }
 
+  function computeHoverPreviewSize(totalWins) {
+    const isCompactList = totalWins > 8;
+    const winsCount = isCompactList ? Math.min(totalWins, 16) : Math.min(totalWins, 8);
+    if (isCompactList) {
+      const listH = winsCount * 32 + Math.max(0, winsCount - 1) * 3;
+      return {
+        isCompactList: true,
+        width: 300,
+        height: Math.min(348, 16 + 22 + 6 + listH)
+      };
+    }
+    if (winsCount <= 1) {
+      return {
+        isCompactList: false,
+        width: 264,
+        height: 192
+      };
+    }
+    const cardW = 196;
+    const gap = 8;
+    const scrollExtra = winsCount > 4 ? 6 : 0;
+    return {
+      isCompactList: false,
+      width: Math.min(828, winsCount * cardW + (winsCount - 1) * gap + 16),
+      height: 168 + scrollExtra
+    };
+  }
+
   function showHoverPreview(anchorEl, grp, anchorKey = null) {
     if (!hoverPreview || !grp || !grp.windows?.length || activeSettings?.showHoverPreviews === false) return;
     if (!IS_POPUP_ROLE) {
@@ -2502,10 +2595,9 @@
       }
       lastHoverOwnerKey = ownerKey;
       lastHoverSignature = signature;
-      const isCompactList = totalWins > 8;
-      const winsCount = isCompactList ? Math.min(totalWins, 16) : Math.min(totalWins, 8);
-      const previewWidth = isCompactList ? 314 : (winsCount > 1 ? Math.min(860, winsCount * 214 + 24) : 292);
-      const previewHeight = isCompactList ? 384 : (winsCount === 1 ? 216 : 204);
+      const sized = computeHoverPreviewSize(totalWins);
+      const previewWidth = sized.width;
+      const previewHeight = sized.height;
       hoverState = 'REQUESTED';
       requestRemotePopup('hover-preview', resolvedAnchor, {
         ownerKey,
@@ -2537,6 +2629,7 @@
 
     hoverPreview.dataset.anchorKey = anchorKey || '';
     hoverThumbGen += 1;
+    previewActivationGen += 1;
     hoverState = 'OPENING';
     if (hoverCloseAnimTimer) {
       clearTimeout(hoverCloseAnimTimer);
@@ -2645,9 +2738,7 @@
 
           card.addEventListener('click', (e) => {
             e.stopPropagation();
-            lastControlActionAt = Date.now();
-            reconcileWindowControl(w.isMin ? window.taskbar?.restoreWindow?.(w.hwnd) : window.taskbar?.focusWindow?.(w.hwnd));
-            hideHoverPreview();
+            activatePreviewWindow(w.hwnd, card, hideHoverPreview);
           });
           card.querySelector('.tb-mini-close')?.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -2686,6 +2777,7 @@
   function hideHoverPreview() {
     hoverState = 'CLOSING';
     hoverThumbGen += 1;
+    previewActivationGen += 1;
     if (hoverDebounceTimer) {
       clearTimeout(hoverDebounceTimer);
       hoverDebounceTimer = null;
@@ -2744,7 +2836,7 @@
       } else {
         hoverState = 'INTERACTING';
       }
-    }, 180);
+    }, 220);
   }
 
   if (hoverPreview) {
@@ -2767,9 +2859,8 @@
       e.stopPropagation();
       const targetWin = activeHoverGroup?.windows?.[0];
       if (targetWin?.hwnd) {
-        reconcileWindowControl(targetWin.isMin ? window.taskbar?.restoreWindow?.(targetWin.hwnd) : window.taskbar?.focusWindow?.(targetWin.hwnd));
+        activatePreviewWindow(targetWin.hwnd, hoverCard, hideHoverPreview);
       }
-      hideHoverPreview();
     });
   }
 
@@ -2839,8 +2930,8 @@
     if (!IS_POPUP_ROLE) {
       requestRemotePopup('window-flyout', anchorEl, {
         ownerKey,
-        width: 264,
-        height: Math.min(420, 92 + (grp.windows?.length || 1) * 44),
+        width: 260,
+        height: Math.min(360, 44 + (grp.windows?.length || 1) * 38),
         align: 'center',
         payload: { grp }
       });
@@ -2871,9 +2962,7 @@
 
         item.addEventListener('click', (e) => {
           e.stopPropagation();
-          const wasMin = Boolean(win.isMin);
-          reconcileWindowControl(wasMin ? window.taskbar?.restoreWindow?.(win.hwnd) : window.taskbar?.focusWindow?.(win.hwnd));
-          hideWindowFlyout();
+          activatePreviewWindow(win.hwnd, item, hideWindowFlyout);
         });
 
         const minBtn = item.querySelector('.tb-flyout-min-btn');
@@ -4052,11 +4141,12 @@
   if (btnStart) {
     btnStart.addEventListener('click', (e) => {
       e.stopPropagation();
+      const now = Date.now();
+      if (now - lastStartClickAt < 260) return;
+      lastStartClickAt = now;
       btnStart.blur?.();
-      hideContextMenu();
-      hideWindowFlyout();
-      hideHoverPreview();
-      hideWinXMenu();
+      hideQuickTooltip();
+      closeOtherFlyouts(null);
       invokeWithFallback(window.taskbar?.triggerStartMenu?.(), 'triggerStartMenu');
     });
     btnStart.addEventListener('contextmenu', (e) => {
@@ -7297,21 +7387,21 @@
   let tooltipTimer = null;
 
   function measureTooltipWidthPx(text, shortcut = '') {
-    let textW = String(text || '').length * 7.4;
-    let kbdW = shortcut ? (String(shortcut).length * 6.8 + 16) : 0;
+    let textW = String(text || '').length * 6.4;
+    let kbdW = shortcut ? (String(shortcut).length * 5.8 + 12) : 0;
     try {
       const cvs = showQuickTooltip._cvs || (showQuickTooltip._cvs = document.createElement('canvas'));
       const ctx = cvs.getContext('2d');
       if (ctx) {
-        ctx.font = '500 11.5px "Segoe UI Variable", "Segoe UI", sans-serif';
+        ctx.font = '500 11px "Segoe UI Variable", "Segoe UI", sans-serif';
         textW = ctx.measureText(String(text || '')).width;
         if (shortcut) {
-          ctx.font = '600 10px "Segoe UI Variable", "Segoe UI", sans-serif';
-          kbdW = ctx.measureText(String(shortcut)).width + 20;
+          ctx.font = '600 9.5px "Segoe UI Variable", "Segoe UI", sans-serif';
+          kbdW = ctx.measureText(String(shortcut)).width + 14;
         }
       }
     } catch (_) {}
-    return Math.max(88, Math.min(380, Math.ceil(textW + kbdW + 34)));
+    return Math.max(48, Math.min(340, Math.ceil(textW + kbdW + 22)));
   }
 
   function showQuickTooltip(anchorEl, text, shortcut = '') {
@@ -7326,9 +7416,9 @@
         requestRemotePopup('tooltip', anchorEl, {
           ownerKey: 'tooltip',
           width: estW,
-          height: 32,
+          height: 26,
           align: 'center',
-          gapY: 4,
+          gapY: 6,
           asTooltip: true,
           payload: { text, shortcut }
         });
@@ -7714,6 +7804,7 @@
       popupResizeCount = 0;
       lastPopupResizeHistory = [];
       popupCommand = cmd.action === 'open' ? cmd : null;
+      popupRevealedId = null;
       if (cmd.action === 'open' && Number(cmd?.displayBounds?.height) > 160) {
         document.documentElement?.style?.setProperty('--popup-max-h', `${Math.max(140, Math.round(cmd.displayBounds.height - 64))}px`);
       }
@@ -7821,6 +7912,20 @@
           requestAnimationFrame(() => emitPopupReadinessForCmd(activeCmd));
         } else {
           emitPopupReadinessForCmd(activeCmd);
+        }
+      });
+    }
+    if (window.taskbar?.onPopupRevealed) {
+      window.taskbar.onPopupRevealed((info) => {
+        if (!info || popupCommand?.popupId !== info.popupId) return;
+        if (info.clientReqId && popupCommand.clientReqId && info.clientReqId !== popupCommand.clientReqId) return;
+        popupRevealedId = info.popupId;
+        if (popupCommand.kind === 'hover-preview' && hoverPreview && !hoverPreview.classList.contains('hidden')) {
+          if (typeof requestAnimationFrame === 'function') {
+            requestAnimationFrame(() => syncVisibleDwmThumbnails());
+          } else {
+            syncVisibleDwmThumbnails();
+          }
         }
       });
     }
@@ -7975,7 +8080,16 @@
       if (!isSelfFocus) {
         const changed = String(nextHwnd || '') !== String(currentFrontHwnd || '');
         currentFrontHwnd = nextHwnd;
-        if (changed) renderAppStrip();
+        if (changed) {
+          if (!IS_POPUP_ROLE) {
+            renderAppStrip();
+          } else {
+            const frontStr = String(nextHwnd || '');
+            hoverPreview?.querySelectorAll('.tb-hover-mini-card[data-hwnd]').forEach((card) => {
+              card.classList.toggle('is-active', Boolean(frontStr) && card.dataset.hwnd === frontStr);
+            });
+          }
+        }
       }
     });
   }

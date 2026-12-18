@@ -15,8 +15,8 @@ const POPUP_SPECS = {
   'quick-settings': { width: 372, height: 452, cornerRadius: 22, requiresAcrylic: true },
   'notif-calendar': { width: 356, height: 420, cornerRadius: 22, requiresAcrylic: true },
   'mac-activity': { width: 364, height: 220, cornerRadius: 20, requiresAcrylic: true },
-  'hover-preview': { width: 304, height: 234, cornerRadius: 14, requiresAcrylic: true },
-  'tooltip': { width: 160, height: 32, cornerRadius: 8, requiresAcrylic: false },
+  'hover-preview': { width: 264, height: 192, cornerRadius: 12, requiresAcrylic: true },
+  'tooltip': { width: 120, height: 26, cornerRadius: 6, requiresAcrylic: false },
   'mac-menu': { width: 236, height: 220, cornerRadius: 14, requiresAcrylic: true },
   'context-menu': { width: 236, height: 280, cornerRadius: 14, requiresAcrylic: true },
   'tray-context-menu': { width: 210, height: 140, cornerRadius: 14, requiresAcrylic: true },
@@ -385,13 +385,11 @@ class TaskbarManager {
       if (!fs.existsSync(p)) return;
       const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
       if (raw && (raw.nativeHidden || raw.nativeAutoHidden)) {
-        console.warn('[TaskbarManager] Detected prior unclean exit with hidden native taskbar; restoring Shell_TrayWnd...');
-        this.restoreDesktopWorkArea();
-        this.restoreNativeTaskbar();
-        if (raw.wasAutoHide !== undefined) {
-          this.setNativeTaskbarAutoHide(Boolean(raw.wasAutoHide));
-        }
-        this.writeRecoveryState(false, false, null);
+        console.warn('[TaskbarManager] Detected prior unclean exit with hidden native taskbar; queuing clean native restore on helper ready...');
+        this._pendingStartupRecovery = {
+          wasAutoHide: Boolean(raw.wasAutoHide),
+          detectedAt: Date.now()
+        };
       }
     } catch (err) {
       console.warn('[TaskbarManager] checkAndRecoverNativeTaskbar error:', err?.message || err);
@@ -1619,6 +1617,8 @@ class TaskbarManager {
         ++this.nativeVisibilityGen;
         this.workAreaBaseline = null;
         this._fallbackBlockedTopoGen = -1;
+        this._nativeShownRepairAttempts = 0;
+        this._nativeShownRepairWindowStart = 0;
         this._lastWorkAreaMutationAt = Date.now();
         for (const id of new Set([...this.openPopupDisplays, ...this.macDockOpenPopupDisplays])) {
           this.closePopup(id, { silentConceal: true, force: true });
@@ -1824,6 +1824,7 @@ class TaskbarManager {
 
   hasMacTopCaptionOverlap(displayId, display, tbCfg = this.settings?.customTaskbar || {}) {
     if (!this.isMacTahoeDesktop(tbCfg) || !display?.bounds) return false;
+    if (this._startupRecoveryInProgress || this._nativeTransitionInFlight) return false;
     if (this.interactiveMoveActive && (Date.now() - (this.interactiveMoveAt || 0) < 16000)) return false;
     // Do not suppress upper bar based on transient window geometry unless top AppBar reservation
     // is genuinely absent and a maximized external window covers the top strip.
@@ -1949,11 +1950,13 @@ class TaskbarManager {
         this.setWinIgnoreMouse(win, displayId, true, 'bar');
         publishVisibility(false);
         this.windowController.commitVisibility(displayId, win, false, `mac-top-safety:${reason || 'unreserved'}`);
-      } else if (!nextSuppressed && this.isMacTahoeDesktop() && win && !win.isDestroyed() && !win.isVisible() && !this.lastFullscreenByDisplay.get(displayId)) {
-        publishVisibility(true);
-        this.windowController.commitVisibility(displayId, win, true, `mac-top-safety:${reason || 'restored'}`);
-        this.alignMacMenu(displayId, win);
-        this.windowController.commitZOrder(displayId, win, true, this.getBarZOrderLevel(), 'mac-top-safety:restored');
+      } else if (!nextSuppressed && this.isMacTahoeDesktop() && win && !win.isDestroyed() && !this.lastFullscreenByDisplay.get(displayId)) {
+        if (!win.isVisible()) {
+          publishVisibility(true);
+          this.windowController.commitVisibility(displayId, win, true, `mac-top-safety:${reason || 'restored'}`);
+          this.alignMacMenu(displayId, win);
+          this.windowController.commitZOrder(displayId, win, true, this.getBarZOrderLevel(), 'mac-top-safety:restored');
+        }
         this.setWinIgnoreMouse(win, displayId, false, 'bar');
       }
       return;
@@ -2461,6 +2464,10 @@ class TaskbarManager {
   }
 
   scheduleNativeTaskbarApply(mode, includeSecondary = true) {
+    if (this._pendingStartupRecovery || this._startupRecoveryInProgress) {
+      this._queuedAfterStartupRecovery = { mode, includeSecondary };
+      return;
+    }
     const allWindowsReady = this.windows.size > 0 && [...this.windows.keys()].every(id => this.readyDisplays.has(id));
     const helperIsReady = Boolean(this.mediaController?.helperReady);
     const executeTransition = () => {
@@ -2533,6 +2540,10 @@ class TaskbarManager {
           this._nativeTaskbarFallback = false;
           this._nativeFallbackReason = '';
           this._fallbackBlockedTopoGen = -1;
+          this._nativeShownRepairAttempts = 0;
+          this._nativeShownRepairWindowStart = 0;
+          this._lastConfirmedBarWorkByDisplay?.clear?.();
+          this._lastConfirmedDockWorkByDisplay?.clear?.();
           await this.setNativeTaskbarVisible(true, true);
           if (topoAtStart !== this.topologyGen) return false;
           for (const dId of this._getActiveDisplayIds()) {
@@ -2552,6 +2563,10 @@ class TaskbarManager {
           this._nativeTaskbarFallback = false;
           this._nativeFallbackReason = '';
           this._fallbackBlockedTopoGen = -1;
+          this._nativeShownRepairAttempts = 0;
+          this._nativeShownRepairWindowStart = 0;
+          this._lastConfirmedBarWorkByDisplay?.clear?.();
+          this._lastConfirmedDockWorkByDisplay?.clear?.();
           this.isNativeHidden = false;
           this.isNativeAutoHidden = true;
           this._nativePartialVisibility = false;
@@ -3577,6 +3592,8 @@ class TaskbarManager {
           );
           if (shouldStayVisible) {
             this.windowController.commitVisibility(dId, win, true, 'did-finish-load');
+            this.windowController.commitZOrder(dId, win, true, this.getBarZOrderLevel(current), 'did-finish-load');
+            this.setWinIgnoreMouse(win, dId, false, 'bar');
             try { win.webContents.setBackgroundThrottling(false); } catch { }
             win.webContents.send('taskbar:visibility-state', { visible: true });
             win.webContents.send('taskbar:set-revealed', true);
@@ -4340,6 +4357,11 @@ class TaskbarManager {
         this.windowController.commitVisibility(displayId, pWin, true, 'openPopup');
         this.windowController.commitZOrder(displayId, pWin, true, zLevel, 'openPopup', 'TaskbarManager', zRole, zRelLevel);
         slot.phase = 'VISIBLE';
+        if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
+          try {
+            pWin.webContents.send('taskbar:popup-revealed', { popupId, clientReqId, kind: slot.kind });
+          } catch { }
+        }
 
         if (popupReq.focusable && !asTooltip) {
           try {
@@ -5843,7 +5865,10 @@ class TaskbarManager {
       this._setDisplayLifecycle(dId, 'fallback', why);
     }
     this.writeRecoveryState(false, false, null);
-    this.restoreDesktopWorkArea();
+    // Keep the independent Mac top bar's AppBar reservation intact when only the bottom native taskbar falls back.
+    if (!this.isMacTahoeDesktop()) {
+      this.restoreDesktopWorkArea();
+    }
     try {
       if (typeof this.mediaController?.setTaskbarVisibility === 'function') {
         this.mediaController.setTaskbarVisibility(true, true, false).catch(() => { });
@@ -6024,6 +6049,8 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (!cfgNow.enabled || this.isScreenLocked) return;
       const topoGen = ++this.topologyGen;
       this._fallbackBlockedTopoGen = -1;
+      this._nativeShownRepairAttempts = 0;
+      this._nativeShownRepairWindowStart = 0;
       const applyAfterBaseline = () => {
         if (topoGen !== this.topologyGen) return;
         this.createWindows();
@@ -6632,33 +6659,76 @@ Add-Type -TypeDefinition $c -Language CSharp
 
       bindMc('helper-ready', () => {
         const tbCfg = this.settings?.customTaskbar || {};
+        this._nativeShownRepairAttempts = 0;
+        this._nativeShownRepairWindowStart = 0;
         if (typeof this.mediaController?.getRunningWindows === 'function') {
           this.mediaController.getRunningWindows();
         }
         if (typeof this.mediaController?.getSystemTrayApps === 'function') {
           this.mediaController.getSystemTrayApps();
         }
-        if (!tbCfg.enabled) return;
-        const incSec = tbCfg.allDisplays !== false;
-        const nativeMode = tbCfg.nativeTaskbar || 'hide';
-        const topoAtReady = this.topologyGen;
-        if (typeof this.mediaController?.requestWorkAreaBaselineAsync === 'function') {
-          this.mediaController.requestWorkAreaBaselineAsync().then((res) => {
-            if (topoAtReady !== this.topologyGen) return;
-            if (res && (res.monitors || res.data?.monitors)) this.workAreaBaseline = res.data || res;
-            this.updateBounds();
+        const continueAfterRecovery = () => {
+          if (!tbCfg.enabled) return;
+          const incSec = tbCfg.allDisplays !== false;
+          const nativeMode = tbCfg.nativeTaskbar || 'hide';
+          const topoAtReady = this.topologyGen;
+          if (typeof this.mediaController?.requestWorkAreaBaselineAsync === 'function') {
+            this.mediaController.requestWorkAreaBaselineAsync().then((res) => {
+              if (topoAtReady !== this.topologyGen) return;
+              if (res && (res.monitors || res.data?.monitors)) this.workAreaBaseline = res.data || res;
+              this.updateBounds();
+              this._lastAppliedWorkAreaKey = null;
+              this.scheduleNativeTaskbarApply(nativeMode, incSec);
+            }).catch(() => {
+              if (topoAtReady === this.topologyGen) this.scheduleNativeTaskbarApply(nativeMode, incSec);
+            });
+          } else {
+            try { this.mediaController.requestWorkAreaBaseline(); } catch (err) {
+              console.warn('[TaskbarManager] requestWorkAreaBaseline error:', err?.message || err);
+            }
             this._lastAppliedWorkAreaKey = null;
             this.scheduleNativeTaskbarApply(nativeMode, incSec);
-          }).catch(() => {
-            if (topoAtReady === this.topologyGen) this.scheduleNativeTaskbarApply(nativeMode, incSec);
-          });
-        } else {
-          try { this.mediaController.requestWorkAreaBaseline(); } catch (err) {
-            console.warn('[TaskbarManager] requestWorkAreaBaseline error:', err?.message || err);
           }
-          this._lastAppliedWorkAreaKey = null;
-          this.scheduleNativeTaskbarApply(nativeMode, incSec);
+        };
+        const pendingRec = this._pendingStartupRecovery;
+        if (pendingRec && !this._startupRecoveryInProgress) {
+          this._pendingStartupRecovery = null;
+          this._startupRecoveryInProgress = true;
+          const runRecovery = async () => {
+            try {
+              if (typeof this.mediaController?.clearAppBarsAsync === 'function') {
+                await this.mediaController.clearAppBarsAsync().catch(() => { });
+              }
+              if (typeof this.mediaController?.setTaskbarVisibility === 'function') {
+                await this.mediaController.setTaskbarVisibility(true, true, false).catch(() => { });
+              } else {
+                this.mediaController?.showTaskbar?.();
+              }
+              if (typeof this.mediaController?.setNativeTaskbarAutoHideAsync === 'function') {
+                await this.mediaController.setNativeTaskbarAutoHideAsync(Boolean(pendingRec.wasAutoHide)).catch(() => { });
+              }
+              this.isNativeHidden = false;
+              this.isNativeAutoHidden = false;
+              this._nativePartialVisibility = false;
+              this.writeRecoveryState(false, false, null);
+              await new Promise((r) => setTimeout(r, 150));
+            } finally {
+              this._startupRecoveryInProgress = false;
+              const queued = this._queuedAfterStartupRecovery;
+              this._queuedAfterStartupRecovery = null;
+              continueAfterRecovery();
+              if (queued && tbCfg.enabled) {
+                this.scheduleNativeTaskbarApply(queued.mode, queued.includeSecondary);
+              }
+            }
+          };
+          runRecovery().catch(() => {
+            this._startupRecoveryInProgress = false;
+            continueAfterRecovery();
+          });
+          return;
         }
+        continueAfterRecovery();
       });
 
       bindMc('helper-crashed', (info) => {
@@ -6742,30 +6812,47 @@ Add-Type -TypeDefinition $c -Language CSharp
 
       bindMc('native-taskbar-shown', () => {
         const tbCfg = this.settings?.customTaskbar || {};
-        if (!tbCfg.enabled || this._nativeTransitionInFlight || !this.isNativeHidden || this._nativeTaskbarFallback) return;
+        if (!tbCfg.enabled || this._startupRecoveryInProgress || this._nativeTransitionInFlight || !this.isNativeHidden || this._nativeTaskbarFallback) return;
         if ((tbCfg.nativeTaskbar || 'hide') !== 'hide') return;
         if (this._nativeShownCheckTimer) clearTimeout(this._nativeShownCheckTimer);
         const topoAtEvent = this.topologyGen;
         const visibilityAtEvent = this.nativeVisibilityGen;
         const stale = () => visibilityAtEvent !== this.nativeVisibilityGen ||
           topoAtEvent !== this.topologyGen || !this.settings.customTaskbar?.enabled ||
-          this._nativeTransitionInFlight || !this.isNativeHidden || this._nativeTaskbarFallback;
-        this._nativeShownCheckTimer = setTimeout(async () => {
+          this._startupRecoveryInProgress || this._nativeTransitionInFlight ||
+          !this.isNativeHidden || this._nativeTaskbarFallback;
+        const runShownCheck = async () => {
           this._nativeShownCheckTimer = null;
           if (stale()) return;
           if (typeof this.mediaController?.getNativeTaskbarVisibilityAsync === 'function') {
             try {
               let st = await this.mediaController.getNativeTaskbarVisibilityAsync(tbCfg.allDisplays !== false);
               if (!st?.ok || st.primaryVisible == null || stale()) return;
-              if ((st.primaryVisible || (tbCfg.allDisplays !== false && st.partial)) &&
-                Date.now() - (this._lastShellRepair || 0) > 5000) {
-                this._lastShellRepair = Date.now();
-                const all = tbCfg.allDisplays !== false;
-                st = await this.mediaController.setTaskbarVisibility(false, all, all && this.isMacTahoeDesktop());
-                if (stale() || st?.primaryVisible == null) return;
+              if (st.primaryVisible || (tbCfg.allDisplays !== false && st.partial)) {
+                const now = Date.now();
+                if (!this._nativeShownRepairWindowStart || (now - this._nativeShownRepairWindowStart) > 15000) {
+                  this._nativeShownRepairWindowStart = now;
+                  this._nativeShownRepairAttempts = 0;
+                }
+                const sinceLast = now - (this._lastShellRepair || 0);
+                // Bounded recovery: at most 2 repair attempts per 15s window (never a hide loop).
+                if ((this._nativeShownRepairAttempts || 0) < 2 && sinceLast >= 450) {
+                  this._nativeShownRepairAttempts = (this._nativeShownRepairAttempts || 0) + 1;
+                  this._lastShellRepair = now;
+                  const all = tbCfg.allDisplays !== false;
+                  st = await this.mediaController.setTaskbarVisibility(false, all, all && this.isMacTahoeDesktop());
+                  if (stale() || st?.primaryVisible == null) return;
+                } else if ((this._nativeShownRepairAttempts || 0) < 2 && sinceLast < 450) {
+                  // Transient back-to-back wake inside settle window: re-check once after cooldown expires.
+                  this._nativeShownCheckTimer = setTimeout(runShownCheck, Math.max(120, 480 - sinceLast));
+                  return;
+                }
+              } else {
+                this._nativeShownRepairAttempts = 0;
+                this._nativeShownRepairWindowStart = 0;
               }
               if (topoAtEvent === this.topologyGen && st.primaryVisible === true) {
-                // Never fight Explorer with repeated hide loops — transition safely to overlay fallback
+                // Bounded repairs exhausted — transition safely to overlay fallback
                 this.handleNativeTaskbarVisibilityFailure('Native Windows taskbar reappeared; switched to safe overlay mode');
               } else if (topoAtEvent === this.topologyGen && st) {
                 const wasPartial = this._nativePartialVisibility;
@@ -6778,7 +6865,8 @@ Add-Type -TypeDefinition $c -Language CSharp
               }
             } catch { }
           }
-        }, 280);
+        };
+        this._nativeShownCheckTimer = setTimeout(runShownCheck, 320);
       });
 
       bindMc('shell-taskbar-recreated', () => {
@@ -6794,6 +6882,10 @@ Add-Type -TypeDefinition $c -Language CSharp
           const cfgNow = this.settings?.customTaskbar || {};
           if (!cfgNow.enabled || topoAtCreate !== this.topologyGen) return;
           this._fallbackBlockedTopoGen = -1;
+          this._nativeShownRepairAttempts = 0;
+          this._nativeShownRepairWindowStart = 0;
+          this._lastConfirmedBarWorkByDisplay?.clear?.();
+          this._lastConfirmedDockWorkByDisplay?.clear?.();
           const incSec = cfgNow.allDisplays !== false;
           const nativeMode = cfgNow.nativeTaskbar || 'hide';
           if (typeof this.mediaController?.requestWorkAreaBaselineAsync === 'function') {
@@ -7060,7 +7152,7 @@ Add-Type -TypeDefinition $c -Language CSharp
             }
           }
         }
-        if (!result?.ok || action === 'close' || action !== 'focus') {
+        if (!result?.ok || action === 'close' || action !== 'focus' || !result?.data?.isForeground) {
           setTimeout(() => {
             if (!this.isDestroyed) mc.getRunningWindows?.();
           }, action === 'close' ? 140 : 90);
@@ -7481,12 +7573,44 @@ Add-Type -TypeDefinition $c -Language CSharp
         return this.actionResult(false, null, err?.message || 'Action Center unavailable', 'ms-settings:notifications');
       }
     });
-    ipcMain.handle('taskbar:trigger-start', async () => {
-      if (this.mediaController && typeof this.mediaController.triggerStartMenuAsync === 'function') {
-        const res = await this.mediaController.triggerStartMenuAsync();
-        return this.actionResult(Boolean(res?.ok), res?.data || { target: 'start-menu' }, res?.reason || '');
+    ipcMain.handle('taskbar:trigger-start', async (event) => {
+      if (this._startMenuInFlight) {
+        return this.actionResult(false, { target: 'start-menu' }, 'start_trigger_in_flight');
       }
-      return this.actionResult(false, null, 'start_helper_unavailable');
+      const now = Date.now();
+      if (this._lastStartMenuTriggerAt && (now - this._lastStartMenuTriggerAt) < 260) {
+        return this.actionResult(false, { target: 'start-menu' }, 'start_trigger_debounced');
+      }
+      this._startMenuInFlight = true;
+      this._lastStartMenuTriggerAt = now;
+      try {
+        const senderWin = BrowserWindow.fromWebContents(event.sender);
+        const surface = senderWin ? this.getSurfaceForWindow(senderWin) : null;
+        let hadFocusablePopup = false;
+        if (surface) {
+          const targetRole = surface.role === 'popup' ? (surface.popupSurface || 'bar') : surface.role;
+          const slot = this._getPopupSlot(surface.displayId, targetRole);
+          if (slot?.open) {
+            hadFocusablePopup = Boolean(slot.anchorReq?.focusable || slot.kind === 'search' || slot.kind === 'winx-menu' || slot.kind === 'quick-settings');
+            this.closePopup(surface.displayId, {
+              silentConceal: true,
+              expectedPopupId: slot.anchorReq?.popupId,
+              expectedClientReqId: slot.anchorReq?.clientReqId,
+              callerSurface: targetRole
+            });
+          }
+        }
+        if (hadFocusablePopup) {
+          await new Promise((r) => setTimeout(r, 35));
+        }
+        if (this.mediaController && typeof this.mediaController.triggerStartMenuAsync === 'function') {
+          const res = await this.mediaController.triggerStartMenuAsync();
+          return this.actionResult(Boolean(res?.ok), res?.data || { target: 'start-menu' }, res?.reason || '');
+        }
+        return this.actionResult(false, null, 'start_helper_unavailable');
+      } finally {
+        this._startMenuInFlight = false;
+      }
     });
     ipcMain.handle('taskbar:trigger-search', async () => {
       if (this.settings.customTaskbar?.searchMode !== 'native') return this.actionResult(false, null, 'integrated_search_selected');

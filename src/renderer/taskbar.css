@@ -857,24 +857,38 @@ body {
 .tb-start-btn {
   width: 38px;
   height: 38px;
+  padding: 0;
+  line-height: 0;
   color: #ffffff;
 }
 
 .tb-start-btn:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.10);
   transform: none;
 }
 
 .tb-start-btn:active {
-  background: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.16);
   transform: none;
+}
+
+.tb-start-btn:focus-visible {
+  outline: 2px solid rgba(96, 205, 255, 0.72);
+  outline-offset: -2px;
 }
 
 .tb-start-icon-wrap {
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 20px;
+  height: 20px;
   color: #ffffff;
+  transition: opacity 110ms ease;
+}
+
+.tb-start-btn:active .tb-start-icon-wrap {
+  opacity: 0.78;
 }
 
 /* Cyber Extra Shortcuts */
@@ -1770,8 +1784,8 @@ body.position-top .tb-hover-preview.is-closing {
 .tb-hover-thumb-img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: top center;
+  object-fit: contain;
+  object-position: center;
   border-radius: 6px;
   display: block;
 }
@@ -1820,8 +1834,8 @@ body.position-top .tb-hover-preview.is-closing {
 .tb-hover-mini-thumb img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
-  object-position: top center;
+  object-fit: contain;
+  object-position: center;
 }
 
 /* Windows 11 Notification Center & Calendar Flyout */
@@ -3717,7 +3731,7 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 
 .theme-pastel-dock .tb-start-btn:hover {
   background: rgba(15, 23, 42, 0.11);
-  transform: translateY(-2px);
+  transform: none;
 }
 
 .theme-pastel-dock .tb-start-icon rect {
@@ -4131,6 +4145,11 @@ body.show-desktop-hidden .tb-show-desktop-btn {
   pointer-events: auto;
 }
 
+body.position-top .tb-hover-preview::after {
+  top: -22px;
+  bottom: auto;
+}
+
 .tb-hover-thumbnail .tb-hover-state-badge {
   position: absolute;
   left: 6px;
@@ -4189,51 +4208,53 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 }
 
 /* =============================================================================
-   FLUENT ACRYLIC QUICK TOOLTIP
+   COMPACT FLUENT QUICK TOOLTIP
    ============================================================================= */
 .tb-fluent-tooltip {
   position: fixed;
   z-index: 1000000;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 11px;
-  border-radius: 8px;
-  background: rgba(18, 22, 32, 0.96);
+  gap: 6px;
+  padding: 3px 9px;
+  min-height: 24px;
+  border-radius: 6px;
+  background: rgba(24, 28, 36, 0.94);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-  color: #f8fafc;
-  font-size: 11.5px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+  color: rgba(248, 250, 252, 0.95);
+  font-size: 11px;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 1.2;
   white-space: nowrap;
   pointer-events: none;
-  animation: tooltipFadeIn 0.12s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: tooltipFadeIn 100ms ease-out forwards;
 }
 
 @keyframes tooltipFadeIn {
   from {
     opacity: 0;
-    transform: translateY(3px) scale(0.97);
+    transform: translateY(2px);
   }
 
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
+    transform: translateY(0);
   }
 }
 
 .tb-tooltip-kbd {
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.09);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  font-size: 10px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  font-size: 9.5px;
   font-weight: 600;
-  color: #93c5fd;
-  letter-spacing: 0.02em;
+  line-height: 14px;
+  color: rgba(226, 232, 240, 0.80);
+  letter-spacing: 0.01em;
 }
 
 /* =============================================================================
@@ -4743,18 +4764,18 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 .theme-pastel-dock~.tb-fluent-tooltip,
 body.light-theme .tb-fluent-tooltip,
 body[data-liquid-finish="pearl"] .tb-fluent-tooltip {
-  background: rgba(250, 252, 255, 0.97) !important;
+  background: rgba(250, 252, 255, 0.96) !important;
   color: #0f172a !important;
-  border-color: rgba(15, 23, 42, 0.16) !important;
-  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.14) !important;
 }
 
 .theme-pastel-dock~.tb-fluent-tooltip .tb-tooltip-kbd,
 body.light-theme .tb-fluent-tooltip .tb-tooltip-kbd,
 body[data-liquid-finish="pearl"] .tb-fluent-tooltip .tb-tooltip-kbd {
-  background: rgba(15, 23, 42, 0.08);
-  border-color: rgba(15, 23, 42, 0.16);
-  color: #0284c7;
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.10);
+  color: #475569;
 }
 
 /* =============================================================================
@@ -5235,54 +5256,45 @@ body[data-liquid-finish="pearl"] .taskbar-container.has-rdev-glass .tb-media-tit
   color: #0f172a !important;
 }
 
-/* Quick Preview: replace solid #0b0f17 black box with translucent glass card and kill animations */
-body.has-rdev-glass .tb-hover-preview,
-body.has-rdev-glass .tb-hover-preview *,
-body.has-rdev-glass .tb-hover-preview *::before,
-body.has-rdev-glass .tb-hover-preview *::after {
-  animation: none !important;
-  transition: none !important;
-  transform: none !important;
-}
-
+/* Quick Preview: refined adaptive glass surface with lightweight opacity/transform transitions */
 body.has-rdev-glass .tb-hover-card,
 body.has-rdev-glass .tb-hover-thumbnail {
-  background: #0e1216 !important;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14) !important;
+  background: rgba(12, 16, 24, 0.42);
+  box-shadow: none;
 }
 
 body.has-rdev-glass .tb-hover-card:hover {
-  box-shadow: inset 0 0 0 1px rgba(96, 205, 255, 0.45) !important;
+  box-shadow: 0 0 0 1px rgba(96, 205, 255, 0.34);
 }
 
 body.has-rdev-glass .tb-hover-mini-card {
-  background: rgba(15, 23, 42, 0.24) !important;
-  border-color: rgba(255, 255, 255, 0.14) !important;
+  background: rgba(255, 255, 255, 0.035);
+  border-color: transparent;
 }
 
 body.has-rdev-glass .tb-hover-title,
 body.has-rdev-glass .tb-hover-thumb-text {
   color: rgba(248, 250, 252, 0.94);
-  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.48);
+  text-shadow: none;
 }
 
 body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-card,
 body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-thumbnail {
-  background: #f1f5f9 !important;
-  border-color: rgba(15, 23, 42, 0.14) !important;
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.12) !important;
+  background: rgba(15, 23, 42, 0.06);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-mini-card {
-  background: rgba(255, 255, 255, 0.56) !important;
-  border-color: rgba(15, 23, 42, 0.12) !important;
-  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.1) !important;
+  background: rgba(15, 23, 42, 0.04);
+  border-color: transparent;
+  box-shadow: none;
 }
 
 body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-title,
 body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"].has-rdev-glass .tb-hover-thumb-text {
-  color: #0f172a !important;
-  text-shadow: none !important;
+  color: #0f172a;
+  text-shadow: none;
 }
 
 /* Prevent duplicate CSS blur/background over lazy-mounted static LiquidGlass flyouts */
@@ -5588,8 +5600,8 @@ body.position-top .taskbar-container.look-connected {
 /* Native DWM Preview Live Backing + >4 Window Horizontal Scroll / Compact List */
 .tb-hover-thumbnail.has-dwm-live,
 .tb-hover-mini-thumb.has-dwm-live {
-  background: rgba(2, 6, 23, 0.25) !important;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16) !important;
+  background: rgba(0, 0, 0, 0.18) !important;
+  box-shadow: none !important;
 }
 
 .tb-hover-cards-row {
@@ -7129,14 +7141,14 @@ body.role-popup.mac-desktop-enabled[data-popup-kind="tooltip"] {
 body.role-popup.mac-desktop-enabled[data-popup-kind="tooltip"] .tb-fluent-tooltip {
   width: max-content !important;
   max-width: none !important;
-  min-height: 28px;
+  min-height: 24px;
   height: auto !important;
   margin: 0 auto !important;
-  padding: 6px 12px !important;
+  padding: 3px 9px !important;
   white-space: nowrap !important;
   justify-content: center;
   box-sizing: border-box;
-  border-radius: 8px;
+  border-radius: 6px;
 }
 
 body[data-native-acrylic="on"].role-popup.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-mac-menu, .tb-context-menu, .tb-search-flyout, .tb-style-picker-flyout, .tb-hover-preview) {
@@ -7164,20 +7176,9 @@ body[data-native-acrylic="on"][data-liquid-finish="pearl"].role-popup.mac-deskto
 }
 
 body.role-popup .tb-hover-preview {
-  height: var(--preview-height, auto);
+  height: auto;
   max-height: var(--preview-height, calc(100vh - 12px)) !important;
   overflow: hidden !important;
-}
-
-body.role-popup .tb-hover-preview .tb-hover-card {
-  height: 152px;
-  max-height: 152px;
-  overflow: hidden;
-}
-
-body.role-popup .tb-hover-preview .tb-hover-thumbnail {
-  height: 152px;
-  max-height: 152px;
 }
 
 body.role-popup.mac-desktop-enabled[data-popup-kind="quick-settings"] .tb-quick-settings-flyout:not(.hidden) {
@@ -8124,44 +8125,279 @@ body.role-popup #tbHoverPreview :is(.tb-hover-header, .tb-hover-title, .tb-hover
   min-width: 0;
 }
 
+/* Authoritative Refined Quick Preview (Windows 11-compatible Adaptive Glass) */
+body.role-popup #tbHoverPreview,
+body.role-popup.mac-desktop-enabled #tbHoverPreview,
+body.role-popup.has-rdev-glass #tbHoverPreview {
+  box-sizing: border-box;
+  padding: 8px !important;
+  gap: 6px;
+  width: 100% !important;
+  max-width: 100% !important;
+  height: auto !important;
+  max-height: var(--preview-height, calc(100vh - 12px)) !important;
+  overflow: hidden !important;
+  border-radius: 12px !important;
+  background: rgba(24, 28, 38, 0.86) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  animation: tbHoverFadeIn 125ms cubic-bezier(0.22, 1, 0.36, 1) both !important;
+  transform: none;
+  transition: opacity 130ms ease, transform 130ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+body.role-popup[data-native-acrylic="on"] #tbHoverPreview,
+body.role-popup.mac-desktop-enabled[data-native-acrylic="on"] #tbHoverPreview {
+  background: rgba(20, 24, 34, 0.68) !important;
+}
+
+body.role-popup.light-theme #tbHoverPreview,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview,
+body.role-popup.mac-desktop-enabled.light-theme #tbHoverPreview,
+body.role-popup.mac-desktop-enabled[data-liquid-finish="pearl"] #tbHoverPreview {
+  background: rgba(248, 250, 253, 0.90) !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16) !important;
+  color: #0f172a;
+}
+
+body.role-popup.light-theme[data-native-acrylic="on"] #tbHoverPreview,
+body.role-popup[data-liquid-finish="pearl"][data-native-acrylic="on"] #tbHoverPreview {
+  background: rgba(248, 250, 253, 0.74) !important;
+}
+
+body.role-popup #tbHoverPreview.is-single-preview .tb-hover-header {
+  height: 22px;
+  gap: 6px;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-icon {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-title {
+  font: 500 11.5px/16px "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: rgba(248, 250, 252, 0.94);
+  letter-spacing: -0.005em;
+}
+
+body.role-popup.light-theme #tbHoverPreview .tb-hover-title,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-title,
+body.role-popup.light-theme #tbHoverPreview .tb-hover-thumb-text,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-thumb-text {
+  color: #0f172a !important;
+  text-shadow: none !important;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-card {
+  width: 100%;
+  height: 148px;
+  max-height: 148px;
+  border-radius: 7px;
+  background: rgba(0, 0, 0, 0.24) !important;
+  box-shadow: none !important;
+  border: 1px solid transparent;
+  overflow: hidden;
+  transition: border-color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-card:hover {
+  border-color: rgba(96, 205, 255, 0.36);
+  box-shadow: none !important;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-thumbnail {
+  width: 100%;
+  height: 100%;
+  max-height: 148px;
+  border-radius: 6px;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+body.role-popup.light-theme #tbHoverPreview .tb-hover-card,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-card {
+  background: rgba(15, 23, 42, 0.06) !important;
+}
+
 body.role-popup #tbHoverPreview .tb-hover-cards-row {
   max-width: 100%;
   min-height: 0;
+  gap: 8px;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: none;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   overscroll-behavior: contain;
 }
 
+body.role-popup.light-theme #tbHoverPreview .tb-hover-cards-row,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-cards-row {
+  scrollbar-color: rgba(15, 23, 42, 0.22) transparent;
+}
+
 body.role-popup #tbHoverPreview .tb-hover-cards-row::-webkit-scrollbar {
-  display: none;
+  width: 4px;
+  height: 4px;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-cards-row::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-cards-row::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
 }
 
 body.role-popup #tbHoverPreview:not(.is-compact-list) .tb-hover-mini-card {
-  flex: 0 0 208px;
+  flex: 0 0 196px;
+  width: 196px;
+  padding: 6px;
+  gap: 5px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.035) !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+body.role-popup #tbHoverPreview:not(.is-compact-list) .tb-hover-mini-card:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-color: rgba(255, 255, 255, 0.10) !important;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-mini-card.is-active {
+  background: rgba(96, 205, 255, 0.12) !important;
+  border-color: rgba(96, 205, 255, 0.40) !important;
+}
+
+body.role-popup.light-theme #tbHoverPreview .tb-hover-mini-card,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-mini-card {
+  background: rgba(15, 23, 42, 0.035) !important;
+}
+
+body.role-popup.light-theme #tbHoverPreview .tb-hover-mini-card:hover,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-mini-card:hover {
+  background: rgba(15, 23, 42, 0.07) !important;
+  border-color: rgba(15, 23, 42, 0.09) !important;
+}
+
+body.role-popup.light-theme #tbHoverPreview .tb-hover-mini-card.is-active,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-mini-card.is-active {
+  background: rgba(0, 120, 212, 0.10) !important;
+  border-color: rgba(0, 120, 212, 0.36) !important;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-mini-thumb {
+  width: 100%;
+  height: 115px;
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.24) !important;
+  box-shadow: none !important;
+  border: none !important;
+}
+
+body.role-popup.light-theme #tbHoverPreview .tb-hover-mini-thumb,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-mini-thumb {
+  background: rgba(15, 23, 42, 0.06) !important;
+}
+
+body.role-popup #tbHoverPreview.is-compact-list {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+body.role-popup #tbHoverPreview.is-compact-list .tb-hover-cards-row {
+  flex-direction: column;
+  max-height: 296px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  gap: 3px;
 }
 
 body.role-popup #tbHoverPreview.is-compact-list .tb-hover-mini-card {
   flex: none;
+  width: 100%;
+  min-height: 32px;
+  padding: 5px 7px;
+  border-radius: 7px;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+body.role-popup #tbHoverPreview.is-compact-list .tb-hover-mini-card:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
 }
 
 body.role-popup #tbHoverPreview.is-compact-list .tb-hover-header {
   width: 100%;
+  gap: 6px;
 }
 
 body.role-popup #tbHoverPreview :is(.tb-hover-thumbnail, .tb-hover-mini-thumb)>img {
   object-fit: contain;
+  object-position: center;
 }
 
-body.role-popup.mac-desktop-enabled #tbHoverPreview .tb-hover-title {
-  font: 600 12px/18px var(--mac-font-sans);
+body.role-popup #tbHoverPreview .is-activating {
+  opacity: 0.78;
 }
 
-body.role-popup.mac-desktop-enabled #tbHoverPreview .tb-hover-btn {
-  border-radius: 999px;
+body.role-popup #tbHoverPreview .is-activation-blocked {
+  border-color: rgba(245, 158, 11, 0.68) !important;
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.32) !important;
 }
 
-body.role-popup.mac-desktop-enabled #tbHoverPreview .tb-hover-btn:focus-visible {
-  outline: 2px solid var(--accent-active);
+body.role-popup #tbHoverPreview .tb-hover-btn {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  flex-shrink: 0;
+  color: rgba(226, 232, 240, 0.72);
+  transition: background-color 110ms ease, color 110ms ease;
+}
+
+body.role-popup.light-theme #tbHoverPreview .tb-hover-btn,
+body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-btn {
+  color: rgba(51, 65, 85, 0.76);
+}
+
+body.role-popup #tbHoverPreview .tb-hover-close-btn:hover {
+  background: rgba(232, 17, 35, 0.88);
+  color: #ffffff;
+}
+
+body.role-popup #tbHoverPreview .tb-hover-btn:focus-visible {
+  outline: 2px solid rgba(96, 205, 255, 0.75);
   outline-offset: -2px;
+}
+
+body.role-popup #tbWindowFlyout {
+  border-radius: 12px !important;
+  background: rgba(24, 28, 38, 0.86) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 8px !important;
+}
+
+body.role-popup.light-theme #tbWindowFlyout,
+body.role-popup[data-liquid-finish="pearl"] #tbWindowFlyout {
+  background: rgba(248, 250, 253, 0.90) !important;
+  border-color: rgba(15, 23, 42, 0.10) !important;
+  box-shadow: 0 10px 24px rgba(15, 23, 42, 0.16) !important;
+  color: #0f172a;
+}
+
+body.role-popup #tbWindowFlyout .tb-flyout-item.is-activation-blocked {
+  border-color: rgba(245, 158, 11, 0.68) !important;
 }

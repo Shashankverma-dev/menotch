@@ -175,6 +175,11 @@ contextBridge.exposeInMainWorld('taskbar', {
     ipcRenderer.on('taskbar:popup-state-changed', handler);
     return () => ipcRenderer.removeListener('taskbar:popup-state-changed', handler);
   },
+  onPopupRevealed: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:popup-revealed', handler);
+    return () => ipcRenderer.removeListener('taskbar:popup-revealed', handler);
+  },
   onWorkAreaStatus: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('taskbar:workarea-status', handler);

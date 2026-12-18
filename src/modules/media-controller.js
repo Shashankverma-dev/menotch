@@ -317,7 +317,7 @@ class MediaSessionController extends EventEmitter {
     } catch {}
   }
 
-  _sendFastRequest(cmd, timeoutMs = 2000, fallback = null, prefix = 'fast', allowSlowFallback = true) {
+  _sendFastRequest(cmd, timeoutMs = 2000, fallback = null, prefix = 'fast', allowSlowFallback = true, slowOpts = {}) {
     if (!cmd) {
       const fbData = typeof fallback === 'function' ? fallback() : fallback;
       return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'invalid_command', timedOut: false });
@@ -356,7 +356,7 @@ class MediaSessionController extends EventEmitter {
       const fbData = typeof fallback === 'function' ? fallback() : fallback;
       return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'fast_worker_unavailable', timedOut: false });
     }
-    return this._sendRequest(cmd, timeoutMs, fallback, prefix);
+    return this._sendRequest(cmd, timeoutMs, fallback, prefix, slowOpts);
   }
 
   _resolveHelperReadyWaiters(ready) {
@@ -494,8 +494,8 @@ class MediaSessionController extends EventEmitter {
     const nextMute = !this.currentVolume.muted;
     return this._sendRequest(`mute ${nextMute ? 1 : 0}`, 1500, { muted: nextMute }, 'mute');
   }
-  triggerStartMenu() { this._sendFastRequest('start_menu', 2000, { target: 'start-menu' }, 'start').catch(() => {}); }
-  triggerStartMenuAsync() { return this._sendFastRequest('start_menu', 2200, { target: 'start-menu' }, 'start'); }
+  triggerStartMenu() { this._sendFastRequest('start_menu', 2600, { target: 'start-menu' }, 'start', true, { waitForReady: true, readyTimeoutMs: 6000 }).catch(() => {}); }
+  triggerStartMenuAsync() { return this._sendFastRequest('start_menu', 2600, { target: 'start-menu' }, 'start', true, { waitForReady: true, readyTimeoutMs: 6000 }); }
   triggerSearch() { this._sendFastRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search').catch(() => {}); }
   triggerSearchAsync() { return this._sendFastRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search'); }
   searchIndex(query) {

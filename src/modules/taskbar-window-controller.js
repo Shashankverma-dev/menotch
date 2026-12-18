@@ -347,7 +347,7 @@ class TaskbarWindowController {
     const availAbove = Math.max(80, barTop - (db.y + 8) - gapY);
     const availBelow = Math.max(80, (db.y + db.height - 8) - barBottom - gapY);
     const maxH = isTop ? availBelow : availAbove;
-    const reqH = Math.max(40, Math.round(Number(popupReq?.height) || 320));
+    const reqH = Math.max(popupReq?.asTooltip ? 24 : 40, Math.round(Number(popupReq?.height) || 320));
     const height = Math.min(maxH, reqH);
 
     let anchorCenterX = Number(popupReq?.anchorScreenX);
@@ -404,7 +404,7 @@ class TaskbarWindowController {
     if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
       return false;
     }
-    if (width < 60 || height < 32) return false;
+    if (width < 48 || height < 24) return false;
     const db = display.bounds;
     if (x < db.x - 4 || (x + width) > (db.x + db.width + 4)) return false;
     if (y < db.y - 4 || (y + height) > (db.y + db.height + 4)) return false;

@@ -618,13 +618,38 @@ namespace TwoCodeFast {
       return GetProcessNameSafe(fg) == "startmenuexperiencehost";
     }
 
+    private static bool IsStartMenuVisibleUncloaked() {
+      bool found = false;
+      try {
+        EnumWindows((w, lp) => {
+          if (w == IntPtr.Zero || !IsWindowVisible(w)) return true;
+          if (IsCloakedWindow(w)) return true;
+          if (GetProcessNameSafe(w) == "startmenuexperiencehost") {
+            var sbC = new StringBuilder(64);
+            GetClassName(w, sbC, 64);
+            string cls = sbC.ToString();
+            if (cls == "Windows.UI.Core.CoreWindow" || cls == "ApplicationFrameWindow" || cls.IndexOf("Start", StringComparison.OrdinalIgnoreCase) >= 0) {
+              found = true;
+              return false;
+            }
+          }
+          return true;
+        }, IntPtr.Zero);
+      } catch {}
+      return found;
+    }
+
+    private static bool IsStartMenuActive() {
+      return IsStartMenuForeground() || IsStartMenuVisibleUncloaked();
+    }
+
     public static string OpenStartMenu() {
-      return RunQueued(1200, (deadlineMs) => {
-        bool wasStartOpen = IsStartMenuForeground();
+      return RunQueued(1500, (deadlineMs) => {
+        bool wasStartOpen = IsStartMenuActive();
         // Dispatch ONE authoritative input toggle so we never double-toggle Start open then shut.
         string chordRes = DispatchWinChordRaw(new byte[] { 0x5B });
         if (chordRes.StartsWith("ok|")) {
-          if (WaitUntil(() => IsStartMenuForeground() != wasStartOpen, 320, deadlineMs)) {
+          if (WaitUntil(() => IsStartMenuActive() != wasStartOpen, 520, deadlineMs)) {
             return "ok|completed|" + (wasStartOpen ? "closed_winkey" : "opened_winkey");
           }
           return "err|confirmation_timed_out|start_winkey_dispatched_unconfirmed";
@@ -638,7 +663,7 @@ namespace TwoCodeFast {
           AllowSetForegroundWindow(-1);
           bool pmSent = PostMessage(shellWnd, 0x0112, new IntPtr(0xF130), IntPtr.Zero);
           if (pmSent) {
-            if (WaitUntil(() => IsStartMenuForeground() != wasStartOpen, 280, deadlineMs)) {
+            if (WaitUntil(() => IsStartMenuActive() != wasStartOpen, 420, deadlineMs)) {
               return "ok|completed|" + (wasStartOpen ? "closed_syscommand" : "opened_syscommand");
             }
             return "err|confirmation_timed_out|start_syscommand_dispatched_unconfirmed";

@@ -614,6 +614,7 @@ namespace TwoCode {
     private static long _interactiveMoveStartedAtMs = 0;
     private static string _interactiveMoveScreen = "";
     private static long _nativeShownCooldownTicks = 0;
+    private static int _appBarsNeedReregister = 0;
     private static volatile bool _suppressNativePrimary = false;
     private static volatile bool _suppressNativeSecondary = false;
     private static volatile bool _releaseEdgeAutoHide = false;
@@ -675,6 +676,17 @@ namespace TwoCode {
     private static IntPtr SlotWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam) {
       if (_wmTaskbarCreated != 0 && msg == _wmTaskbarCreated) {
         _shellTaskbarRecreated = true;
+        _hasOrigAppBarState = false;
+        Interlocked.Exchange(ref _appBarsNeedReregister, 1);
+        if (_pumpHwnd != IntPtr.Zero) {
+          try {
+            APPBARDATA abdRe = new APPBARDATA();
+            abdRe.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+            abdRe.hWnd = _pumpHwnd;
+            abdRe.uCallbackMessage = 0x8003;
+            _abRegistered = (SHAppBarMessage(0, ref abdRe) != UIntPtr.Zero);
+          } catch {}
+        }
         _winEventDirty = true;
         lock (_wakeLock) {
           if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
@@ -904,8 +916,8 @@ namespace TwoCode {
               if (ev == 0x8000) {
                 _shellTaskbarRecreated = true;
                 _winEventDirty = true;
-              } else if (Environment.TickCount >= _nativeShownCooldownTicks) {
-                _nativeShownCooldownTicks = Environment.TickCount + 900;
+              } else if (NowMs() >= Interlocked.Read(ref _nativeShownCooldownTicks)) {
+                Interlocked.Exchange(ref _nativeShownCooldownTicks, NowMs() + 900L);
                 _nativeTaskbarShown = true;
               }
               lock (_wakeLock) {
@@ -1095,7 +1107,7 @@ namespace TwoCode {
         int dh = Math.Max(1, (int)Math.Round(srcSz.cy * scale));
         int dx = (sw - dw) / 2;
         int dy = (sh - dh) / 2;
-        int rad = Math.Max(0, req.Radius);
+        int rad = Math.Max(0, Math.Min(req.Radius, Math.Min(dw, dh) / 2));
         string posSig = req.X + "|" + req.Y + "|" + sw + "|" + sh + "|" + dw + "|" + dh + "|" + rad;
         if (_slotPosSigs[i] != posSig) {
           SetWindowPos(_slotHwnds[i], new IntPtr(-1), req.X, req.Y, sw, sh, 0x0010 | 0x0004);
@@ -1103,7 +1115,7 @@ namespace TwoCode {
             ? CreateRoundRectRgn(dx, dy, dx + dw + 1, dy + dh + 1, rad * 2, rad * 2)
             : CreateRectRgn(dx, dy, dx + dw + 1, dy + dh + 1);
           if (rgn != IntPtr.Zero) {
-            if (SetWindowRgn(_slotHwnds[i], rgn, false) == 0) DeleteObject(rgn);
+            if (SetWindowRgn(_slotHwnds[i], rgn, IsWindowVisible(_slotHwnds[i])) == 0) DeleteObject(rgn);
           }
           DWM_THUMBNAIL_PROPERTIES props = new DWM_THUMBNAIL_PROPERTIES();
           props.dwFlags = 0x1 | 0x4 | 0x8 | 0x10;
@@ -1137,7 +1149,7 @@ namespace TwoCode {
     }
 
     private static void ClearDwmOnPumpThread(long clearGen) {
-      if (clearGen <= 0 || Interlocked.Read(ref _dwmLatestGen) >= clearGen) {
+      if (clearGen <= 0 || Interlocked.Read(ref _dwmLatestGen) <= clearGen) {
         ClearAllDwmSlotsInternal();
         lock (_dwmLock) {
           _lastDwmResults = new DwmSlotResult[0];
@@ -1359,7 +1371,8 @@ namespace TwoCode {
     private static void ApplyAppBarsOnPumpThread() {
       AppBarSpec[] specs;
       lock (_abLock) { specs = _pendingAppBarSpecs ?? new AppBarSpec[0]; }
-      bool extPosChanged = _abExternalPosChanged;
+      bool needReregister = (Interlocked.Exchange(ref _appBarsNeedReregister, 0) != 0);
+      bool extPosChanged = _abExternalPosChanged || needReregister;
       _abExternalPosChanged = false;
       IntPtr oldDpi = IntPtr.Zero;
       try { oldDpi = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
@@ -1445,6 +1458,15 @@ namespace TwoCode {
           if (reuseSlot != null && reuseSlot.Hwnd != IntPtr.Zero && IsWindow(reuseSlot.Hwnd)) {
             hw = reuseSlot.Hwnd;
             ownsHw = reuseSlot.OwnsWindow;
+            if (needReregister) {
+              try {
+                APPBARDATA abdReg = new APPBARDATA();
+                abdReg.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+                abdReg.hWnd = hw;
+                abdReg.uCallbackMessage = 0x8010;
+                SHAppBarMessage(0, ref abdReg); // Re-register with restarted Explorer
+              } catch {}
+            }
           } else {
             // Register our empty-region MeNotchAppBar slot HWND sized strictly to the reservation rect
             // so Win32 HWND minimum height never conflates with a slim bar/dock reservation.
@@ -1650,8 +1672,10 @@ namespace TwoCode {
         _hasModifiedWorkArea = anyOk;
         lock (_abLock) { _lastAppBarResults = results.ToArray(); }
         // SHAppBarMessage(ABM_SETPOS) notifies Explorer (ABN_POSCHANGED), which can wake
-        // Shell_TrayWnd / Shell_SecondaryTrayWnd in auto-hide mode. Re-apply suppression once.
+        // Shell_TrayWnd / Shell_SecondaryTrayWnd in auto-hide mode. Re-apply suppression once
+        // and extend the monotonic cooldown so our own AppBar update never triggers a false fallback.
         if (_suppressNativePrimary || _suppressNativeSecondary) {
+          Interlocked.Exchange(ref _nativeShownCooldownTicks, NowMs() + 1800L);
           try {
             IntPtr hpPost = FindWindow("Shell_TrayWnd", null);
             if (_suppressNativePrimary && hpPost != IntPtr.Zero && IsWindowVisible(hpPost)) {
@@ -1767,16 +1791,48 @@ namespace TwoCode {
       return p == "startmenuexperiencehost";
     }
 
+    private static bool IsStartMenuVisibleUncloaked() {
+      bool found = false;
+      try {
+        EnumWindows((w, lp) => {
+          if (w == IntPtr.Zero || !IsWindowVisible(w)) return true;
+          int cloaked = 0;
+          try {
+            if (DwmGetWindowAttribute(w, 14, out cloaked, 4) == 0 && cloaked != 0) return true;
+          } catch {}
+          uint pid = 0;
+          GetWindowThreadProcessId(w, out pid);
+          string path = GetProcessPath(pid);
+          string p = string.IsNullOrEmpty(path) ? "" : System.IO.Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
+          if (p == "startmenuexperiencehost") {
+            var sbC = new System.Text.StringBuilder(64);
+            GetClassName(w, sbC, 64);
+            string cls = sbC.ToString();
+            if (cls == "Windows.UI.Core.CoreWindow" || cls == "ApplicationFrameWindow" || cls.IndexOf("Start", StringComparison.OrdinalIgnoreCase) >= 0) {
+              found = true;
+              return false;
+            }
+          }
+          return true;
+        }, IntPtr.Zero);
+      } catch {}
+      return found;
+    }
+
+    private static bool IsStartMenuActive() {
+      return IsStartMenuForeground() || IsStartMenuVisibleUncloaked();
+    }
+
     public static string OpenStartMenu() {
       bool ok = false;
       string method = "";
       int expiredFlag = 0;
       bool joined = RunOnDefaultDesktop(() => {
         if (System.Threading.Interlocked.CompareExchange(ref expiredFlag, 0, 0) != 0) { ok = false; method = "expired_before_dispatch"; return; }
-        bool wasOpenBefore = IsStartMenuForeground();
+        bool wasOpenBefore = IsStartMenuActive();
         string chordWhy = "";
         if (SendWinChord(new byte[] { 0x5B }, out chordWhy)) {
-          if (WaitUntil(() => IsStartMenuForeground() != wasOpenBefore, 300)) {
+          if (WaitUntil(() => IsStartMenuActive() != wasOpenBefore, 520)) {
             ok = true;
             method = wasOpenBefore ? "closed_winkey" : "opened_winkey";
           } else {
@@ -1793,7 +1849,7 @@ namespace TwoCode {
           if (expPid != 0) AllowSetForegroundWindow((int)expPid);
           AllowSetForegroundWindow(-1);
           bool pmSent = PostMessage(shellWnd, 0x0112, new IntPtr(0xF130), IntPtr.Zero);
-          if (pmSent && WaitUntil(() => IsStartMenuForeground() != wasOpenBefore, 260)) {
+          if (pmSent && WaitUntil(() => IsStartMenuActive() != wasOpenBefore, 420)) {
             ok = true;
             method = wasOpenBefore ? "closed_syscommand" : "opened_syscommand";
             return;
@@ -1801,7 +1857,7 @@ namespace TwoCode {
         }
         ok = false;
         method = (shellWnd == IntPtr.Zero) ? ("shell_tray_unavailable:" + chordWhy) : ("start_menu_rejected:" + chordWhy);
-      }, 950);
+      }, 1400);
       if (!joined) {
         System.Threading.Interlocked.Exchange(ref expiredFlag, 1);
         if (string.IsNullOrEmpty(method)) method = "start_worker_timeout";
@@ -2303,7 +2359,7 @@ namespace TwoCode {
     private static void SetNativeTaskbarSuppressionInternal(bool suppressPrimary, bool suppressSecondary, bool triggerConfirm = false) {
       _suppressNativePrimary = suppressPrimary;
       _suppressNativeSecondary = suppressSecondary;
-      _nativeShownCooldownTicks = Environment.TickCount + 900;
+      Interlocked.Exchange(ref _nativeShownCooldownTicks, NowMs() + 1200L);
       RunOnDefaultDesktop(() => {
         ApplyNativeTaskbarSuppressionUnlocked(suppressPrimary, suppressSecondary);
       }, 1800);
@@ -2315,7 +2371,7 @@ namespace TwoCode {
       _releaseEdgeAutoHide = releaseEdgeAutoHide;
       _suppressNativePrimary = true;
       _suppressNativeSecondary = includeSecondary;
-      _nativeShownCooldownTicks = Environment.TickCount + 1200;
+      Interlocked.Exchange(ref _nativeShownCooldownTicks, NowMs() + 1600L);
       int[] state = null;
       RunOnDefaultDesktop(() => {
         bool toggledAutoHide = false;
