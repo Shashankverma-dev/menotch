@@ -1185,15 +1185,7 @@
     focusPromise.then(async (res) => {
       if (actGen !== previewActivationGen || cmdAtClick !== popupCommand || isWindowSuspended) return;
       if (targetEl) targetEl.classList.remove('is-activating');
-      const state = String(res?.data?.state || '');
-      const confirmed = Boolean(
-        res?.ok && (
-          res?.data?.isForeground ||
-          state === 'focused' ||
-          state === 'maximized' ||
-          state === 'restored'
-        )
-      );
+      const confirmed = Boolean(res?.ok && res?.data?.isForeground === true);
       if (confirmed) {
         if (typeof dismissFn === 'function') dismissFn();
         if (!IS_POPUP_ROLE) {
@@ -1209,7 +1201,9 @@
           targetEl.classList.add('is-activation-blocked');
           const reasonMsg = res?.reason === 'target_not_responding'
             ? 'Window is not responding'
-            : 'Windows restricted switching focus to this window';
+            : (res?.reason === 'restored_focus_restricted'
+              ? 'Window restored; Windows restricted foreground switch'
+              : 'Windows restricted switching focus to this window');
           targetEl.setAttribute('title', reasonMsg);
           setTimeout(() => {
             if (targetEl.isConnected) {
@@ -2227,7 +2221,9 @@
       : (anchorEl && Number.isFinite(anchorEl.x) ? { left: anchorEl.x, width: 0 } : { left: (vw - clampedW) / 2, width: 0 });
     let left = align === 'left'
       ? rect.left
-      : (rect.left + (rect.width / 2) - (clampedW / 2));
+      : (align === 'right'
+        ? (rect.left + (rect.width || 0) - clampedW)
+        : (rect.left + ((rect.width || 0) / 2) - (clampedW / 2)));
     if (left + clampedW > vw - margin) left = vw - clampedW - margin;
     if (left < margin) left = margin;
 
@@ -2543,19 +2539,20 @@
   function computeHoverPreviewSize(totalWins) {
     const isCompactList = totalWins > 8;
     const winsCount = isCompactList ? Math.min(totalWins, 16) : Math.min(totalWins, 8);
+    // Include outer padding (8px * 2 = 16px) + border (1px * 2 = 2px) = 18px so cards fit without phantom scrollbars.
     if (isCompactList) {
       const listH = winsCount * 32 + Math.max(0, winsCount - 1) * 3;
       return {
         isCompactList: true,
-        width: 300,
-        height: Math.min(348, 16 + 22 + 6 + listH)
+        width: 302,
+        height: Math.min(348, 18 + 22 + 6 + listH)
       };
     }
     if (winsCount <= 1) {
       return {
         isCompactList: false,
-        width: 264,
-        height: 192
+        width: 266,
+        height: 194
       };
     }
     const cardW = 196;
@@ -2563,8 +2560,8 @@
     const scrollExtra = winsCount > 4 ? 6 : 0;
     return {
       isCompactList: false,
-      width: Math.min(828, winsCount * cardW + (winsCount - 1) * gap + 16),
-      height: 168 + scrollExtra
+      width: Math.min(830, winsCount * cardW + (winsCount - 1) * gap + 18),
+      height: 170 + scrollExtra
     };
   }
 
@@ -2697,6 +2694,7 @@
       if (hoverCardsRow) {
         hoverCardsRow.innerHTML = '';
         hoverCardsRow.classList.remove('hidden');
+        hoverCardsRow.classList.toggle('has-scroll', !isCompactList && wins.length > 4);
         hoverCardsRow.onwheel = (we) => {
           if (hoverCardsRow.scrollWidth > hoverCardsRow.clientWidth + 2 && Math.abs(we.deltaY) > Math.abs(we.deltaX)) {
             we.preventDefault();
@@ -3017,15 +3015,30 @@
     }
   }
 
-  // 7. Context Menu Controller (Exact Match with Reference 3)
+  // 7. Context Menu Controller
   function showContextMenu(x, y, item) {
     if (!contextMenu) return;
     if (!IS_POPUP_ROLE) {
+      const allHwnds = (item?.isRunning && Array.isArray(item.allHwnds)) ? item.allHwnds : [];
+      const liveWins = allHwnds.map(h => rawWindowsList.find(w => String(w.hwnd) === String(h))).filter(Boolean);
+      const anyMin = liveWins.length ? liveWins.some(w => w.isMin) : Boolean(item?.isMin);
+      const anyMax = liveWins.length ? liveWins.some(w => w.isMax) : Boolean(item?.isMax);
+      const anyNotMin = liveWins.length ? liveWins.some(w => !w.isMin) : !Boolean(item?.isMin);
+      const anyNotMax = liveWins.length ? liveWins.some(w => !w.isMax) : !Boolean(item?.isMax);
+      const actStr = String(item?.action || '');
+      const hasFileLoc = Boolean(actStr && (actStr.includes('\\') || actStr.includes('/') || actStr.endsWith('.exe')));
+      const winListH = allHwnds.length > 0 ? Math.min(180, allHwnds.length * 30 + 6) : 0;
+      const actionRows = 3 /* New, Pin, Nicer icon */
+        + (item?.action ? 1 : 0) /* Admin */
+        + (hasFileLoc ? 1 : 0) /* Open file location */
+        + (item?.isRunning ? ((anyMin || anyMax ? 1 : 0) + (anyNotMin ? 1 : 0) + (anyNotMax ? 1 : 0) + 1) : 1);
+      const estHeight = Math.min(540, 14 /* pad+border */ + 28 /* header */ + winListH + actionRows * 30 + 18 /* dividers */);
       requestRemotePopup('context-menu', { x }, {
         ownerKey: 'context-menu',
-        width: 210,
-        height: 360,
+        width: 228,
+        height: estHeight,
         align: 'center',
+        focusable: true,
         payload: { item }
       });
       return;
@@ -3035,27 +3048,33 @@
     currentContextItem = item;
 
     if (ctxTitle) {
-      let t = item.title || 'Application';
-      if (t.length > 28) t = t.substring(0, 26) + '...';
-      ctxTitle.textContent = t;
+      ctxTitle.textContent = item.title || 'Application';
+      ctxTitle.title = item.title || 'Application';
     }
+
+    const hwList = (item.isRunning && Array.isArray(item.allHwnds)) ? item.allHwnds : [];
+    const liveWins = hwList.map(h => ({ hwnd: h, win: rawWindowsList.find(x => String(x.hwnd) === String(h)) }));
+    const anyMin = liveWins.length ? liveWins.some(x => x.win ? x.win.isMin : Boolean(item.isMin)) : Boolean(item.isMin);
+    const anyMax = liveWins.length ? liveWins.some(x => x.win ? x.win.isMax : Boolean(item.isMax)) : Boolean(item.isMax);
+    const anyNotMin = liveWins.length ? liveWins.some(x => x.win ? !x.win.isMin : !Boolean(item.isMin)) : !Boolean(item.isMin);
+    const anyNotMax = liveWins.length ? liveWins.some(x => x.win ? !x.win.isMax : !Boolean(item.isMax)) : !Boolean(item.isMax);
 
     if (ctxWinList) {
       ctxWinList.innerHTML = '';
-      if (item.isRunning && Array.isArray(item.allHwnds) && item.allHwnds.length > 0) {
+      if (hwList.length > 0) {
         ctxWinList.classList.remove('hidden');
-        item.allHwnds.slice(0, 5).forEach(h => {
-          const wObj = rawWindowsList.find(x => String(x.hwnd) === String(h));
+        liveWins.forEach(({ hwnd: h, win: wObj }) => {
           const isAct = currentFrontHwnd ? String(h) === String(currentFrontHwnd) : Boolean(wObj?.isActive);
           const row = document.createElement('button');
+          row.type = 'button';
           row.className = `tb-ctx-winitem ${isAct ? 'is-active' : ''}`;
-          const wTitleSafe = escHtml(wObj?.title || item.title || 'Window');
-          row.innerHTML = `<span class="tb-ctx-windot"></span><span class="tb-ctx-wintitle">${wTitleSafe}${wObj?.isHung ? ' (Not Responding)' : ''}</span>`;
+          row.dataset.hwnd = String(h);
+          const wTitle = wObj?.title || item.title || 'Window';
+          row.title = wTitle;
+          row.innerHTML = `<span class="tb-ctx-windot"></span><span class="tb-ctx-wintitle">${escHtml(wTitle)}${wObj?.isHung ? ' (Not Responding)' : ''}${wObj?.isMin ? ' · Minimized' : ''}</span>`;
           row.addEventListener('click', (e) => {
             e.stopPropagation();
-            lastControlActionAt = Date.now();
-            reconcileWindowControl(wObj?.isMin ? window.taskbar?.restoreWindow?.(h) : window.taskbar?.focusWindow?.(h));
-            hideContextMenu();
+            activatePreviewWindow(h, row, hideContextMenu);
           });
           ctxWinList.appendChild(row);
         });
@@ -3074,9 +3093,10 @@
           ctxJumpListItems.innerHTML = '';
           jItems.slice(0, 5).forEach(ji => {
             const jBtn = document.createElement('button');
+            jBtn.type = 'button';
             jBtn.className = 'tb-ctx-jump-item';
             jBtn.title = ji.path || ji.name;
-            jBtn.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span class="tb-ctx-jump-name">${escHtml(ji.name || ji.path)}</span>`;
+            jBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg><span class="tb-ctx-jump-name">${escHtml(ji.name || ji.path)}</span>`;
             jBtn.addEventListener('click', (e) => {
               e.stopPropagation();
               if (ji.path) window.taskbar?.launchApp?.(ji.path);
@@ -3085,6 +3105,7 @@
             ctxJumpListItems.appendChild(jBtn);
           });
           ctxJumpListSection.classList.remove('hidden');
+          schedulePopupResize(contextMenu, 228, { reset: true });
         }).catch((err) => { console.warn('[Taskbar UI] getJumpList failed:', err?.message || err); });
       }
     }
@@ -3103,34 +3124,65 @@
       ctxPin.style.display = 'flex';
     }
 
+    const isMulti = hwList.length > 1 || item.count > 1;
     if (ctxRestore) {
-      ctxRestore.style.display = item.isRunning ? 'flex' : 'none';
+      ctxRestore.style.display = (item.isRunning && (anyMin || anyMax)) ? 'flex' : 'none';
       const span = ctxRestore.querySelector('span');
-      if (span) span.textContent = item.count > 1 ? 'Restore all windows' : 'Restore';
+      if (span) span.textContent = isMulti ? 'Restore all windows' : 'Restore';
     }
     if (ctxMinimize) {
-      ctxMinimize.style.display = item.isRunning ? 'flex' : 'none';
+      ctxMinimize.style.display = (item.isRunning && anyNotMin) ? 'flex' : 'none';
       const span = ctxMinimize.querySelector('span');
-      if (span) span.textContent = item.count > 1 ? 'Minimize all windows' : 'Minimize';
+      if (span) span.textContent = isMulti ? 'Minimize all windows' : 'Minimize';
     }
     if (ctxMaximize) {
-      ctxMaximize.style.display = item.isRunning ? 'flex' : 'none';
+      ctxMaximize.style.display = (item.isRunning && anyNotMax) ? 'flex' : 'none';
       const span = ctxMaximize.querySelector('span');
-      if (span) {
-        const wSingle = item.count <= 1 ? rawWindowsList.find(x => String(x.hwnd) === String(item.hwnd)) : null;
-        span.textContent = item.count > 1 ? 'Maximize all windows' : (wSingle?.isMax ? 'Unmaximize' : 'Maximize');
+      if (span) span.textContent = isMulti ? 'Maximize all windows' : 'Maximize';
+    }
+    if (ctxClose) {
+      ctxClose.style.display = item.isRunning ? 'flex' : 'none';
+      const closeDivider = ctxClose.previousElementSibling;
+      if (closeDivider?.classList?.contains('tb-ctx-divider')) {
+        closeDivider.style.display = item.isRunning ? '' : 'none';
       }
     }
     if (ctxCloseText) {
-      ctxCloseText.textContent = item.count > 1 ? `Close all ${item.count} windows` : 'Close window';
+      const winCount = Math.max(hwList.length, Number(item.count) || 0);
+      ctxCloseText.textContent = winCount > 1 ? `Close all ${winCount} windows` : 'Close window';
     }
 
-    positionFlyout(contextMenu, { x }, { width: 200, align: 'center', gap: 4, margin: 10 });
+    positionFlyout(contextMenu, { x }, { width: 228, align: 'center', gap: 4, margin: 10 });
     contextMenu.classList.remove('hidden');
     openFlyoutCanvas(contextMenu);
+    schedulePopupResize(contextMenu, 228, { reset: true });
+    const firstBtn = Array.from(contextMenu.querySelectorAll('button')).find(b => b.offsetParent !== null && !b.disabled);
+    firstBtn?.focus?.({ preventScroll: true });
+  }
+
+  if (contextMenu) {
+    contextMenu.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        hideContextMenu();
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = Array.from(contextMenu.querySelectorAll('button')).filter(b => b.offsetParent !== null && !b.disabled);
+      if (!items.length) return;
+      e.preventDefault();
+      const idx = items.indexOf(document.activeElement);
+      let nextIdx = 0;
+      if (e.key === 'End') nextIdx = items.length - 1;
+      else if (e.key === 'ArrowUp') nextIdx = idx <= 0 ? items.length - 1 : idx - 1;
+      else if (e.key === 'ArrowDown') nextIdx = idx < 0 || idx >= items.length - 1 ? 0 : idx + 1;
+      items[nextIdx]?.focus?.({ preventScroll: true });
+    });
   }
 
   function hideContextMenu() {
+    previewActivationGen += 1;
     if (contextMenu) contextMenu.classList.add('hidden');
     currentContextItem = null;
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'context-menu') {
@@ -3191,11 +3243,7 @@
     });
     if (openWin && openWin.hwnd) {
       lastControlActionAt = Date.now();
-      if (openWin.isMin) {
-        reconcileWindowControl(window.taskbar?.restoreWindow?.(openWin.hwnd));
-      } else {
-        reconcileWindowControl(window.taskbar?.focusWindow?.(openWin.hwnd));
-      }
+      reconcileWindowControl(window.taskbar?.focusWindow?.(openWin.hwnd));
       return;
     }
     if (window.taskbar?.activateTrayApp) {
@@ -4504,19 +4552,13 @@
     return `${Math.round(diffHr / 24)}d ago`;
   }
 
+  const NEUTRAL_NOTIF_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
+
   function getNotifAppIcon(appName = '', iconData = '') {
     if (isValidRenderedIconUrl(iconData)) {
       return `<img class="tb-nc-app-img" src="${escHtml(iconData)}" alt="${escHtml(appName || 'App')}">`;
     }
-    const low = String(appName || '').toLowerCase();
-    if (low.includes('whatsapp')) {
-      return '<span class="tb-nc-badge is-whatsapp">W</span>';
-    }
-    if (low.includes('github')) {
-      return '<span class="tb-nc-badge is-github"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55v-2.16c-3.2.69-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.02 1.75 2.68 1.25 3.34.95.1-.74.4-1.25.72-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .96-.31 3.16 1.18a10.9 10.9 0 0 1 5.76 0c2.19-1.49 3.15-1.18 3.15-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13v3.16c0 .31.21.67.79.55A11.5 11.5 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg></span>';
-    }
-    const letter = (String(appName || 'W').trim().charAt(0) || 'N').toUpperCase();
-    return `<span class="tb-nc-badge">${escHtml(letter)}</span>`;
+    return `<span class="tb-nc-badge is-neutral" aria-hidden="true">${NEUTRAL_NOTIF_SVG}</span>`;
   }
 
   let macActivityExpiryTimer = null;
@@ -5505,11 +5547,44 @@
     `;
   }
 
+  let wifiScanGen = 0;
+  let btListGen = 0;
+
+  function renderSubpanelFeedback(hostEl, msg, retryFn, settingsFn, settingsLabel = 'Open Windows Settings') {
+    if (!hostEl) return;
+    hostEl.innerHTML = '';
+    const box = document.createElement('div');
+    box.className = 'tb-qs-subempty';
+    box.textContent = msg;
+    const actions = document.createElement('div');
+    actions.className = 'tb-qs-sub-retry-row';
+    if (typeof retryFn === 'function') {
+      const rBtn = document.createElement('button');
+      rBtn.type = 'button';
+      rBtn.className = 'tb-qs-sub-retry-btn';
+      rBtn.textContent = 'Retry';
+      rBtn.addEventListener('click', (e) => { e.stopPropagation(); retryFn(); });
+      actions.appendChild(rBtn);
+    }
+    if (typeof settingsFn === 'function') {
+      const sBtn = document.createElement('button');
+      sBtn.type = 'button';
+      sBtn.className = 'tb-qs-sub-retry-btn';
+      sBtn.textContent = settingsLabel;
+      sBtn.addEventListener('click', (e) => { e.stopPropagation(); settingsFn(); });
+      actions.appendChild(sBtn);
+    }
+    if (actions.childElementCount > 0) box.appendChild(actions);
+    hostEl.appendChild(box);
+  }
+
   function loadWifiNetworksList() {
     if (!qsWifiList) return;
+    const gen = ++wifiScanGen;
     if (qsWifiRefresh) qsWifiRefresh.classList.add('is-spinning');
     qsWifiList.innerHTML = '<div class="tb-qs-subempty">Scanning nearby Wi-Fi networks...</div>';
     window.taskbar?.scanWifi?.().then(data => {
+      if (gen !== wifiScanGen) return;
       if (qsWifiRefresh) qsWifiRefresh.classList.remove('is-spinning');
       if (data?.hasAdapter === false) {
         hasWifiAdapter = false;
@@ -5517,7 +5592,13 @@
           qsWifiSubToggle.classList.remove('is-on');
           qsWifiSubToggle.disabled = true;
         }
-        qsWifiList.innerHTML = '<div class="tb-qs-subempty">No wireless adapter detected on this PC.</div>';
+        renderSubpanelFeedback(
+          qsWifiList,
+          'No wireless adapter detected on this PC.',
+          null,
+          () => { hideQuickSettings(); invokeWithFallback(window.taskbar?.openWindowsWifiPanel?.(), 'openWindowsWifiPanel'); },
+          'Network Settings'
+        );
         requestQsFitAfterAsync();
         return;
       }
@@ -5534,7 +5615,13 @@
       }
       const list = Array.isArray(data?.networks) ? data.networks : [];
       if (list.length === 0) {
-        qsWifiList.innerHTML = '<div class="tb-qs-subempty">No Wi-Fi networks found nearby.</div>';
+        renderSubpanelFeedback(
+          qsWifiList,
+          'No Wi-Fi networks found nearby.',
+          () => loadWifiNetworksList(),
+          () => { hideQuickSettings(); invokeWithFallback(window.taskbar?.openWindowsWifiPanel?.(), 'openWindowsWifiPanel'); },
+          'Network Settings'
+        );
         requestQsFitAfterAsync();
         return;
       }
@@ -5607,19 +5694,44 @@
       });
       requestQsFitAfterAsync();
     }).catch(() => {
+      if (gen !== wifiScanGen) return;
       if (qsWifiRefresh) qsWifiRefresh.classList.remove('is-spinning');
-      qsWifiList.innerHTML = '<div class="tb-qs-subempty">Unable to scan Wi-Fi right now.</div>';
+      renderSubpanelFeedback(
+        qsWifiList,
+        'Unable to scan Wi-Fi right now.',
+        () => loadWifiNetworksList(),
+        () => { hideQuickSettings(); invokeWithFallback(window.taskbar?.openWindowsWifiPanel?.(), 'openWindowsWifiPanel'); },
+        'Network Settings'
+      );
       requestQsFitAfterAsync();
     });
   }
 
   function loadBtDevicesList() {
     if (!qsBtList) return;
+    const gen = ++btListGen;
     if (qsBtRefresh) qsBtRefresh.classList.add('is-spinning');
     qsBtList.innerHTML = '<div class="tb-qs-subempty">Loading paired Bluetooth devices...</div>';
     window.taskbar?.getBtDevices?.().then(data => {
+      if (gen !== btListGen) return;
       if (qsBtRefresh) qsBtRefresh.classList.remove('is-spinning');
-      const isOn = data?.on !== false;
+      if (data?.hasAdapter === false) {
+        if (qsBtSubToggle) {
+          qsBtSubToggle.classList.remove('is-on');
+          qsBtSubToggle.disabled = true;
+        }
+        renderSubpanelFeedback(
+          qsBtList,
+          'No Bluetooth adapter detected on this PC.',
+          null,
+          () => { hideQuickSettings(); window.taskbar?.launchApp?.('ms-settings:bluetooth'); },
+          'Bluetooth Settings'
+        );
+        requestQsFitAfterAsync();
+        return;
+      }
+      if (qsBtSubToggle) qsBtSubToggle.disabled = false;
+      const isOn = Boolean(data?.on);
       if (qsBtSubToggle) qsBtSubToggle.classList.toggle('is-on', isOn);
       if (!isOn) {
         qsBtList.innerHTML = '<div class="tb-qs-subempty">Bluetooth is turned off. Turn it on above to connect devices.</div>';
@@ -5628,7 +5740,13 @@
       }
       const list = Array.isArray(data?.devices) ? data.devices : [];
       if (list.length === 0) {
-        qsBtList.innerHTML = '<div class="tb-qs-subempty">No paired Bluetooth devices found.</div>';
+        renderSubpanelFeedback(
+          qsBtList,
+          'No paired Bluetooth devices found.',
+          () => loadBtDevicesList(),
+          () => { hideQuickSettings(); window.taskbar?.launchApp?.('ms-settings:bluetooth'); },
+          'Pair in Settings'
+        );
         requestQsFitAfterAsync();
         return;
       }
@@ -5670,8 +5788,15 @@
       });
       requestQsFitAfterAsync();
     }).catch(() => {
+      if (gen !== btListGen) return;
       if (qsBtRefresh) qsBtRefresh.classList.remove('is-spinning');
-      qsBtList.innerHTML = '<div class="tb-qs-subempty">Unable to list Bluetooth devices.</div>';
+      renderSubpanelFeedback(
+        qsBtList,
+        'Unable to list Bluetooth devices.',
+        () => loadBtDevicesList(),
+        () => { hideQuickSettings(); window.taskbar?.launchApp?.('ms-settings:bluetooth'); },
+        'Bluetooth Settings'
+      );
       requestQsFitAfterAsync();
     });
   }
@@ -6553,28 +6678,92 @@
       }
       return;
     }
-    cachedNotifs.slice(0, visibleLimit).forEach(n => {
+    const visible = cachedNotifs.slice(0, visibleLimit);
+    // Group count per source app without reordering newest-first arrival order
+    const appCounts = new Map();
+    cachedNotifs.forEach(n => {
+      const k = String(n.aumid || n.appId || n.app || 'system').toLowerCase();
+      appCounts.set(k, (appCounts.get(k) || 0) + 1);
+    });
+    const seenGroupLabel = new Set();
+    visible.forEach(n => {
       const row = document.createElement('div');
       row.className = 'tb-nc-notif-item';
+      row.dataset.notifId = String(n.id);
       const relTime = formatRelativeNotifTime(n.time || n.timestamp || n.ts);
+      const gKey = String(n.aumid || n.appId || n.app || 'system').toLowerCase();
+      row.dataset.groupKey = gKey;
+      const gCount = appCounts.get(gKey) || 1;
+      const showGroupChip = gCount > 1 && !seenGroupLabel.has(gKey);
+      seenGroupLabel.add(gKey);
       row.innerHTML = `
         <div class="tb-nc-notif-icon">${getNotifAppIcon(n.app || 'Windows', n.iconData || '')}</div>
         <div style="min-width:0;flex:1;">
           <div class="tb-nc-notif-top">
-            <span class="tb-nc-notif-app">${escHtml(n.app || 'Windows')}</span>
+            <span class="tb-nc-notif-app">${escHtml(n.app || 'Windows')}${showGroupChip ? ` <span class="tb-nc-group-count">${gCount}</span>` : ''}</span>
             ${relTime ? `<span class="tb-nc-notif-time">${escHtml(relTime)}</span>` : ''}
           </div>
           ${n.title && n.title !== n.app ? `<div class="tb-nc-notif-title">${escHtml(n.title)}</div>` : ''}
           ${n.body ? `<div class="tb-nc-notif-body">${escHtml(n.body)}</div>` : ''}
         </div>
-        <button class="tb-nc-clear-btn tb-nc-notif-dismiss" title="Dismiss" aria-label="Dismiss notification">${SVG_CLOSE}</button>
+        <button type="button" class="tb-nc-clear-btn tb-nc-notif-dismiss" title="Dismiss" aria-label="Dismiss notification">${SVG_CLOSE}</button>
       `;
+      const imgEl = row.querySelector('img.tb-nc-app-img');
+      if (imgEl) {
+        imgEl.addEventListener('error', () => {
+          const wrap = imgEl.parentElement;
+          if (wrap) wrap.innerHTML = `<span class="tb-nc-badge is-neutral" aria-hidden="true">${NEUTRAL_NOTIF_SVG}</span>`;
+        }, { once: true });
+      }
       row.querySelector('button')?.addEventListener('click', (e) => {
         e.stopPropagation();
+        const hadChip = Boolean(row.querySelector('.tb-nc-group-count'));
         cachedNotifs = cachedNotifs.filter(x => String(x.id) !== String(n.id));
+        row.remove();
         renderNotifBadge();
-        renderNotifList();
         window.taskbar?.removeNotification?.(n.id);
+        const remCount = cachedNotifs.length;
+        const renderedCount = notifList.querySelectorAll('.tb-nc-notif-item').length;
+        if (remCount > 0 && renderedCount < Math.min(remCount, visibleLimit)) {
+          renderNotifList();
+          return;
+        }
+        const remGroupCount = cachedNotifs.reduce((acc, x) => {
+          const k = String(x.aumid || x.appId || x.app || 'system').toLowerCase();
+          return acc + (k === gKey ? 1 : 0);
+        }, 0);
+        const sameGroupRows = [...notifList.querySelectorAll('.tb-nc-notif-item')].filter(el => el.dataset.groupKey === gKey);
+        if (sameGroupRows.length > 0 && (hadChip || remGroupCount >= 1)) {
+          const firstRow = sameGroupRows[0];
+          const appSpan = firstRow.querySelector('.tb-nc-notif-app');
+          const chip = firstRow.querySelector('.tb-nc-group-count');
+          if (remGroupCount > 1) {
+            if (chip) {
+              chip.textContent = String(remGroupCount);
+            } else if (appSpan) {
+              const span = document.createElement('span');
+              span.className = 'tb-nc-group-count';
+              span.textContent = String(remGroupCount);
+              appSpan.appendChild(document.createTextNode(' '));
+              appSpan.appendChild(span);
+            }
+          } else if (chip) {
+            chip.remove();
+          }
+        }
+        if (notifShowAllBtn) {
+          const showToggle = Boolean(inMacCc && remCount > 2);
+          notifShowAllBtn.classList.toggle('hidden', !showToggle);
+          if (showToggle) notifShowAllBtn.textContent = macNotifsExpanded ? 'Show less' : `Show all (${remCount})`;
+        }
+        if (remCount === 0) {
+          notifList.innerHTML = '<div class="tb-nc-empty">No new notifications</div>';
+        }
+        if (inMacCc && !qsMainView.classList.contains('hidden')) {
+          popupResizeCount = 0;
+          lastPopupFitSig = '';
+          schedulePopupResize(quickSettingsFlyout, getQsTargetWidth());
+        }
       });
       notifList.appendChild(row);
     });
@@ -8087,6 +8276,9 @@
             const frontStr = String(nextHwnd || '');
             hoverPreview?.querySelectorAll('.tb-hover-mini-card[data-hwnd]').forEach((card) => {
               card.classList.toggle('is-active', Boolean(frontStr) && card.dataset.hwnd === frontStr);
+            });
+            contextMenu?.querySelectorAll('.tb-ctx-winitem[data-hwnd]').forEach((row) => {
+              row.classList.toggle('is-active', Boolean(frontStr) && row.dataset.hwnd === frontStr);
             });
           }
         }

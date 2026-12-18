@@ -1588,7 +1588,8 @@ function expandWindow(isExplicit = true, opts = {}) {
   clearAllNotchTransitionTimers();
   const wasExplicitClick = isExplicitExpand && !macNotchHoverAnchorOpened;
   if (isExpanded && !isRetracting) {
-    if (normalizedOpts.toggleIfExplicit && explicitFlag && wasExplicitClick && !normalizedOpts.tab) {
+    if (normalizedOpts.toggleIfExplicit && explicitFlag && !normalizedOpts.tab &&
+        (wasExplicitClick || (Date.now() - lastExpandedAt) > 260)) {
       collapseWindow(true);
       return;
     }

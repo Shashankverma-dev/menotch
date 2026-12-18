@@ -4787,6 +4787,57 @@ function CleanNotifText([string]$val) {
   return $cleaned
 }
 
+$script:notifLogoCache = @{}
+
+function GetNotifAppLogoDataUrl($n) {
+  $cacheKey = ""
+  try { $cacheKey = ([string]$n.AppInfo.AppUserModelId).Trim().ToLowerInvariant() } catch {}
+  if ([string]::IsNullOrEmpty($cacheKey)) {
+    try { $cacheKey = ([string]$n.AppInfo.Id).Trim().ToLowerInvariant() } catch {}
+  }
+  if (-not [string]::IsNullOrEmpty($cacheKey) -and $script:notifLogoCache.ContainsKey($cacheKey)) {
+    return [string]$script:notifLogoCache[$cacheKey]
+  }
+  $dataUrl = ""
+  $ras = $null
+  $stream = $null
+  $ms = $null
+  try {
+    if ($n.AppInfo -and $n.AppInfo.DisplayInfo) {
+      $sz = New-Object Windows.Foundation.Size(32, 32)
+      $logoRef = $n.AppInfo.DisplayInfo.GetLogo($sz)
+      if ($logoRef) {
+        $ras = Await ($logoRef.OpenReadAsync()) ([Windows.Storage.Streams.IRandomAccessStreamWithContentType])
+        if ($ras -and $ras.Size -gt 0 -and $ras.Size -le 131072) {
+          $stream = $asStream.Invoke($null, @($ras))
+          $ms = New-Object System.IO.MemoryStream
+          $stream.CopyTo($ms)
+          $bytes = $ms.ToArray()
+          if ($bytes -and $bytes.Length -ge 16) {
+            $mime = "image/png"
+            if ($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xD8) { $mime = "image/jpeg" }
+            elseif ($bytes[0] -eq 0x52 -and $bytes[1] -eq 0x49) { $mime = "image/webp" }
+            $dataUrl = "data:${mime};base64," + [Convert]::ToBase64String($bytes)
+          }
+        }
+      }
+    }
+  } catch {
+    $dataUrl = ""
+  } finally {
+    if ($ms) { try { $ms.Dispose() } catch {} }
+    if ($stream) { try { $stream.Dispose() } catch {} }
+    if ($ras) { try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($ras) | Out-Null } catch {} }
+  }
+  if (-not [string]::IsNullOrEmpty($cacheKey)) {
+    if ($script:notifLogoCache.Count -ge 80) {
+      $script:notifLogoCache.Clear()
+    }
+    $script:notifLogoCache[$cacheKey] = $dataUrl
+  }
+  return $dataUrl
+}
+
 function FormatNotif($n) {
   $app = ""
   try { $app = $n.AppInfo.DisplayInfo.DisplayName } catch {}
@@ -4815,6 +4866,7 @@ function FormatNotif($n) {
   $aumid = ""
   try { $aumid = CleanNotifText $n.AppInfo.AppUserModelId } catch {}
   $isComm = ($app -match '(?i)whatsapp|telegram|discord|slack|teams|signal|messenger|messages|outlook|mail|thunderbird|phone link|skype')
+  $logoData = GetNotifAppLogoDataUrl $n
   return @{
     id       = $n.Id
     app      = if ($app) { $app } else { "System" }
@@ -4824,6 +4876,7 @@ function FormatNotif($n) {
     body     = $body
     category = if ($isComm) { "communication" } else { "system" }
     time     = $n.CreationTime.ToString("o")
+    iconData = $logoData
   }
 }
 
@@ -5744,7 +5797,8 @@ function GetBatteryStatus {
 
 function ListBtDevices {
   $b = Radio 'Bluetooth'
-  $isOn = if ($b) { [string]$b.State -eq 'On' } else { $true }
+  $hasBtAdapter = ($null -ne $b)
+  $isOn = if ($b) { [string]$b.State -eq 'On' } else { $false }
   $connIds = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
   $devices = @()
   $seenNames = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
@@ -5777,7 +5831,7 @@ function ListBtDevices {
     }
   }
   $sorted = @($devices | Sort-Object @{Expression = { if ($_.connected) { 0 } else { 1 } } }, @{Expression = { $_.name } })
-  $btObj = @{ on = $isOn; devices = @($sorted | Select-Object -First 14) }
+  $btObj = @{ on = $isOn; hasAdapter = $hasBtAdapter; devices = @($sorted | Select-Object -First 14) }
   Say @{ bt_list = $btObj }
   return $btObj
 }

@@ -2619,9 +2619,15 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !notchNoteModal?.classList.contains('hidden')) {
+    if (e.key !== 'Escape') return;
+    if (!notchNoteModal?.classList.contains('hidden')) {
       e.preventDefault();
       closeNoteModal();
+      return;
+    }
+    if (notchContainer?.classList.contains('is-expanded') || document.body?.classList.contains('is-expanded')) {
+      e.preventDefault();
+      window.notch?.collapse?.();
     }
   });
 
