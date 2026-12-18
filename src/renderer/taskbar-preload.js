@@ -190,6 +190,7 @@ contextBridge.exposeInMainWorld('taskbar', {
     return () => ipcRenderer.removeListener('taskbar:canvas-resized', handler);
   },
   reportDockRect: (rects) => ipcRenderer.send('taskbar:report-dock-rect', rects),
+  reportMacActivityRect: (rect) => ipcRenderer.send('taskbar:report-mac-activity-rect', rect),
   setPopupOpen: (isOpen) => ipcRenderer.send('taskbar:popup-state', isOpen),
   setFocusable: (focusable) => ipcRenderer.invoke('taskbar:set-focusable', Boolean(focusable)),
   setHoverPreviewState: (active, bounds, meta = null) => ipcRenderer.send(
@@ -255,6 +256,11 @@ contextBridge.exposeInMainWorld('taskbar', {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('taskbar:mac-activity-popup-hover', handler);
     return () => ipcRenderer.removeListener('taskbar:mac-activity-popup-hover', handler);
+  },
+  onMainNotchCollapsed: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:main-notch-collapsed', handler);
+    return () => ipcRenderer.removeListener('taskbar:main-notch-collapsed', handler);
   },
 
   // Auto-Hide & Reveal State Push Listener

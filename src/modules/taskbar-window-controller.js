@@ -144,37 +144,56 @@ class TaskbarWindowController {
     return Math.min(this.getBarHeight(tbCfg, opts), Math.max(30, Math.round(h - 20)));
   }
 
-  // Compact static-hover floating Dock: matches modern Apple Dock geometry (~54 DIP at 38 DIP icons) with 8 DIP clearance.
-  getMacDockReserveHeight(tbCfg = {}) {
+  // Authoritative Mac Dock geometry model:
+  // Single source of truth shared across CSS layout, BrowserWindow bounds,
+  // hit-testing, popup clearance, and native Win32 AppBar reservation.
+  getMacDockMetrics(tbCfg = {}, display = null) {
     const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 38));
-    const capsuleH = Math.max(50, Math.min(80, Math.round(iconSize + 16)));
-    return capsuleH + 8;
+    const capsuleHeight = Math.max(50, Math.min(80, Math.round(iconSize + 16)));
+    const bottomClearance = 0;
+    const topCanvasPad = 18;
+    const sideShadowPad = 12;
+    const reserveHeight = capsuleHeight + bottomClearance;
+    const displayHeight = Number(display?.bounds?.height || 1080);
+    const canvasHeight = Math.min(
+      Math.max(66, reserveHeight + topCanvasPad),
+      Math.max(66, Math.round(displayHeight - 20))
+    );
+    return {
+      iconSize,
+      capsuleHeight,
+      bottomClearance,
+      topCanvasPad,
+      sideShadowPad,
+      reserveHeight,
+      canvasHeight
+    };
+  }
+
+  getMacDockReserveHeight(tbCfg = {}) {
+    return this.getMacDockMetrics(tbCfg).reserveHeight;
   }
 
   getMacDockCanvasHeight(display, tbCfg = {}) {
-    const displayHeight = Number(display?.bounds?.height || 1080);
-    const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 38));
-    const capsuleH = Math.max(50, Math.min(80, Math.round(iconSize + 16)));
-    const desired = Math.max(66, capsuleH + 18);
-    return Math.min(desired, Math.max(66, Math.round(displayHeight - 20)));
+    return this.getMacDockMetrics(tbCfg, display).canvasHeight;
   }
 
   computeMacDockBounds(display, tbCfg = {}, opts = {}) {
     if (!this.isMacTahoeDock(tbCfg) || !display?.bounds) return null;
     const { x, y, width, height } = display.bounds;
     if (![x, y, width, height].every(Number.isFinite) || width < 200 || height < 120) return null;
-    const dockHeight = this.getMacDockCanvasHeight(display, tbCfg);
+    const m = this.getMacDockMetrics(tbCfg, display);
+    const dockHeight = m.canvasHeight;
     const maxW = Math.max(160, Math.round(width - 16));
     const minW = Math.min(maxW, 180);
     const measuredCap = Number(opts?.capsuleWidth);
     let targetW;
     if (Number.isFinite(measuredCap) && measuredCap > 60) {
-      targetW = Math.round(measuredCap + 24);
+      targetW = Math.round(measuredCap + m.sideShadowPad * 2);
     } else {
-      const iconSize = Math.max(28, Math.min(64, Number(tbCfg?.macDockIconSize) || 38));
       const iconGap = Math.max(2, Math.min(18, Number(tbCfg?.macDockIconSpacing) || 8));
       const estItems = Math.max(4, Number(opts?.itemCount) || 8);
-      targetW = Math.round(estItems * (iconSize + iconGap + 4) + 52);
+      targetW = Math.round(estItems * (m.iconSize + iconGap + 4) + 52);
     }
     const winW = Math.max(minW, Math.min(maxW, targetW));
     const isLeft = (tbCfg?.macDockAlignment || tbCfg?.alignment) === 'left';
@@ -185,6 +204,39 @@ class TaskbarWindowController {
       width: winW,
       height: dockHeight
     };
+  }
+
+  computeMacDockBoundsFromPhysicalRect(display, physRect, tbCfg = {}, opts = {}) {
+    const base = this.computeMacDockBounds(display, tbCfg, opts);
+    if (!base || !display?.bounds || !physRect) return base;
+    const left = Array.isArray(physRect) ? Number(physRect[0]) : Number(physRect.left ?? physRect.x);
+    const top = Array.isArray(physRect) ? Number(physRect[1]) : Number(physRect.top ?? physRect.y);
+    const right = Array.isArray(physRect) ? Number(physRect[2]) : Number(physRect.right ?? (left + Number(physRect.width)));
+    const bottom = Array.isArray(physRect) ? Number(physRect[3]) : Number(physRect.bottom ?? (top + Number(physRect.height)));
+    if (![left, top, right, bottom].every(Number.isFinite) || right <= left || bottom <= top) {
+      return base;
+    }
+    if (typeof opts.screenToDipRect === 'function') {
+      try {
+        const dip = opts.screenToDipRect({
+          x: Math.round(left),
+          y: Math.round(top),
+          width: Math.round(right - left),
+          height: Math.round(bottom - top)
+        });
+        if (dip && Number.isFinite(dip.y) && Number.isFinite(dip.height) && dip.height >= 24) {
+          const dockBottomDip = Math.round(dip.y + dip.height);
+          const alignedY = Math.round(dockBottomDip - base.height);
+          return {
+            x: base.x,
+            y: Math.max(Math.round(display.bounds.y), Math.min(Math.round(display.bounds.y + display.bounds.height - base.height), alignedY)),
+            width: base.width,
+            height: base.height
+          };
+        }
+      } catch (_) {}
+    }
+    return base;
   }
 
   computeBarBounds(display, tbCfg = {}, opts = {}) {

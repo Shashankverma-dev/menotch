@@ -297,6 +297,8 @@ let hoverExpandTimer = null;
 let hoverLeaveTimer = null;
 let hiddenHideTimer = null;
 let peekLeaveTimer = null;
+let restingLeaveTimer = null;
+let restingEnterTimer = null;
 let collapseIdleTimer = null;
 
 // Default Application Settings (Authoritative Schema)
@@ -536,7 +538,7 @@ function getBounds(expanded = isExpanded) {
     if (targetDisplay && targetDisplay.bounds && targetDisplay.bounds.width > 0) {
       const x = Math.round(targetDisplay.bounds.x + (targetDisplay.bounds.width - w) / 2);
       const yOffset = (isMacStyleDesktopActive() && expanded)
-        ? (taskbarManager?.getWorkAreaReserveHeight(appSettings.customTaskbar) ?? 36) : 0;
+        ? (taskbarManager?.getWorkAreaReserveHeight(appSettings.customTaskbar) ?? 32) : 0;
       const y = targetDisplay.bounds.y + yOffset;
       return { x, y, width: w, height: h };
     }
@@ -556,6 +558,7 @@ let lastSettledGlassGeom = null;
 // Must live at module scope because the main window can finish loading before
 // app.whenReady() wires the media-controller listeners.
 let cachedNotchBackdropTone = null;
+let currentInteractiveRectsDip = [];
 
 function getMainWindowHwnd() {
   if (!mainWindow || mainWindow.isDestroyed()) return null;
@@ -566,6 +569,71 @@ function getMainWindowHwnd() {
   } catch (_) {
     return null;
   }
+}
+
+function getVisibleNotchPhysicalRects() {
+  if (!mainWindow || mainWindow.isDestroyed()) return [];
+  const b = cachedWindowBounds || mainWindow.getBounds();
+  if (!b || b.width <= 0 || b.height <= 0) return [];
+  const dipRects = [];
+  if (Array.isArray(currentInteractiveRectsDip) && currentInteractiveRectsDip.length > 0) {
+    for (const r of currentInteractiveRectsDip) {
+      if (!r || r.width <= 8 || r.height <= 8) continue;
+      dipRects.push({
+        x: Math.round(b.x + r.left),
+        y: Math.round(b.y + r.top),
+        width: Math.round(r.width),
+        height: Math.round(r.height)
+      });
+    }
+  }
+  if (dipRects.length === 0) {
+    const visW = Math.max(200, Math.min(b.width, currentExpandedW || 420));
+    const visH = Math.max(36, Math.min(b.height, currentExpandedH || 210));
+    const visTop = (appSettings.style === 'island' || isMacStyleDesktopActive()) ? 6 : 0;
+    dipRects.push({
+      x: Math.round(b.x + (b.width - visW) / 2),
+      y: Math.round(b.y + visTop),
+      width: visW,
+      height: visH
+    });
+  }
+  const physRects = [];
+  for (const dr of dipRects) {
+    try {
+      if (typeof screen.dipToScreenRect === 'function') {
+        const pr = screen.dipToScreenRect(mainWindow, dr);
+        if (pr && pr.width > 0 && pr.height > 0 && Number.isFinite(pr.x) && Number.isFinite(pr.y)) {
+          physRects.push(pr);
+          continue;
+        }
+      }
+    } catch (_) {}
+    const disp = getTargetDisplay() || screen.getPrimaryDisplay();
+    const sf = Number(disp?.scaleFactor || 1);
+    const pMon = taskbarManager?._resolveMonitorPhysicalBounds?.(disp, mainWindow);
+    if (pMon && disp?.bounds) {
+      physRects.push({
+        x: pMon.x + Math.round((dr.x - disp.bounds.x) * sf),
+        y: pMon.y + Math.round((dr.y - disp.bounds.y) * sf),
+        width: Math.round(dr.width * sf),
+        height: Math.round(dr.height * sf)
+      });
+    }
+  }
+  return physRects;
+}
+
+function isPhysicalPointInsideVisibleNotch(px, py, pad = 2) {
+  if (!Number.isFinite(px) || !Number.isFinite(py)) return false;
+  const rects = getVisibleNotchPhysicalRects();
+  for (const r of rects) {
+    if (px >= (r.x - pad) && px <= (r.x + r.width + pad) &&
+        py >= (r.y - pad) && py <= (r.y + r.height + pad)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function getGlassAccentHex(finish = 'adaptive') {
@@ -850,27 +918,30 @@ function createWindow() {
     } catch (err) {
       console.warn('[MeNotch] blur cursor-bound check failed:', err?.message || err);
     }
-    // Only collapse on blur when window genuinely held focus while expanded, past initial settle grace, and cursor is outside
+    // Only collapse on blur when window genuinely held focus while expanded (e.g. Alt+Tab / Win key), past settle grace, and cursor is outside visible contour
     if (!isExpanded || !wasFocusedWhileExpanded) return;
     if (Date.now() - Math.max(lastExpandedAt, lastFocusedWhileExpandedAt, lastTabSwitchAt) < 750) return;
     try {
       const cursor = screen.getCursorScreenPoint();
-      const b = cachedWindowBounds || mainWindow.getBounds();
-      const expW = Math.max(currentExpandedW || 420, 260);
-      const expH = Math.max(currentExpandedH || 210, 42);
-      const pad = 16;
-      const expLeft = (b.width - (expW + pad)) / 2;
-      const expRight = expLeft + expW + pad;
-      const wx = cursor.x - b.x;
-      const wy = cursor.y - b.y;
-      const topPad = isMacStyleDesktopActive() ? -42 : -12;
-      const botBound = Math.max(b.height, expH + pad);
-      const cursorInsideExpanded = (wx >= expLeft && wx <= expRight && wy >= topPad && wy <= botBound);
-      if (cursorInsideExpanded) return;
+      const physCur = typeof screen.dipToScreenPoint === 'function' ? screen.dipToScreenPoint(cursor) : null;
+      if (physCur && isPhysicalPointInsideVisibleNotch(physCur.x, physCur.y, 4)) {
+        return;
+      }
+      if (!physCur) {
+        const b = cachedWindowBounds || mainWindow.getBounds();
+        const expW = Math.max(currentExpandedW || 420, 260);
+        const expH = Math.max(currentExpandedH || 210, 42);
+        const expLeft = (b.width - expW) / 2;
+        const expRight = expLeft + expW;
+        const wx = cursor.x - b.x;
+        const wy = cursor.y - b.y;
+        const topPad = (appSettings.style === 'island' || isMacStyleDesktopActive()) ? 4 : 0;
+        if (wx >= expLeft && wx <= expRight && wy >= topPad && wy <= Math.min(b.height, expH + topPad + 4)) return;
+      }
     } catch (err) {
-      console.warn('[MeNotch] always-on-top update failed:', err?.message || err);
+      console.warn('[MeNotch] blur cursor-bound check failed:', err?.message || err);
     }
-    collapseWindow();
+    collapseWindow(true);
   });
 
   const ensureTopmostIfNeeded = () => {
@@ -924,8 +995,8 @@ function createWindow() {
   hoverLeaveTimer = null;
   hiddenHideTimer = null;
   peekLeaveTimer = null;
-  let restingLeaveTimer = null;
-  let restingEnterTimer = null;
+  restingLeaveTimer = null;
+  restingEnterTimer = null;
   let lastTaskbarCursorSync = 0;
   let lastCursorX = -1;
   let lastCursorY = -1;
@@ -1433,6 +1504,7 @@ function trimAllProcessesMemory() {
 
 let isExplicitExpand = false;
 let lastExpandedAt = 0;
+let lastCollapsedAt = 0;
 let lastTabSwitchAt = 0;
 let wasFocusedWhileExpanded = false;
 let lastFocusedWhileExpandedAt = 0;
@@ -1476,6 +1548,7 @@ function expandWindow(isExplicit = true, opts = {}) {
       } catch {}
     }
     setWindowIgnoreMouse(false);
+    mediaController?.setRawMouseWatch?.(true, transitionEpoch, getMainWindowHwnd() || '0');
     if (normalizedOpts.tab) {
       sendToRenderer('notch:open-tab', normalizedOpts.tab);
     } else if (isMacStyleDesktopActive()) {
@@ -1492,10 +1565,19 @@ function expandWindow(isExplicit = true, opts = {}) {
   lastExpandedAt = Date.now();
   wasFocusedWhileExpanded = false;
   lastFocusedWhileExpandedAt = 0;
+  currentInteractiveRectsDip = [];
   const myEpoch = ++transitionEpoch;
   if (expandedLeaveIgnoreTimer) {
     clearTimeout(expandedLeaveIgnoreTimer);
     expandedLeaveIgnoreTimer = null;
+  }
+  if (restingEnterTimer) {
+    clearTimeout(restingEnterTimer);
+    restingEnterTimer = null;
+  }
+  if (restingLeaveTimer) {
+    clearTimeout(restingLeaveTimer);
+    restingLeaveTimer = null;
   }
   resourceManager?.touchActivity();
   isExpanded = true;
@@ -1521,6 +1603,7 @@ function expandWindow(isExplicit = true, opts = {}) {
   }
   lastExpandedBoundsSyncAt = Date.now();
   setWindowIgnoreMouse(false);
+  mediaController?.setRawMouseWatch?.(true, myEpoch, getMainWindowHwnd() || '0');
   sendToRenderer('notch:expanded-state', true, myEpoch);
   if (normalizedOpts.tab) sendToRenderer('notch:open-tab', normalizedOpts.tab);
   systemMonitor?.setActiveState(true);
@@ -1568,6 +1651,9 @@ function collapseWindow(isExplicit = false) {
   isExplicitExpand = false;
   wasFocusedWhileExpanded = false;
   lastFocusedWhileExpandedAt = 0;
+  lastCollapsedAt = Date.now();
+  currentInteractiveRectsDip = [];
+  mediaController?.setRawMouseWatch?.(false, transitionEpoch, '0');
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (mainWindow.isFocused()) mainWindow.blur();
@@ -1586,8 +1672,19 @@ function collapseWindow(isExplicit = false) {
     clearTimeout(expandedLeaveIgnoreTimer);
     expandedLeaveIgnoreTimer = null;
   }
+  if (restingEnterTimer) {
+    clearTimeout(restingEnterTimer);
+    restingEnterTimer = null;
+  }
+  if (restingLeaveTimer) {
+    clearTimeout(restingLeaveTimer);
+    restingLeaveTimer = null;
+  }
   wasOverPill = false;
-  if (!isExpanded || !mainWindow || mainWindow.isDestroyed()) return;
+  if (!isExpanded || !mainWindow || mainWindow.isDestroyed()) {
+    taskbarManager?.notifyMainNotchCollapsed?.(isExplicit);
+    return;
+  }
   const myEpoch = ++transitionEpoch;
   isExpanded = false;
   isRetracting = true;
@@ -1601,6 +1698,7 @@ function collapseWindow(isExplicit = false) {
   // Pause OS Acrylic HRGN cleanly before spring collapse
   applyNotchGlassGeometry({ settled: false });
   sendToRenderer('notch:expanded-state', false, myEpoch);
+  taskbarManager?.notifyMainNotchCollapsed?.(isExplicit);
   systemMonitor?.setActiveState(false);
 
   // Bounded recovery fallback if renderer settled signal is delayed (cleared early once renderer settles)
@@ -2324,6 +2422,45 @@ app.whenReady().then(() => {
     taskbarManager?.broadcast?.('taskbar:os-transparency-changed', Boolean(enabled));
     if (lastSettledGlassGeom) applyNotchGlassGeometry(lastSettledGlassGeom);
   });
+  mediaController.on('raw-mouse-down', (evt) => {
+    if (!evt || !isExpanded || isRetracting || !mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return;
+    const ep = Number(evt.epoch || 0);
+    if (ep && ep !== transitionEpoch) return;
+    if ((Date.now() - lastExpandedAt) < 220) return;
+
+    const px = Number(evt.x);
+    const py = Number(evt.y);
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+
+    // 1. Keep Notch open on clicks inside actual visible interactive contour or modal sheets
+    if (isPhysicalPointInsideVisibleNotch(px, py, 2)) return;
+
+    // 2. Keep Notch open for Chromium-owned dropdowns (<select> menus owned by mainWindow),
+    //    while treating clicks on top bar, Mac dock, Settings, or taskbar popups as outside clicks.
+    const hitHwndStr = String(evt.hitHwnd || '');
+    const mainHwndStr = getMainWindowHwnd() || '';
+    const settingsHwndStr = (settingsWindow && !settingsWindow.isDestroyed())
+      ? (() => {
+          try {
+            const buf = settingsWindow.getNativeWindowHandle();
+            return buf.length >= 8 ? String(buf.readBigUInt64LE(0)) : String(buf.readUInt32LE(0));
+          } catch { return ''; }
+        })()
+      : '';
+    if (evt.ownedByNotch && hitHwndStr && hitHwndStr !== mainHwndStr && hitHwndStr !== settingsHwndStr &&
+        !taskbarManager?.isOwnedTaskbarHwnd?.(hitHwndStr)) {
+      return;
+    }
+
+    // 3. In Mac Desktop Mode, left-click on the upper bar Eye Pet trigger lets its own click handler
+    //    toggle or promote without closing on mousedown and immediately reopening on mouseup.
+    if (evt.button === 'left' && isMacStyleDesktopActive() &&
+        taskbarManager?.isPointInMacActivityTriggerPhys?.(px, py)) {
+      return;
+    }
+
+    collapseWindow(true);
+  });
   // Stagger media session PowerShell process to eliminate startup CPU/disk contention spike
   setTimeout(() => {
     try { mediaController?.start(); } catch (e) { console.warn('[MediaController] start error:', e.message); }
@@ -2616,6 +2753,19 @@ app.whenReady().then(() => {
     }
   });
 
+  ipcMain.on('notch:interactive-bounds', (_e, payload) => {
+    const rawRects = Array.isArray(payload?.rects) ? payload.rects : [];
+    currentInteractiveRectsDip = rawRects
+      .filter(r => r && Number.isFinite(Number(r.width)) && Number.isFinite(Number(r.height)) && Number(r.width) > 8 && Number(r.height) > 8)
+      .slice(0, 6)
+      .map(r => ({
+        left: Math.round(Number(r.left) || 0),
+        top: Math.round(Number(r.top) || 0),
+        width: Math.round(Number(r.width)),
+        height: Math.round(Number(r.height))
+      }));
+  });
+
   ipcMain.on('notch:glass-geometry', (_e, geom) => {
     if (geom && geom.settled && !isExpanded && isRetracting) {
       finalizeCollapsedBounds(transitionEpoch);
@@ -2628,7 +2778,7 @@ app.whenReady().then(() => {
       const td = getTargetDisplay();
       if (td && td.bounds) {
         const yOffset = (isMacStyleDesktopActive() && isExpanded)
-          ? (taskbarManager?.getWorkAreaReserveHeight(appSettings.customTaskbar) ?? 36) : 0;
+          ? (taskbarManager?.getWorkAreaReserveHeight(appSettings.customTaskbar) ?? 32) : 0;
         const tightBounds = {
           x: Math.round(td.bounds.x + (td.bounds.width - tightW) / 2),
           y: td.bounds.y + yOffset,

@@ -546,6 +546,13 @@ class MediaSessionController extends EventEmitter {
   restoreDesktopWorkAreaAsync() {
     return this.clearAppBarsAsync();
   }
+  setRawMouseWatch(enable, epoch = 0, notchHwnd = '0') {
+    const en = Boolean(enable);
+    const ep = Math.max(0, Math.round(Number(epoch) || 0));
+    const hw = /^\d+$/.test(String(notchHwnd || '').trim()) ? String(notchHwnd).trim() : '0';
+    this._rawMouseWatchState = { enable: en, epoch: ep, notchHwnd: hw };
+    this.sendCommand(`raw_mouse_watch ${en ? '1' : '0'} ${ep} ${hw}`);
+  }
   setIdlePaused(paused) {
     this.sendCommand(`idle_pause ${paused ? '1' : '0'}`);
   }
@@ -1006,8 +1013,20 @@ class MediaSessionController extends EventEmitter {
 
       if (data.helper_ready) {
         this.helperReady = true;
+        if (this._rawMouseWatchState?.enable) {
+          this.setRawMouseWatch(
+            true,
+            this._rawMouseWatchState.epoch || 0,
+            this._rawMouseWatchState.notchHwnd || '0'
+          );
+        }
         this.emit('native-glass-invalidated', 'helper_ready');
         this.emit('helper-ready');
+        return;
+      }
+
+      if (data.raw_mouse_down) {
+        this.emit('raw-mouse-down', data.raw_mouse_down);
         return;
       }
 
@@ -1313,6 +1332,7 @@ class MediaSessionController extends EventEmitter {
     this.isStopping = true;
     this.helperReady = false;
     this.fastWorkerReady = false;
+    try { this.setRawMouseWatch(false, 0, '0'); } catch {}
     this._failAllPendingRequests('controller_stopped');
     for (const [reqId, entry] of this._fastPendingRequests.entries()) {
       try { if (entry.timer) clearTimeout(entry.timer); } catch {}

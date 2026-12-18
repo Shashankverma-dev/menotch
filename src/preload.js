@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('notch', {
   },
   getExpandedState: () => ipcRenderer.invoke('notch:get-expanded-state'),
   setExpandedDimensions: (w, h) => ipcRenderer.send('notch:expanded-dimensions', { w, h }),
+  setInteractiveBounds: (payload) => ipcRenderer.send('notch:interactive-bounds', payload),
   setGlassGeometry: (geom) => ipcRenderer.send('notch:glass-geometry', geom),
   getGlassDiagnostics: () => ipcRenderer.invoke('notch:get-glass-diagnostics'),
   setFocusable: (focusable) => ipcRenderer.invoke('notch:set-focusable', Boolean(focusable)),

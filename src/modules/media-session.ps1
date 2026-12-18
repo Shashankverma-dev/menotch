@@ -480,6 +480,41 @@ namespace TwoCode {
     [DllImport("advapi32.dll")] static extern int RegNotifyChangeKeyValue(IntPtr hKey, bool bWatchSubtree, uint dwNotifyFilter, IntPtr hEvent, bool fAsynchronous);
     [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr hKey);
 
+    [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT lpPoint);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT Point);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+    [DllImport("kernel32.dll")] static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTDEVICE {
+      public ushort usUsagePage;
+      public ushort usUsage;
+      public uint dwFlags;
+      public IntPtr hwndTarget;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RAWINPUTHEADER {
+      public uint dwType;
+      public uint dwSize;
+      public IntPtr hDevice;
+      public IntPtr wParam;
+    }
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool RegisterRawInputDevices([In] RAWINPUTDEVICE[] pRawInputDevices, uint uiNumDevices, uint cbSize);
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern uint GetRawInputData(IntPtr hRawInput, uint uiCommand, IntPtr pData, ref uint pcbSize, uint cbSizeHeader);
+
+    public sealed class RawMouseClickEvent {
+      public int X;
+      public int Y;
+      public string Button;
+      public long TsMs;
+      public long HitHwnd;
+      public uint HitPid;
+      public bool OwnedByNotch;
+      public int Epoch;
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     public struct MOUSEINPUT {
       public int dx;
@@ -536,6 +571,8 @@ namespace TwoCode {
       public IntPtr Hwnd;
       public AppBarSpec Spec;
       public bool OwnsWindow;
+      public RECT CommittedRc;
+      public bool HasCommittedRc;
     }
     public sealed class AppBarResult {
       public string Device;
@@ -613,6 +650,16 @@ namespace TwoCode {
     private static readonly ManualResetEventSlim _abSyncDone = new ManualResetEventSlim(true);
     private static volatile bool _suppressSelfAppBarNotify = false;
     private static long _suppressSelfAppBarUntilMs = 0;
+    private static volatile bool _abExternalPosChanged = false;
+    private static readonly object _rawMouseLock = new object();
+    private static readonly Queue<RawMouseClickEvent> _rawMouseQueue = new Queue<RawMouseClickEvent>();
+    private static volatile bool _rawMouseWanted = false;
+    private static volatile bool _rawMouseWatchActive = false;
+    private static volatile int _rawMouseWatchEpoch = 0;
+    private static long _rawMouseWatchStartMs = 0;
+    private static IntPtr _rawMouseNotchHwnd = IntPtr.Zero;
+    private static IntPtr _rawInputBuf = IntPtr.Zero;
+    private static int _rawInputBufSize = 0;
     private static IntPtr _fgHook = IntPtr.Zero;
     private static IntPtr _minHook = IntPtr.Zero;
     private static IntPtr _moveSizeHook = IntPtr.Zero;
@@ -667,6 +714,7 @@ namespace TwoCode {
       if (msg == 0x8010) { // WM_APP_PERMON_AB_NOTIFY
         int abCode = (int)wParam;
         if (abCode == 1 && !_suppressSelfAppBarNotify && NowMs() >= _suppressSelfAppBarUntilMs) { // ABN_POSCHANGED
+          _abExternalPosChanged = true;
           _appBarDirty = true;
           lock (_wakeLock) {
             if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
@@ -676,7 +724,170 @@ namespace TwoCode {
         }
         return IntPtr.Zero;
       }
+      if (msg == 0x8006) { // WM_APP_RAW_MOUSE_WATCH
+        bool enable = (wParam != IntPtr.Zero);
+        ApplyRawMouseWatchOnPumpThread(hWnd, enable);
+        return IntPtr.Zero;
+      }
+      if (msg == 0x00FF) { // WM_INPUT
+        if (_rawMouseWatchActive) {
+          HandleRawMouseInputOnPumpThread(lParam);
+        }
+        return DefWindowProcW(hWnd, msg, wParam, lParam);
+      }
       return DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    private static void ApplyRawMouseWatchOnPumpThread(IntPtr targetHwnd, bool enable) {
+      try {
+        RAWINPUTDEVICE[] rid = new RAWINPUTDEVICE[1];
+        rid[0].usUsagePage = 0x01; // HID_USAGE_PAGE_GENERIC
+        rid[0].usUsage = 0x02;     // HID_USAGE_GENERIC_MOUSE
+        if (enable && targetHwnd != IntPtr.Zero) {
+          rid[0].dwFlags = 0x00000100u; // RIDEV_INPUTSINK (passive observation, never steals/blocks clicks)
+          rid[0].hwndTarget = targetHwnd;
+          _rawMouseWatchStartMs = NowMs();
+          _rawMouseWatchActive = RegisterRawInputDevices(rid, 1u, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+        } else {
+          rid[0].dwFlags = 0x00000001u; // RIDEV_REMOVE (requires hwndTarget == IntPtr.Zero)
+          rid[0].hwndTarget = IntPtr.Zero;
+          RegisterRawInputDevices(rid, 1u, (uint)Marshal.SizeOf(typeof(RAWINPUTDEVICE)));
+          _rawMouseWatchActive = false;
+        }
+      } catch (Exception ex) {
+        _rawMouseWatchActive = false;
+        Console.Error.WriteLine("[MeNotch PS] ApplyRawMouseWatchOnPumpThread failed: " + ex.Message);
+      }
+    }
+
+    private static void HandleRawMouseInputOnPumpThread(IntPtr hRawInput) {
+      if (hRawInput == IntPtr.Zero) return;
+      try {
+        uint hdrSz = (uint)Marshal.SizeOf(typeof(RAWINPUTHEADER));
+        uint pcbSize = 0;
+        if (GetRawInputData(hRawInput, 0x10000003u /* RID_INPUT */, IntPtr.Zero, ref pcbSize, hdrSz) != 0 || pcbSize < hdrSz + 24u) {
+          return;
+        }
+        if ((int)pcbSize > _rawInputBufSize || _rawInputBuf == IntPtr.Zero) {
+          if (_rawInputBuf != IntPtr.Zero) {
+            try { Marshal.FreeHGlobal(_rawInputBuf); } catch {}
+          }
+          int allocSz = Math.Max(64, (int)pcbSize);
+          _rawInputBuf = Marshal.AllocHGlobal(allocSz);
+          _rawInputBufSize = allocSz;
+        }
+        uint copied = GetRawInputData(hRawInput, 0x10000003u, _rawInputBuf, ref pcbSize, hdrSz);
+        if (copied == unchecked((uint)-1) || copied < hdrSz + 24u) return;
+
+        int dwType = Marshal.ReadInt32(_rawInputBuf, 0);
+        if (dwType != 0) return; // RIM_TYPEMOUSE only
+
+        // RAWMOUSE offset 4 is usButtonFlags identically on x86 and x64
+        ushort bFlags = unchecked((ushort)Marshal.ReadInt16(_rawInputBuf, (int)hdrSz + 4));
+        ushort btnDownMask = (ushort)(bFlags & 0x0015u); // LEFT_DOWN(0x1) | RIGHT_DOWN(0x4) | MIDDLE_DOWN(0x10)
+        if (btnDownMask == 0) return;
+
+        long now = NowMs();
+        if ((now - _rawMouseWatchStartMs) < 55L) return;
+
+        string btnName = (btnDownMask & 0x0001u) != 0 ? "left"
+          : ((btnDownMask & 0x0004u) != 0 ? "right" : "middle");
+
+        POINT pt;
+        if (!GetCursorPos(out pt)) return;
+        IntPtr hPt = WindowFromPoint(pt);
+        IntPtr hRoot = (hPt != IntPtr.Zero) ? GetAncestor(hPt, 2u) : IntPtr.Zero;
+        uint hitPid = 0;
+        if (hRoot != IntPtr.Zero) GetWindowThreadProcessId(hRoot, out hitPid);
+        else if (hPt != IntPtr.Zero) GetWindowThreadProcessId(hPt, out hitPid);
+
+        IntPtr notchHwnd = _rawMouseNotchHwnd;
+        bool ownedByNotch = false;
+        if (notchHwnd != IntPtr.Zero && ParentPid > 0 && hitPid == (uint)ParentPid) {
+          ownedByNotch = (hPt == notchHwnd) || (hRoot == notchHwnd) || (hRoot != IntPtr.Zero && GetWindow(hRoot, 4u) == notchHwnd);
+        }
+
+        lock (_rawMouseLock) {
+          if (_rawMouseQueue.Count >= 16) _rawMouseQueue.Dequeue();
+          _rawMouseQueue.Enqueue(new RawMouseClickEvent {
+            X = pt.X,
+            Y = pt.Y,
+            Button = btnName,
+            TsMs = now,
+            HitHwnd = (hRoot != IntPtr.Zero ? hRoot : hPt).ToInt64(),
+            HitPid = hitPid,
+            OwnedByNotch = ownedByNotch,
+            Epoch = _rawMouseWatchEpoch
+          });
+        }
+        lock (_wakeLock) {
+          if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
+            _wakeTcs.TrySetResult(true);
+          }
+        }
+      } catch {}
+    }
+
+    public static void SetRawMouseWatch(bool enable, int epoch, long notchHwndVal) {
+      lock (_rawMouseLock) {
+        _rawMouseWanted = enable;
+        _rawMouseWatchEpoch = epoch;
+        _rawMouseNotchHwnd = notchHwndVal > 0 ? new IntPtr(notchHwndVal) : IntPtr.Zero;
+        if (!enable) {
+          _rawMouseQueue.Clear();
+          _rawMouseWatchActive = false;
+        }
+      }
+      if (_pumpHwnd != IntPtr.Zero) {
+        PostMessage(_pumpHwnd, 0x8006u, enable ? (IntPtr)1 : IntPtr.Zero, (IntPtr)epoch);
+      }
+    }
+
+    public static RawMouseClickEvent[] ConsumeRawMouseClicks() {
+      lock (_rawMouseLock) {
+        if (_rawMouseQueue.Count == 0) return new RawMouseClickEvent[0];
+        var arr = _rawMouseQueue.ToArray();
+        _rawMouseQueue.Clear();
+        return arr;
+      }
+    }
+
+    private static bool IsProcessAlive(uint pid) {
+      if (pid == 0) return false;
+      IntPtr h = OpenProcess(0x1000u /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+      if (h == IntPtr.Zero) return false;
+      try {
+        uint exitCode = 0;
+        if (GetExitCodeProcess(h, out exitCode)) {
+          return exitCode == 259u; // STILL_ACTIVE
+        }
+        return false;
+      } finally {
+        CloseHandle(h);
+      }
+    }
+
+    private static void CleanupOrphanedMeNotchAppBars() {
+      uint curPid = GetCurrentProcessId();
+      try {
+        EnumWindows((h, lp) => {
+          var clsSb = new System.Text.StringBuilder(64);
+          if (GetClassName(h, clsSb, 64) <= 0 || clsSb.ToString() != "MeNotchDwmSlotCls") return true;
+          var txtSb = new System.Text.StringBuilder(64);
+          if (GetWindowText(h, txtSb, 64) <= 0 || txtSb.ToString() != "MeNotchAppBar") return true;
+          uint ownPid = 0;
+          GetWindowThreadProcessId(h, out ownPid);
+          if (ownPid != curPid && !IsProcessAlive(ownPid)) {
+            try {
+              APPBARDATA abd = new APPBARDATA();
+              abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+              abd.hWnd = h;
+              SHAppBarMessage(1, ref abd); // ABM_REMOVE orphaned slot from crashed instance only
+            } catch {}
+          }
+          return true;
+        }, IntPtr.Zero);
+      } catch {}
     }
 
     private static void WinEventCallback(IntPtr hHook, uint ev, IntPtr hwnd, int idObj, int idChild, uint tid, uint ms) {
@@ -942,8 +1153,9 @@ namespace TwoCode {
         try {
           IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
           if (hDef != IntPtr.Zero) SetThreadDesktop(hDef);
-          // DWM slot coordinates arrive in physical pixels on this dedicated thread.
+          // Per-Monitor V2 DPI context for accurate physical monitor, AppBar, and cursor coordinates.
           try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
+          CleanupOrphanedMeNotchAppBars();
           _wndProcRef = new WndProcDelegate(SlotWndProc);
           IntPtr hInst = GetModuleHandle(null);
           WNDCLASSEXW wc = new WNDCLASSEXW();
@@ -977,10 +1189,19 @@ namespace TwoCode {
           _minHook = SetWinEventHook(0x0016, 0x0017, IntPtr.Zero, _winEventProcRef, 0, 0, 0x0002); // MINIMIZESTART..END
           _objHook = SetWinEventHook(0x8000, 0x8003, IntPtr.Zero, _winEventProcRef, 0, 0, 0x0002); // CREATE..HIDE only (excludes LOCATION/NAME/VALUE spam)
           _cloakHook = SetWinEventHook(0x8017, 0x8018, IntPtr.Zero, _winEventProcRef, 0, 0, 0x0002); // CLOAKED..UNCLOAKED
+          if (_rawMouseWanted && _pumpHwnd != IntPtr.Zero) {
+            ApplyRawMouseWatchOnPumpThread(_pumpHwnd, true);
+          }
           MSG m;
           while (GetMessageW(out m, IntPtr.Zero, 0, 0) > 0) {
             TranslateMessage(ref m);
             DispatchMessageW(ref m);
+          }
+          ApplyRawMouseWatchOnPumpThread(_pumpHwnd, false);
+          if (_rawInputBuf != IntPtr.Zero) {
+            try { Marshal.FreeHGlobal(_rawInputBuf); } catch {}
+            _rawInputBuf = IntPtr.Zero;
+            _rawInputBufSize = 0;
           }
         } catch {}
       });
@@ -1093,9 +1314,53 @@ namespace TwoCode {
              Math.Abs(a.R - b.R) <= tol && Math.Abs(a.B - b.B) <= tol;
     }
 
+    private static bool TryFindMonitorForSpec(List<MONITORINFOEX> mons, AppBarSpec sp, out MONITORINFOEX matched) {
+      matched = new MONITORINFOEX();
+      if (mons == null || mons.Count == 0 || sp == null) return false;
+      if (!string.IsNullOrEmpty(sp.Device)) {
+        foreach (var cm in mons) {
+          if (string.Equals(cm.szDevice, sp.Device, StringComparison.OrdinalIgnoreCase)) {
+            matched = cm;
+            return true;
+          }
+        }
+      }
+      int cx = sp.Left + (sp.Right - sp.Left) / 2;
+      int cy = sp.Top + (sp.Bottom - sp.Top) / 2;
+      foreach (var cm in mons) {
+        if (cx >= cm.rcMonitor.L && cx < cm.rcMonitor.R && cy >= cm.rcMonitor.T && cy < cm.rcMonitor.B) {
+          matched = cm;
+          return true;
+        }
+      }
+      foreach (var cm in mons) {
+        if (sp.Left >= cm.rcMonitor.L - 4 && sp.Right <= cm.rcMonitor.R + 4 && sp.Top >= cm.rcMonitor.T - 4 && sp.Bottom <= cm.rcMonitor.B + 4) {
+          matched = cm;
+          return true;
+        }
+      }
+      return false;
+    }
+
+    private static bool VerifyAppBarWorkArea(MONITORINFOEX matched, uint edge, int wantH, RECT reqRc) {
+      int gotH = Math.Abs(reqRc.B - reqRc.T);
+      if (gotH < Math.Max(18, wantH - 4) || gotH > (wantH + 4)) return false;
+      if (reqRc.L < matched.rcMonitor.L - 4 || reqRc.R > matched.rcMonitor.R + 4) return false;
+      if (edge == 1u) {
+        return Math.Abs(matched.rcWork.T - reqRc.B) <= 4 &&
+               matched.rcWork.T > matched.rcMonitor.T + 10 &&
+               matched.rcWork.T < matched.rcMonitor.B - 64;
+      }
+      return Math.Abs(matched.rcWork.B - reqRc.T) <= 4 &&
+             matched.rcWork.B < matched.rcMonitor.B - 10 &&
+             matched.rcWork.B > matched.rcMonitor.T + 64;
+    }
+
     private static void ApplyAppBarsOnPumpThread() {
       AppBarSpec[] specs;
       lock (_abLock) { specs = _pendingAppBarSpecs ?? new AppBarSpec[0]; }
+      bool extPosChanged = _abExternalPosChanged;
+      _abExternalPosChanged = false;
       IntPtr oldDpi = IntPtr.Zero;
       try { oldDpi = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
       IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
@@ -1119,7 +1384,7 @@ namespace TwoCode {
         IntPtr hInst = GetModuleHandle(null);
         bool anyMutated = false;
 
-        // Diff existing AppBar slots against incoming specs so unchanged displays never churn on ABN_POSCHANGED
+        // Diff existing AppBar slots against incoming specs so unchanged displays never churn
         var consumedExisting = new HashSet<int>();
         for (int i = 0; i < specs.Length; i++) {
           var sp = specs[i];
@@ -1148,23 +1413,21 @@ namespace TwoCode {
             consumedExisting.Add(matchIdx);
             bool sameRect = reuseSlot.Spec.Left == sp.Left && reuseSlot.Spec.Top == sp.Top &&
               reuseSlot.Spec.Right == sp.Right && reuseSlot.Spec.Bottom == sp.Bottom;
-            if (sameRect) {
-              MONITORINFOEX matchedPre = new MONITORINFOEX();
-              bool hasPre = false;
-              foreach (var cm in preMons) {
-                bool sDev = !string.IsNullOrEmpty(sp.Device) && string.Equals(cm.szDevice, sp.Device, StringComparison.OrdinalIgnoreCase);
-                bool ins = sp.Left >= cm.rcMonitor.L - 4 && sp.Right <= cm.rcMonitor.R + 4 && sp.Top >= cm.rcMonitor.T - 4 && sp.Bottom <= cm.rcMonitor.B + 4;
-                if (sDev || ins) { matchedPre = cm; hasPre = true; break; }
-              }
-              bool alreadyOk = hasPre && ((sp.Edge == 1u)
-                ? (matchedPre.rcWork.T >= sp.Bottom - 4 && matchedPre.rcWork.T > matchedPre.rcMonitor.T + 10)
-                : (matchedPre.rcWork.B <= sp.Top + 4 && matchedPre.rcWork.B < matchedPre.rcMonitor.B - 10));
+            if (sameRect && reuseSlot.HasCommittedRc && !extPosChanged) {
+              MONITORINFOEX matchedPre;
+              bool hasPre = TryFindMonitorForSpec(preMons, sp, out matchedPre);
+              bool displacedFromEdge = (sp.Edge == 1u)
+                ? (Math.Abs(reuseSlot.CommittedRc.T - sp.Top) > 4)
+                : (Math.Abs(reuseSlot.CommittedRc.B - sp.Bottom) > 4);
+              int reqThickness = Math.Abs(sp.Bottom - sp.Top);
+              bool alreadyOk = hasPre && !displacedFromEdge &&
+                VerifyAppBarWorkArea(matchedPre, sp.Edge, reqThickness, reuseSlot.CommittedRc);
               if (alreadyOk) {
                 nextSlots.Add(reuseSlot);
                 results.Add(new AppBarResult {
                   Device = matchedPre.szDevice ?? sp.Device ?? "",
                   MonL = matchedPre.rcMonitor.L, MonT = matchedPre.rcMonitor.T, MonR = matchedPre.rcMonitor.R, MonB = matchedPre.rcMonitor.B,
-                  ReqL = sp.Left, ReqT = sp.Top, ReqR = sp.Right, ReqB = sp.Bottom,
+                  ReqL = reuseSlot.CommittedRc.L, ReqT = reuseSlot.CommittedRc.T, ReqR = reuseSlot.CommittedRc.R, ReqB = reuseSlot.CommittedRc.B,
                   ActL = matchedPre.rcWork.L, ActT = matchedPre.rcWork.T, ActR = matchedPre.rcWork.R, ActB = matchedPre.rcWork.B,
                   ReservedConfirmed = true,
                   Hwnd = reuseSlot.Hwnd.ToInt64(),
@@ -1183,8 +1446,8 @@ namespace TwoCode {
             hw = reuseSlot.Hwnd;
             ownsHw = reuseSlot.OwnsWindow;
           } else {
-            // Always register our own empty-region MeNotchAppBar slot HWND sized strictly to the reservation rect
-            // so Win32 64px Electron HWND minimum height never conflates with a 36-DIP AppBar reservation.
+            // Register our empty-region MeNotchAppBar slot HWND sized strictly to the reservation rect
+            // so Win32 HWND minimum height never conflates with a slim bar/dock reservation.
             hw = CreateWindowExW(0x080000A8u, "MeNotchDwmSlotCls", "MeNotchAppBar", 0x90000000u,
               sp.Left, sp.Top, sp.Right - sp.Left, sp.Bottom - sp.Top, IntPtr.Zero, IntPtr.Zero, hInst, IntPtr.Zero);
             if (hw == IntPtr.Zero) {
@@ -1224,7 +1487,7 @@ namespace TwoCode {
             SetWindowPos(hw, new IntPtr(1), abd.rc.L, abd.rc.T, Math.Max(1, abd.rc.R - abd.rc.L), Math.Max(1, abd.rc.B - abd.rc.T), 0x0010);
           }
           PumpThreadMessages();
-          var slotObj = new AppBarSlot { Hwnd = hw, Spec = sp, OwnsWindow = ownsHw };
+          var slotObj = new AppBarSlot { Hwnd = hw, Spec = sp, OwnsWindow = ownsHw, CommittedRc = abd.rc, HasCommittedRc = true };
           nextSlots.Add(slotObj);
           results.Add(new AppBarResult {
             Device = sp.Device ?? "",
@@ -1277,13 +1540,8 @@ namespace TwoCode {
               var sp = specs[i];
               var res = results[i];
               if (res.ReservedConfirmed || res.Hwnd == 0 || sp == null) continue;
-              bool hasMatch = false;
-              MONITORINFOEX matched = new MONITORINFOEX();
-              foreach (var cm in curMons) {
-                bool sameDev = !string.IsNullOrEmpty(sp.Device) && string.Equals(cm.szDevice, sp.Device, StringComparison.OrdinalIgnoreCase);
-                bool inside = sp.Left >= cm.rcMonitor.L - 4 && sp.Right <= cm.rcMonitor.R + 4 && sp.Top >= cm.rcMonitor.T - 4 && sp.Bottom <= cm.rcMonitor.B + 4;
-                if (sameDev || inside) { matched = cm; hasMatch = true; break; }
-              }
+              MONITORINFOEX matched;
+              bool hasMatch = TryFindMonitorForSpec(curMons, sp, out matched);
               if (!hasMatch) {
                 res.ReservedConfirmed = false;
                 res.Reason = "monitor_not_found";
@@ -1292,11 +1550,11 @@ namespace TwoCode {
                 res.Device = matched.szDevice ?? res.Device;
                 res.MonL = matched.rcMonitor.L; res.MonT = matched.rcMonitor.T; res.MonR = matched.rcMonitor.R; res.MonB = matched.rcMonitor.B;
                 res.ActL = matched.rcWork.L; res.ActT = matched.rcWork.T; res.ActR = matched.rcWork.R; res.ActB = matched.rcWork.B;
-                bool okEdge = (sp.Edge == 1u)
-                  ? (matched.rcWork.T >= res.ReqB - 4 && matched.rcWork.T > matched.rcMonitor.T + 10)
-                  : (matched.rcWork.B <= res.ReqT + 4 && matched.rcWork.B < matched.rcMonitor.B - 10);
+                RECT reqRc = new RECT { L = res.ReqL, T = res.ReqT, R = res.ReqR, B = res.ReqB };
+                int wantH = Math.Abs(sp.Bottom - sp.Top);
+                bool okEdge = VerifyAppBarWorkArea(matched, sp.Edge, wantH, reqRc);
                 res.ReservedConfirmed = okEdge;
-                res.Reason = okEdge ? "" : "workarea_not_reserved";
+                res.Reason = okEdge ? "" : "workarea_mismatch_or_excessive";
                 if (!okEdge) {
                   allConfirmed = false;
                   if (pass == 1) {
@@ -1313,8 +1571,12 @@ namespace TwoCode {
                       SHAppBarMessage(3, ref abdRe);
                       res.ReqL = abdRe.rc.L; res.ReqT = abdRe.rc.T; res.ReqR = abdRe.rc.R; res.ReqB = abdRe.rc.B;
                       var matchSlot = nextSlots.Find(s => s.Hwnd.ToInt64() == res.Hwnd);
-                      if (matchSlot != null && matchSlot.OwnsWindow) {
-                        SetWindowPos(new IntPtr(res.Hwnd), new IntPtr(1), abdRe.rc.L, abdRe.rc.T, Math.Max(1, abdRe.rc.R - abdRe.rc.L), Math.Max(1, abdRe.rc.B - abdRe.rc.T), 0x0010);
+                      if (matchSlot != null) {
+                        matchSlot.CommittedRc = abdRe.rc;
+                        matchSlot.HasCommittedRc = true;
+                        if (matchSlot.OwnsWindow) {
+                          SetWindowPos(new IntPtr(res.Hwnd), new IntPtr(1), abdRe.rc.L, abdRe.rc.T, Math.Max(1, abdRe.rc.R - abdRe.rc.L), Math.Max(1, abdRe.rc.B - abdRe.rc.T), 0x0010);
+                        }
                       }
                       PumpThreadMessages();
                     } catch {}
@@ -3693,6 +3955,7 @@ namespace TwoCode {
           Console.Error.WriteLine("[MeNotch PS] ShutdownRestoreOnce read recovery failed: " + ex.Message);
         }
 
+        try { SetRawMouseWatch(false, 0, 0); } catch {}
         try { ClearAppBars(); } catch {}
         try {
           if (_abRegistered && _pumpHwnd != IntPtr.Zero) {
@@ -6266,6 +6529,16 @@ while ($true) {
       }
       $pending = $reader.ReadLineAsync(); continue
     }
+    if ($parts[0] -eq 'raw_mouse_watch' -and $parts.Count -ge 2) {
+      $rmEn = ($parts[1] -eq '1')
+      [int]$rmEp = 0
+      [int64]$rmHw = 0
+      if ($parts.Count -ge 3) { [void][int]::TryParse($parts[2], [ref]$rmEp) }
+      if ($parts.Count -ge 4) { [void][int64]::TryParse($parts[3], [ref]$rmHw) }
+      try { [TwoCode.Front]::SetRawMouseWatch($rmEn, $rmEp, $rmHw) } catch {}
+      Reply $script:curReqId $true @{ enabled = $rmEn; epoch = $rmEp } ''
+      $pending = $reader.ReadLineAsync(); continue
+    }
     if ($parts[0] -eq 'dwm_preview_clear') {
       [long]$clrGen = 0
       if ($parts.Count -ge 2) { [void][long]::TryParse($parts[1], [ref]$clrGen) }
@@ -6737,6 +7010,21 @@ while ($true) {
   [string]$mvScreen = ''
   if ([TwoCode.Front]::ConsumeInteractiveMoveDirty([ref]$mvActive, [ref]$mvHwnd, [ref]$mvScreen)) {
     Say @{ interactive_move = @{ active = $mvActive; hwnd = $mvHwnd; screen = $mvScreen } }
+  }
+  $rawClicks = [TwoCode.Front]::ConsumeRawMouseClicks()
+  foreach ($rcEvt in $rawClicks) {
+    Say @{
+      raw_mouse_down = @{
+        x            = [int]$rcEvt.X
+        y            = [int]$rcEvt.Y
+        button       = [string]$rcEvt.Button
+        tsMs         = [int64]$rcEvt.TsMs
+        hitHwnd      = [string]$rcEvt.HitHwnd
+        hitPid       = [uint32]$rcEvt.HitPid
+        ownedByNotch = [bool]$rcEvt.OwnedByNotch
+        epoch        = [int]$rcEvt.Epoch
+      }
+    }
   }
   $movingNow = [TwoCode.Front]::IsInteractiveMoveActive()
   if ([TwoCode.Front]::ConsumeAppBarDirty()) {

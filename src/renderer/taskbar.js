@@ -2258,8 +2258,8 @@
       const r = el.getBoundingClientRect();
       if (r && r.width > 4 && r.height > 4) {
         if (IS_MAC_DOCK_ROLE && el === tbDockMainClusterEl) {
-          // Always compute resting un-translated capsule geometry for mac-dock so hit-testing never depends on hidden transform
-          const restBottom = Math.max(40, vh - 8);
+          // Always compute resting un-translated capsule geometry flush at dock bottom (0px bottom clearance)
+          const restBottom = Math.max(40, vh);
           const restTop = Math.max(0, restBottom - r.height);
           rects.push({ left: Math.round(r.left), top: Math.round(restTop), right: Math.round(r.right), bottom: Math.round(restBottom), width: Math.round(r.width), height: Math.round(r.height) });
         } else if (!isHidden) {
@@ -2278,6 +2278,26 @@
       if (sig === lastReportedRectsSig) return;
       lastReportedRectsSig = sig;
       window.taskbar.reportDockRect(rects);
+    }
+    if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE && window.taskbar?.reportMacActivityRect) {
+      const macBarActive = Boolean(document.body?.classList?.contains('mac-desktop-enabled') && macActivityBay && !macActivityBay.classList.contains('hidden'));
+      const rAct = macBarActive ? (macActTrigger || macActivityBay).getBoundingClientRect() : null;
+      if (rAct && rAct.width > 4 && rAct.height > 4) {
+        const actPayload = {
+          left: Math.round(rAct.left),
+          top: Math.round(rAct.top),
+          width: Math.round(rAct.width),
+          height: Math.round(rAct.height)
+        };
+        const actSig = `${actPayload.left},${actPayload.top},${actPayload.width},${actPayload.height}`;
+        if (actSig !== lastReportedMacActSig) {
+          lastReportedMacActSig = actSig;
+          window.taskbar.reportMacActivityRect(actPayload);
+        }
+      } else if (lastReportedMacActSig !== 'none') {
+        lastReportedMacActSig = 'none';
+        window.taskbar.reportMacActivityRect(null);
+      }
     }
   }
 
@@ -4500,6 +4520,8 @@
   let macNotchLeaveTimer = null;
   let macNotchFlyoutHovered = false;
   let macNotchOpenedByHover = false;
+  let macNotchDismissCooldownUntil = 0;
+  let lastReportedMacActSig = '';
 
   function clearMacNotchHoverTimers() {
     if (macNotchHoverTimer) { clearTimeout(macNotchHoverTimer); macNotchHoverTimer = null; }
@@ -4621,6 +4643,7 @@
         setTimeout(() => macEyePetEl.classList.remove('happy'), 1400);
       }
       if (activeSettings?.opensOn === 'click') return;
+      if (Date.now() < macNotchDismissCooldownUntil) return;
       if (e.target?.closest?.('.tb-mac-act-controls')) return;
       if (macNotchLeaveTimer) { clearTimeout(macNotchLeaveTimer); macNotchLeaveTimer = null; }
       if (macNotchHoverTimer) { clearTimeout(macNotchHoverTimer); macNotchHoverTimer = null; }
@@ -4628,7 +4651,7 @@
       const delay = isMacReducedMotion() ? 60 : 120;
       macNotchHoverTimer = setTimeout(() => {
         macNotchHoverTimer = null;
-        if (!isWindowSuspended && macActTrigger.matches(':hover') &&
+        if (!isWindowSuspended && macActTrigger.matches(':hover') && Date.now() >= macNotchDismissCooldownUntil &&
             document.body.classList.contains('mac-desktop-enabled') && macNotchHoverState === 'HOVER_PENDING') {
           macNotchHoverState = 'EXPANDED';
           macNotchOpenedByHover = true;
@@ -7852,6 +7875,18 @@
         macNotchFlyoutHovered = false;
         macNotchOpenedByHover = false;
         macNotchHoverState = 'IDLE';
+      }
+    });
+  }
+
+  if (window.taskbar?.onMainNotchCollapsed && !IS_POPUP_ROLE && !IS_MAC_DOCK_ROLE) {
+    window.taskbar.onMainNotchCollapsed((info) => {
+      clearMacNotchHoverTimers();
+      macNotchHoverState = 'IDLE';
+      macNotchOpenedByHover = false;
+      macNotchFlyoutHovered = false;
+      if (info?.explicit) {
+        macNotchDismissCooldownUntil = Date.now() + 280;
       }
     });
   }

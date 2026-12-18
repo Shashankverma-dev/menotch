@@ -653,6 +653,45 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   }
 
+  function reportInteractiveBounds() {
+    if (!window.notch?.setInteractiveBounds) return;
+    if (!isExpanded) {
+      window.notch.setInteractiveBounds({ rects: [] });
+      return;
+    }
+    const rects = [];
+    const pushEl = (el) => {
+      if (!el || el.classList?.contains('hidden')) return;
+      const r = el.getBoundingClientRect();
+      if (r && r.width > 8 && r.height > 8) {
+        rects.push({
+          left: Math.round(r.left),
+          top: Math.round(r.top),
+          width: Math.round(r.width),
+          height: Math.round(r.height)
+        });
+      }
+    };
+    pushEl(notchContainer);
+    const spotlightDlg = notchSpotlightModal && !notchSpotlightModal.classList.contains('hidden')
+      ? (notchSpotlightModal.querySelector('.spotlight-dialog') || notchSpotlightModal)
+      : null;
+    if (spotlightDlg) pushEl(spotlightDlg);
+    const noteModal = document.getElementById('notchNoteModal');
+    if (noteModal && !noteModal.classList.contains('hidden')) {
+      pushEl(noteModal.querySelector('.note-modal-sheet') || noteModal);
+    }
+    const qsModal = document.getElementById('quickSiteAddModal');
+    if (qsModal && !qsModal.classList.contains('hidden')) {
+      pushEl(qsModal.querySelector('.quick-site-modal-content') || qsModal);
+    }
+    const camModal = document.getElementById('audioCameraModal');
+    if (camModal && !camModal.classList.contains('hidden')) {
+      pushEl(camModal);
+    }
+    window.notch.setInteractiveBounds({ rects });
+  }
+
   function finishContourTransition() {
     isTransitionActive = false;
     animFrameId = null;
@@ -675,6 +714,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     updateNotchContour(true, curTarget.w, curTarget.h);
     syncNotchGlassEngine(activeSettings);
     syncSettledGlassGeometry(true, curTarget.w, curTarget.h);
+    reportInteractiveBounds();
     if (isExpanded) {
       const activeBtn = document.querySelector('.nav-btn.active');
       if (activeBtn && typeof updateSliderPosition === 'function') updateSliderPosition(activeBtn);
@@ -727,6 +767,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       updateNotchContour(false, target.w, target.h);
       syncNotchGlassEngine(activeSettings);
       syncSettledGlassGeometry(true, target.w, target.h);
+      reportInteractiveBounds();
       return;
     }
 
@@ -741,6 +782,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       notchContainer.dataset.uiState = 'expanded';
       updateNotchContour(false, target.w, target.h);
       syncSettledGlassGeometry(true, target.w, target.h);
+      reportInteractiveBounds();
       return;
     }
 
@@ -2469,6 +2511,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
     playHapticPop();
     setVayliPetPose('study', 8000);
+    reportInteractiveBounds();
   }
 
   function closeNoteModal() {
@@ -2478,6 +2521,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (currentActiveTabId === 'tab-notes') {
       switchTab('tab-home');
     }
+    reportInteractiveBounds();
   }
 
   if (homeNotesCard) {
@@ -6299,6 +6343,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         e.stopPropagation();
         playHapticPop();
         quickSiteAddModal.classList.remove('hidden');
+        reportInteractiveBounds();
         if (inputSiteUrl) {
           inputSiteUrl.value = '';
           inputSiteUrl.focus();
@@ -6312,6 +6357,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         e.stopPropagation();
         playHapticPop();
         quickSiteAddModal.classList.add('hidden');
+        reportInteractiveBounds();
       });
     }
 
@@ -11908,6 +11954,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       }, 50);
     }
     renderSpotlightResults('');
+    reportInteractiveBounds();
   }
 
   function closeSpotlight() {
@@ -11915,6 +11962,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     notchSpotlightModal.classList.add('hidden');
     if (spotlightInput) spotlightInput.blur();
     setNotchTextInputFocusable(false);
+    reportInteractiveBounds();
   }
 
   if (btnHeaderSearch) {

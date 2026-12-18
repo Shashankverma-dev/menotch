@@ -6064,7 +6064,7 @@ body.mac-desktop-enabled[data-liquid-finish="pearl"] {
 body.role-mac-dock .taskbar-wrapper {
   box-sizing: border-box;
   align-items: flex-end !important;
-  padding: 0 0 8px !important;
+  padding: 0 !important;
   --motion-fast: 110ms;
   --motion-hover: 140ms;
   --motion-standard: 170ms;
