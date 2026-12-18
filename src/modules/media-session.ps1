@@ -1499,11 +1499,13 @@ namespace TwoCode {
         }
 
         // Remove only AppBar slots that are no longer present in specs
+        bool anyRemoved = false;
         for (int j = 0; j < existingSlots.Count; j++) {
           if (consumedExisting.Contains(j)) continue;
           var oldSl = existingSlots[j];
           if (oldSl == null || oldSl.Hwnd == IntPtr.Zero) continue;
           anyMutated = true;
+          anyRemoved = true;
           try {
             APPBARDATA abdRmOld = new APPBARDATA();
             abdRmOld.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
@@ -1585,6 +1587,41 @@ namespace TwoCode {
               }
             }
             if (allConfirmed) break;
+          }
+        } else if (anyRemoved) {
+          // When removing obsolete AppBar slots while keeping unchanged slots (e.g. releasing bottom dock while preserving top menu bar),
+          // wait briefly for Explorer to restore rcWork and refresh the reused results' actualWork bounds.
+          PumpThreadMessages();
+          Thread.Sleep(120);
+          PumpThreadMessages();
+        }
+
+        if (anyRemoved) {
+          var postMons = new List<MONITORINFOEX>();
+          EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hm, IntPtr dc, ref RECT rc, IntPtr data) => {
+            MONITORINFOEX mi = new MONITORINFOEX();
+            mi.cbSize = Marshal.SizeOf(typeof(MONITORINFOEX));
+            if (GetMonitorInfo(hm, ref mi)) postMons.Add(mi);
+            return true;
+          }, IntPtr.Zero);
+          for (int i = 0; i < specs.Length; i++) {
+            var sp = specs[i];
+            var res = results[i];
+            if (sp == null || res == null) continue;
+            MONITORINFOEX matchedPost;
+            if (TryFindMonitorForSpec(postMons, sp, out matchedPost)) {
+              res.Device = matchedPost.szDevice ?? res.Device;
+              res.MonL = matchedPost.rcMonitor.L; res.MonT = matchedPost.rcMonitor.T; res.MonR = matchedPost.rcMonitor.R; res.MonB = matchedPost.rcMonitor.B;
+              res.ActL = matchedPost.rcWork.L; res.ActT = matchedPost.rcWork.T; res.ActR = matchedPost.rcWork.R; res.ActB = matchedPost.rcWork.B;
+              if (res.ReservedConfirmed) {
+                RECT reqRc = new RECT { L = res.ReqL, T = res.ReqT, R = res.ReqR, B = res.ReqB };
+                int wantH = Math.Abs(sp.Bottom - sp.Top);
+                if (!VerifyAppBarWorkArea(matchedPost, sp.Edge, wantH, reqRc)) {
+                  res.ReservedConfirmed = false;
+                  res.Reason = "workarea_post_remove_mismatch";
+                }
+              }
+            }
           }
         }
 
@@ -2195,30 +2232,36 @@ namespace TwoCode {
       return h != IntPtr.Zero && IsWindowVisible(h);
     }
 
-    public static int[] GetNativeTaskbarVisibilityDetailed(bool includeSecondary) {
+    private static int[] CollectNativeTaskbarVisibilityDetailedUnlocked(bool includeSecondary) {
       int total = 0;
       int visible = 0;
       int primaryTotal = 0;
       int primaryVisible = 0;
       int secondaryTotal = 0;
       int secondaryVisible = 0;
-      RunOnDefaultDesktop(() => {
-        IntPtr hp = FindWindow("Shell_TrayWnd", null);
-        if (hp != IntPtr.Zero) {
+      IntPtr hp = FindWindow("Shell_TrayWnd", null);
+      if (hp != IntPtr.Zero) {
+        total++;
+        primaryTotal++;
+        if (TrayOnScreen(hp)) { visible++; primaryVisible++; }
+      }
+      if (includeSecondary) {
+        IntPtr hs = IntPtr.Zero;
+        while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
           total++;
-          primaryTotal++;
-          if (TrayOnScreen(hp)) { visible++; primaryVisible++; }
+          secondaryTotal++;
+          if (TrayOnScreen(hs)) { visible++; secondaryVisible++; }
         }
-        if (includeSecondary) {
-          IntPtr hs = IntPtr.Zero;
-          while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
-            total++;
-            secondaryTotal++;
-            if (TrayOnScreen(hs)) { visible++; secondaryVisible++; }
-          }
-        }
-      }, 1000);
+      }
       return new int[] { total, visible, primaryTotal, primaryVisible, secondaryTotal, secondaryVisible };
+    }
+
+    public static int[] GetNativeTaskbarVisibilityDetailed(bool includeSecondary) {
+      int[] state = null;
+      RunOnDefaultDesktop(() => {
+        state = CollectNativeTaskbarVisibilityDetailedUnlocked(includeSecondary);
+      }, 1000);
+      return state ?? new int[] { 0, 0, 0, 0, 0, 0 };
     }
 
     public static int[] GetNativeTaskbarVisibility(bool includeSecondary) {
@@ -2226,41 +2269,90 @@ namespace TwoCode {
       return new int[] { state[0], state[1] };
     }
 
+    private static void ApplyNativeTaskbarSuppressionUnlocked(bool suppressPrimary, bool suppressSecondary) {
+      IntPtr hp = FindWindow("Shell_TrayWnd", null);
+      if (hp != IntPtr.Zero) {
+        CaptureOrigAppBarStateOnce(hp);
+        if (suppressPrimary && !_releaseEdgeAutoHide && _alteredAppBarState) {
+          SetTaskbarAppBarState(hp, (_origAppBarState & 1) != 0);
+          _alteredAppBarState = false;
+        }
+        ApplyWindowShowState(hp, !suppressPrimary);
+      }
+      IntPtr hs = IntPtr.Zero;
+      while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+        ApplyWindowShowState(hs, !suppressSecondary);
+      }
+      if (!suppressPrimary && _alteredAppBarState) {
+        _releaseEdgeAutoHide = false;
+        if (hp != IntPtr.Zero) {
+          APPBARDATA abd = new APPBARDATA();
+          abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
+          abd.hWnd = hp;
+          abd.lParam = (IntPtr)_origAppBarState;
+          SHAppBarMessage(10, ref abd);
+        }
+        _alteredAppBarState = false;
+      }
+      if (!suppressPrimary && hp != IntPtr.Zero) {
+        IntPtr res = IntPtr.Zero;
+        SendMessageTimeout(hp, 0, IntPtr.Zero, IntPtr.Zero, 2, 180, out res);
+      }
+    }
+
     private static void SetNativeTaskbarSuppressionInternal(bool suppressPrimary, bool suppressSecondary, bool triggerConfirm = false) {
       _suppressNativePrimary = suppressPrimary;
       _suppressNativeSecondary = suppressSecondary;
       _nativeShownCooldownTicks = Environment.TickCount + 900;
       RunOnDefaultDesktop(() => {
+        ApplyNativeTaskbarSuppressionUnlocked(suppressPrimary, suppressSecondary);
+      }, 1800);
+    }
+
+    public static int[] HideNativeTaskbarsWithEdge(bool includeSecondary, bool releaseEdgeAutoHide) {
+      if (_shutdownRestored) return new int[] { 0, 0, 0, 0, 0, 0 };
+      Interlocked.Increment(ref _suppressSweepGen);
+      _releaseEdgeAutoHide = releaseEdgeAutoHide;
+      _suppressNativePrimary = true;
+      _suppressNativeSecondary = includeSecondary;
+      _nativeShownCooldownTicks = Environment.TickCount + 1200;
+      int[] state = null;
+      RunOnDefaultDesktop(() => {
+        bool toggledAutoHide = false;
         IntPtr hp = FindWindow("Shell_TrayWnd", null);
         if (hp != IntPtr.Zero) {
           CaptureOrigAppBarStateOnce(hp);
-          // Restore the original preference on switching away from the Mac layout.
-          if (suppressPrimary && !_releaseEdgeAutoHide && _alteredAppBarState) {
-            SetTaskbarAppBarState(hp, (_origAppBarState & 1) != 0);
-            _alteredAppBarState = false;
+          if (releaseEdgeAutoHide && includeSecondary && (_origAppBarState & 1) == 0) {
+            SetTaskbarAppBarState(hp, true);
+            toggledAutoHide = true;
+            Thread.Sleep(180);
           }
-          ApplyWindowShowState(hp, !suppressPrimary);
         }
-        IntPtr hs = IntPtr.Zero;
-        while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
-          ApplyWindowShowState(hs, !suppressSecondary);
+        ApplyNativeTaskbarSuppressionUnlocked(true, includeSecondary);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        state = CollectNativeTaskbarVisibilityDetailedUnlocked(includeSecondary);
+        while (sw.ElapsedMilliseconds < 320 && (state[1] > 0 && (state[3] > 0 || includeSecondary))) {
+          Thread.Sleep(18);
+          state = CollectNativeTaskbarVisibilityDetailedUnlocked(includeSecondary);
         }
-        if (!suppressPrimary && _alteredAppBarState) {
-          _releaseEdgeAutoHide = false;
-          if (hp != IntPtr.Zero) {
-            APPBARDATA abd = new APPBARDATA();
-            abd.cbSize = (uint)Marshal.SizeOf(typeof(APPBARDATA));
-            abd.hWnd = hp;
-            abd.lParam = (IntPtr)_origAppBarState;
-            SHAppBarMessage(10, ref abd);
+        if (state[1] > 0 && (state[3] > 0 || (toggledAutoHide && includeSecondary))) {
+          ApplyNativeTaskbarSuppressionUnlocked(true, includeSecondary);
+          sw.Restart();
+          int retryMs = toggledAutoHide ? 340 : 220;
+          state = CollectNativeTaskbarVisibilityDetailedUnlocked(includeSecondary);
+          while (sw.ElapsedMilliseconds < retryMs && (state[1] > 0 && (state[3] > 0 || includeSecondary))) {
+            Thread.Sleep(20);
+            state = CollectNativeTaskbarVisibilityDetailedUnlocked(includeSecondary);
           }
-          _alteredAppBarState = false;
         }
-        if (!suppressPrimary && hp != IntPtr.Zero) {
-          IntPtr res = IntPtr.Zero;
-          SendMessageTimeout(hp, 0, IntPtr.Zero, IntPtr.Zero, 2, 180, out res);
+        if (state[0] == 0 || state[2] == 0 || state[3] > 0) {
+          _suppressNativePrimary = false;
+          _suppressNativeSecondary = false;
+          ApplyNativeTaskbarSuppressionUnlocked(false, false);
+          Thread.Sleep(60);
         }
-      }, 1800);
+      }, 2600);
+      return state ?? new int[] { 0, 0, 0, 0, 0, 0 };
     }
 
     public static void SetTaskbarsVisible(bool visible) {
@@ -5787,8 +5879,29 @@ function ToggleVpn([string]$name, [bool]$connect) {
 
 $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput())
 $pending = $reader.ReadLineAsync()
-$last = ''; $lastArt = ''; $nextLook = [DateTime]::MinValue; $lastPos = 0; $lastAt = [DateTime]::UtcNow; $lastPlaying = $false; $notifAt = [DateTime]::UtcNow.AddSeconds(4)
+$last = ''; $lastArt = ''; $nextLook = [DateTime]::UtcNow.AddMilliseconds(650); $lastPos = 0; $lastAt = [DateTime]::UtcNow; $lastPlaying = $false; $notifAt = [DateTime]::UtcNow.AddSeconds(4)
+$fullAt = [DateTime]::UtcNow.AddMilliseconds(450)
+$frontAt = [DateTime]::UtcNow.AddMilliseconds(550)
+$volAt = [DateTime]::UtcNow.AddMilliseconds(800)
+$backdropAt = [DateTime]::UtcNow.AddMilliseconds(1050)
 $gcAt = [DateTime]::UtcNow.AddSeconds(15)
+function FlushRawMouseClicks {
+  $rawClicks = [TwoCode.Front]::ConsumeRawMouseClicks()
+  foreach ($rcEvt in $rawClicks) {
+    Say @{
+      raw_mouse_down = @{
+        x            = [int]$rcEvt.X
+        y            = [int]$rcEvt.Y
+        button       = [string]$rcEvt.Button
+        tsMs         = [int64]$rcEvt.TsMs
+        hitHwnd      = [string]$rcEvt.HitHwnd
+        hitPid       = [uint32]$rcEvt.HitPid
+        ownedByNotch = [bool]$rcEvt.OwnedByNotch
+        epoch        = [int]$rcEvt.Epoch
+      }
+    }
+  }
+}
 try {
   $transReg = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' -Name 'EnableTransparency' -ErrorAction SilentlyContinue
   $transEnabled = if ($null -ne $transReg -and $null -ne $transReg.EnableTransparency) { ([int]$transReg.EnableTransparency -ne 0) } else { $true }
@@ -5801,6 +5914,7 @@ $script:initScanDone = $false
 Say @{ helper_ready = $true; inputDiag = ([TwoCode.Front]::GetInputStructDiag()) }
 # Notifications are strictly queried on-demand via notifs_get (zero startup lag or DB locks)
 while ($true) {
+  FlushRawMouseClicks
   if ($pending.IsCompleted) {
     $cmd = $pending.Result
     if ($null -eq $cmd) {
@@ -6190,27 +6304,7 @@ while ($true) {
         if ($parts.Count -ge 2 -and $parts[1] -eq '0') { $incSec = $false }
         $releaseEdge = $false
         if ($parts.Count -ge 3 -and $parts[2] -eq '1') { $releaseEdge = $true }
-        $toggledAutoHide = $false
-        if ($releaseEdge -and $incSec -and -not [TwoCode.Front]::GetOriginalAutoHideState()) {
-          [TwoCode.Front]::SetAllTaskbarsAutoHide($true)
-          $toggledAutoHide = $true
-          Start-Sleep -Milliseconds 650
-        }
-        [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($true, $incSec, $releaseEdge)
-        Start-Sleep -Milliseconds 350
-        $midState = [TwoCode.Front]::GetNativeTaskbarVisibilityDetailed($incSec)
-        if ([int]$midState[1] -gt 0) {
-          # Explorer can finish auto-hide animation asynchronously and re-show taskbars; perform one bounded re-hide pass.
-          [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($true, $incSec, $releaseEdge)
-          Start-Sleep -Milliseconds 400
-        }
-        $state = [TwoCode.Front]::GetNativeTaskbarVisibilityDetailed($incSec)
-        if ($toggledAutoHide -and [int]$state[1] -gt 0) {
-          # Explorer finished switching into ABS_AUTOHIDE after the first sweep; one final bounded pass.
-          [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($true, $incSec, $releaseEdge)
-          Start-Sleep -Milliseconds 350
-          $state = [TwoCode.Front]::GetNativeTaskbarVisibilityDetailed($incSec)
-        }
+        $state = [TwoCode.Front]::HideNativeTaskbarsWithEdge($incSec, $releaseEdge)
         $total = [int]$state[0]
         $visibleCount = [int]$state[1]
         $primaryTotal = [int]$state[2]
@@ -6219,12 +6313,6 @@ while ($true) {
         $secondaryVisible = [int]$state[5]
         $hOk = ($total -gt 0 -and $primaryTotal -gt 0 -and $primaryVisible -eq 0)
         $partial = ($hOk -and $secondaryVisible -gt 0)
-        if (-not $hOk) {
-          # A failed primary hide is unsafe. A visible secondary is a supported
-          # partial result and must not enter this rollback path.
-          [TwoCode.Front]::SetNativeTaskbarSuppressionWithEdge($false, $false, $false)
-          Start-Sleep -Milliseconds 200
-        }
         $tvData = @{ ok = $hOk; visible = ($visibleCount -gt 0); total = $total; visibleCount = $visibleCount; primaryTotal = $primaryTotal; primaryVisible = ($primaryVisible -gt 0); secondaryTotal = $secondaryTotal; secondaryVisible = $secondaryVisible; partial = $partial; releaseEdge = $releaseEdge; reason = $(if (-not $hOk -and $total -eq 0) { 'no_native_taskbar_found' } elseif (-not $hOk) { 'primary_taskbar_remained_visible' } elseif ($partial) { 'secondary_taskbar_remained_visible' } else { '' }) }
         Say @{ taskbar_visibility = $tvData }
         Reply $script:curReqId $hOk $tvData $tvData.reason
@@ -7011,21 +7099,7 @@ while ($true) {
   if ([TwoCode.Front]::ConsumeInteractiveMoveDirty([ref]$mvActive, [ref]$mvHwnd, [ref]$mvScreen)) {
     Say @{ interactive_move = @{ active = $mvActive; hwnd = $mvHwnd; screen = $mvScreen } }
   }
-  $rawClicks = [TwoCode.Front]::ConsumeRawMouseClicks()
-  foreach ($rcEvt in $rawClicks) {
-    Say @{
-      raw_mouse_down = @{
-        x            = [int]$rcEvt.X
-        y            = [int]$rcEvt.Y
-        button       = [string]$rcEvt.Button
-        tsMs         = [int64]$rcEvt.TsMs
-        hitHwnd      = [string]$rcEvt.HitHwnd
-        hitPid       = [uint32]$rcEvt.HitPid
-        ownedByNotch = [bool]$rcEvt.OwnedByNotch
-        epoch        = [int]$rcEvt.Epoch
-      }
-    }
-  }
+  FlushRawMouseClicks
   $movingNow = [TwoCode.Front]::IsInteractiveMoveActive()
   if ([TwoCode.Front]::ConsumeAppBarDirty()) {
     Say @{ appbar_pos_changed = $true }
@@ -7040,7 +7114,7 @@ while ($true) {
       $frontAt = $nowWe.AddMilliseconds(1400)
     }
   }
-  if (-not $script:initScanDone) {
+  if (-not $script:initScanDone -and -not $pending.IsCompleted) {
     $script:initScanDone = $true
     try { SendEndpoints } catch {}
     try { GetRunningWindows } catch {}

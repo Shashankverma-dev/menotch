@@ -2275,13 +2275,14 @@
     }
     if (rects.length > 0) {
       const sig = JSON.stringify(rects);
-      if (sig === lastReportedRectsSig) return;
-      lastReportedRectsSig = sig;
-      window.taskbar.reportDockRect(rects);
+      if (sig !== lastReportedRectsSig) {
+        lastReportedRectsSig = sig;
+        window.taskbar.reportDockRect(rects);
+      }
     }
     if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE && window.taskbar?.reportMacActivityRect) {
       const macBarActive = Boolean(document.body?.classList?.contains('mac-desktop-enabled') && macActivityBay && !macActivityBay.classList.contains('hidden'));
-      const rAct = macBarActive ? (macActTrigger || macActivityBay).getBoundingClientRect() : null;
+      const rAct = macBarActive ? (macActivityBay || macActTrigger).getBoundingClientRect() : null;
       if (rAct && rAct.width > 4 && rAct.height > 4) {
         const actPayload = {
           left: Math.round(rAct.left),
@@ -4635,13 +4636,21 @@
     });
   }
 
+  let macEyeHappyTimer = null;
+  function pulseMacEyePetHappy() {
+    if (!macEyePetEl) return;
+    if (macEyeHappyTimer) { clearTimeout(macEyeHappyTimer); macEyeHappyTimer = null; }
+    macEyePetEl.classList.add('happy');
+    macEyeHappyTimer = setTimeout(() => {
+      macEyeHappyTimer = null;
+      macEyePetEl?.classList?.remove('happy');
+    }, 1400);
+  }
+
   if (macActivityBay && !IS_POPUP_ROLE && !IS_MAC_DOCK_ROLE) {
-    macActTrigger?.addEventListener('mouseenter', (e) => {
+    macActivityBay.addEventListener('mouseenter', (e) => {
       if (!document.body?.classList.contains('mac-desktop-enabled')) return;
-      if (macEyePetEl) {
-        macEyePetEl.classList.add('happy');
-        setTimeout(() => macEyePetEl.classList.remove('happy'), 1400);
-      }
+      pulseMacEyePetHappy();
       if (activeSettings?.opensOn === 'click') return;
       if (Date.now() < macNotchDismissCooldownUntil) return;
       if (e.target?.closest?.('.tb-mac-act-controls')) return;
@@ -4651,7 +4660,7 @@
       const delay = isMacReducedMotion() ? 60 : 120;
       macNotchHoverTimer = setTimeout(() => {
         macNotchHoverTimer = null;
-        if (!isWindowSuspended && macActTrigger.matches(':hover') && Date.now() >= macNotchDismissCooldownUntil &&
+        if (!isWindowSuspended && macActivityBay.matches(':hover') && Date.now() >= macNotchDismissCooldownUntil &&
             document.body.classList.contains('mac-desktop-enabled') && macNotchHoverState === 'HOVER_PENDING') {
           macNotchHoverState = 'EXPANDED';
           macNotchOpenedByHover = true;
@@ -4660,11 +4669,32 @@
         }
       }, delay);
     });
-    macActTrigger?.addEventListener('mouseleave', () => {
+    macActivityBay.addEventListener('mouseleave', () => {
       if (macNotchHoverTimer) { clearTimeout(macNotchHoverTimer); macNotchHoverTimer = null; }
       if (macNotchHoverState === 'HOVER_PENDING') {
         macNotchHoverState = 'IDLE';
         macNotchOpenedByHover = false;
+      }
+    });
+    macActivityBay.addEventListener('click', (e) => {
+      if (!document.body?.classList.contains('mac-desktop-enabled')) return;
+      if (e.target?.closest?.('.tb-mac-act-controls')) return;
+      e.stopPropagation();
+      clearMacNotchHoverTimers();
+      pulseMacEyePetHappy();
+      hideOtherPopupsOnExpand();
+      window.taskbar?.openNotch?.({ explicit: true, fromHover: false, toggleIfExplicit: true });
+    });
+  }
+
+  if (window.taskbar?.onMainNotchCollapsed && !IS_POPUP_ROLE && !IS_MAC_DOCK_ROLE) {
+    window.taskbar.onMainNotchCollapsed((info) => {
+      clearMacNotchHoverTimers();
+      macNotchHoverState = 'IDLE';
+      macNotchOpenedByHover = false;
+      macNotchFlyoutHovered = false;
+      if (info?.explicit) {
+        macNotchDismissCooldownUntil = Date.now() + 260;
       }
     });
   }
@@ -4700,17 +4730,6 @@
     } else if (!macActivityBay?.matches(':hover')) {
       scheduleMacNotchCollapse(220);
     }
-  });
-
-  macActTrigger?.addEventListener('click', (e) => {
-    e.stopPropagation();
-    clearMacNotchHoverTimers();
-    if (macEyePetEl) {
-      macEyePetEl.classList.add('happy');
-      setTimeout(() => macEyePetEl.classList.remove('happy'), 1400);
-    }
-    hideOtherPopupsOnExpand();
-    window.taskbar?.openNotch?.({ explicit: true, fromHover: false, toggleIfExplicit: true });
   });
   document.getElementById('tbMacAfPrev')?.addEventListener('click', (e) => { e.stopPropagation(); window.taskbar?.mediaPrev?.(); });
   document.getElementById('tbMacAfPlay')?.addEventListener('click', (e) => { e.stopPropagation(); window.taskbar?.mediaToggle?.(); });
@@ -8049,6 +8068,7 @@
     if (wantDate !== hasCommaDate) {
       updateClock();
     }
+    scheduleReportDockGeometry();
   }
 
   function scheduleAdaptiveMacBarLayout() {

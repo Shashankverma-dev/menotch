@@ -14323,6 +14323,7 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .notif-dismiss-btn {
   height: 215px;
 }
 
+.notch-container.expanded.tab-weather-active:not(.transition-active),
 .notch-container.expanded.tab-system-active:not(.transition-active) {
   width: 420px;
   height: 254px;
@@ -16053,6 +16054,19 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .weather-city-dropdo
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
+}
+
+body.mac-desktop-attached .notch-container .collapsed-pill {
+  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  animation: none !important;
+}
+
+body.mac-desktop-attached .notch-container.collapsed:not(.transition-active) {
+  opacity: 0 !important;
+  pointer-events: none !important;
 }
 
 body.app-idle .notch-edge-light-path,

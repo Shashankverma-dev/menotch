@@ -43,6 +43,7 @@ class MediaSessionController extends EventEmitter {
     this.restartTimer = null;
     this.pendingCommands = [];
     this.helperReady = false;
+    this._helperReadyWaiters = new Set();
     this._pendingRequests = new Map();
     this._reqSeq = 0;
     this._dwmPreviewGen = 0;
@@ -174,13 +175,6 @@ class MediaSessionController extends EventEmitter {
       this.child.stdin.on('error', () => { });
 
       this.child.stdout.on('data', chunk => {
-        if (this.pendingCommands && this.pendingCommands.length > 0) {
-          const toSend = [...this.pendingCommands];
-          this.pendingCommands = [];
-          for (const cmd of toSend) {
-            this.sendCommand(cmd);
-          }
-        }
         this.buffer += chunk.toString('utf8');
         let newlineIndex;
         while ((newlineIndex = this.buffer.indexOf('\n')) !== -1) {
@@ -199,6 +193,7 @@ class MediaSessionController extends EventEmitter {
         console.warn('[MediaController] Error:', err.message);
         this.child = null;
         this.helperReady = false;
+        this._resolveHelperReadyWaiters(false);
         this._failAllPendingRequests(err?.message || 'helper_error');
         this.emit('native-glass-invalidated', 'helper_error');
         if (!this.isStopping) {
@@ -213,6 +208,7 @@ class MediaSessionController extends EventEmitter {
       this.child.on('exit', (code, signal) => {
         this.child = null;
         this.helperReady = false;
+        this._resolveHelperReadyWaiters(false);
         this._failAllPendingRequests(`helper_exited:${code ?? signal ?? 'unknown'}`);
         this.emit('native-glass-invalidated', 'helper_exit');
         if (!this.isStopping) {
@@ -363,16 +359,63 @@ class MediaSessionController extends EventEmitter {
     return this._sendRequest(cmd, timeoutMs, fallback, prefix);
   }
 
+  _resolveHelperReadyWaiters(ready) {
+    if (!this._helperReadyWaiters || this._helperReadyWaiters.size === 0) return;
+    for (const finish of Array.from(this._helperReadyWaiters)) {
+      try { finish(Boolean(ready)); } catch { }
+    }
+    this._helperReadyWaiters.clear();
+  }
+
+  waitForHelperReady(timeoutMs = 15000) {
+    if (this.helperReady && this.child && this.child.stdin && !this.child.stdin.destroyed && this.child.stdin.writable) {
+      return Promise.resolve(true);
+    }
+    if (this.isStopping || !this.child) {
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        this._helperReadyWaiters.delete(done);
+        resolve(Boolean(ok));
+      };
+      const timer = setTimeout(() => done(false), Math.max(250, Number(timeoutMs || 15000)));
+      if (typeof timer.unref === 'function') timer.unref();
+      this._helperReadyWaiters.add(done);
+    });
+  }
+
+  _enqueuePendingCommand(cmd) {
+    if (!this.pendingCommands) this.pendingCommands = [];
+    const trimmed = String(cmd || '').trim();
+    if (!trimmed) return;
+    const op = trimmed.split(/\s+/)[0];
+    if (op === 'windows_get' || op === 'tray_get' || op === 'workarea_baseline_get' ||
+        op === 'endpoints' || op === 'net' || op === 'bright') {
+      if (this.pendingCommands.some(c => c.split(/\s+/)[0] === op)) return;
+    } else if (op === 'raw_mouse_watch' || op === 'idle_pause' || op === 'taskbar_hide' || op === 'taskbar_show') {
+      this.pendingCommands = this.pendingCommands.filter(c => c.split(/\s+/)[0] !== op);
+    }
+    if (this.pendingCommands.length >= 64) {
+      this.pendingCommands.shift();
+    }
+    this.pendingCommands.push(trimmed);
+  }
+
   sendCommand(cmd) {
-    if (this.child && this.child.stdin && !this.child.stdin.destroyed && this.child.stdin.writable) {
+    if (!cmd) return;
+    if (this.helperReady && this.child && this.child.stdin && !this.child.stdin.destroyed && this.child.stdin.writable) {
       try {
         this.child.stdin.write(cmd + '\n');
       } catch (e) {
         console.warn('[MediaController] stdin write failed:', e?.message || e);
       }
-    } else {
-      if (!this.pendingCommands) this.pendingCommands = [];
-      this.pendingCommands.push(cmd);
+    } else if (!this.isStopping) {
+      this._enqueuePendingCommand(cmd);
     }
   }
 
@@ -393,14 +436,25 @@ class MediaSessionController extends EventEmitter {
     this._pendingRequests.clear();
   }
 
-  _sendRequest(cmd, timeoutMs = 3000, fallback = null, prefix = 'req') {
+  async _sendRequest(cmd, timeoutMs = 3000, fallback = null, prefix = 'req', opts = {}) {
     if (!cmd) {
       const fbData = typeof fallback === 'function' ? fallback() : fallback;
-      return Promise.resolve({ ok: false, data: fbData, reason: 'invalid_command', timedOut: false });
+      return { ok: false, data: fbData, reason: 'invalid_command', timedOut: false };
     }
     if (this.isStopping || !this.child || !this.child.stdin || this.child.stdin.destroyed || !this.child.stdin.writable) {
       const fbData = typeof fallback === 'function' ? fallback() : fallback;
-      return Promise.resolve({ ok: false, data: fbData, reason: 'native_helper_unavailable', timedOut: false });
+      return { ok: false, data: fbData, reason: 'native_helper_unavailable', timedOut: false };
+    }
+    if (!this.helperReady) {
+      if (!opts || !opts.waitForReady) {
+        const fbData = typeof fallback === 'function' ? fallback() : fallback;
+        return { ok: false, data: fbData, reason: 'helper_not_ready', timedOut: false };
+      }
+      const ready = await this.waitForHelperReady(opts.readyTimeoutMs || 16000);
+      if (!ready || this.isStopping || !this.helperReady || !this.child || !this.child.stdin || this.child.stdin.destroyed || !this.child.stdin.writable) {
+        const fbData = typeof fallback === 'function' ? fallback() : fallback;
+        return { ok: false, data: fbData, reason: 'helper_not_ready', timedOut: false };
+      }
     }
     const reqId = this._nextReqId(prefix);
     return new Promise((resolve) => {
@@ -414,7 +468,7 @@ class MediaSessionController extends EventEmitter {
       if (typeof timer.unref === 'function') timer.unref();
       this._pendingRequests.set(reqId, { resolve, timer, fallback });
       try {
-        this.sendCommand(`r ${reqId} ${cmd}`);
+        this.child.stdin.write(`r ${reqId} ${cmd}\n`);
       } catch (e) {
         const entry = this._pendingRequests.get(reqId);
         if (entry) {
@@ -468,7 +522,13 @@ class MediaSessionController extends EventEmitter {
   showTaskbar() { this.sendCommand('taskbar_show'); }
   setTaskbarVisibility(visible, includeSecondary = true, releaseEdge = false) {
     const cmd = visible ? 'taskbar_show' : `taskbar_hide ${includeSecondary ? 1 : 0} ${releaseEdge && includeSecondary ? 1 : 0}`;
-    return this._sendRequest(cmd, 9000, { ok: false, visible: Boolean(visible), total: 0, visibleCount: 0, reason: 'native_timeout' }, 'vis')
+    return this._sendRequest(
+      cmd,
+      9000,
+      { ok: false, visible: Boolean(visible), total: 0, visibleCount: 0, reason: 'native_timeout' },
+      'vis',
+      { waitForReady: true, readyTimeoutMs: 16000 }
+    )
       .then((res) => ({
         ok: Boolean(res.ok && res.data?.ok !== false),
         visible: res.data?.visible !== undefined ? Boolean(res.data.visible) : Boolean(visible),
@@ -485,7 +545,13 @@ class MediaSessionController extends EventEmitter {
       }));
   }
   getNativeTaskbarVisibilityAsync(includeSecondary = true) {
-    return this._sendRequest(`taskbar_visibility_get ${includeSecondary ? 1 : 0}`, 3500, { ok: false, total: 0, visibleCount: 0, visible: true, reason: 'native_timeout' }, 'vis_get')
+    return this._sendRequest(
+      `taskbar_visibility_get ${includeSecondary ? 1 : 0}`,
+      3500,
+      { ok: false, total: 0, visibleCount: 0, visible: true, reason: 'native_timeout' },
+      'vis_get',
+      { waitForReady: true, readyTimeoutMs: 16000 }
+    )
       .then((res) => ({
         ok: Boolean(res.ok && res.data?.ok !== false),
         total: Number(res.data?.total || 0),
@@ -520,7 +586,7 @@ class MediaSessionController extends EventEmitter {
       hwnd: b.hwnd ? String(b.hwnd) : '0',
     }));
     const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
-    return this._sendRequest(`appbar_sync ${b64}`, 6000, { monitors: [] }, 'ab_sync');
+    return this._sendRequest(`appbar_sync ${b64}`, 6000, { monitors: [] }, 'ab_sync', { waitForReady: true, readyTimeoutMs: 16000 });
   }
   pruneResources() {
     this.sendCommand('prune_resources');
@@ -532,13 +598,19 @@ class MediaSessionController extends EventEmitter {
     return this._sendRequest('recycle_bin_empty', 5000, { itemCount: 0, totalBytes: 0, empty: true }, 'rb_e');
   }
   clearAppBarsAsync() {
-    return this._sendRequest('appbar_clear', 2500, { removed: 0 }, 'ab_clr');
+    return this._sendRequest('appbar_clear', 2500, { removed: 0 }, 'ab_clr', { waitForReady: true, readyTimeoutMs: 16000 });
   }
   requestWorkAreaBaseline() {
     this.sendCommand('workarea_baseline_get');
   }
   requestWorkAreaBaselineAsync() {
-    return this._sendRequest('workarea_baseline_get', 2500, () => this.workAreaBaseline || { monitors: [], origAutoHide: false }, 'wb');
+    return this._sendRequest(
+      'workarea_baseline_get',
+      2500,
+      () => this.workAreaBaseline || { monitors: [], origAutoHide: false },
+      'wb',
+      { waitForReady: true, readyTimeoutMs: 16000 }
+    );
   }
   restoreDesktopWorkArea() {
     this.sendCommand('appbar_clear');
@@ -1013,6 +1085,14 @@ class MediaSessionController extends EventEmitter {
 
       if (data.helper_ready) {
         this.helperReady = true;
+        this._resolveHelperReadyWaiters(true);
+        if (this.pendingCommands && this.pendingCommands.length > 0) {
+          const toFlush = [...this.pendingCommands];
+          this.pendingCommands = [];
+          for (const queuedCmd of toFlush) {
+            this.sendCommand(queuedCmd);
+          }
+        }
         if (this._rawMouseWatchState?.enable) {
           this.setRawMouseWatch(
             true,
@@ -1332,6 +1412,7 @@ class MediaSessionController extends EventEmitter {
     this.isStopping = true;
     this.helperReady = false;
     this.fastWorkerReady = false;
+    this._resolveHelperReadyWaiters(false);
     try { this.setRawMouseWatch(false, 0, '0'); } catch {}
     this._failAllPendingRequests('controller_stopped');
     for (const [reqId, entry] of this._fastPendingRequests.entries()) {
@@ -1383,8 +1464,8 @@ class MediaSessionController extends EventEmitter {
         console.warn('[MediaController] stop listener failed:', err?.message || err);
       }
       try {
-        this.sendCommand('quit');
-        if (ch.stdin && !ch.stdin.destroyed) {
+        if (ch.stdin && !ch.stdin.destroyed && ch.stdin.writable) {
+          ch.stdin.write('quit\n');
           ch.stdin.end();
         }
       } catch (err) {

@@ -9,6 +9,7 @@ const { exec, execSync, spawn } = require('child_process');
 const TaskbarWindowController = require('./taskbar-window-controller');
 const GlassBackend = require('./glass-backend');
 const { normalizeSettings } = require('./settings-schema');
+const { parseLnkFile } = require('./lnk-parser');
 
 const POPUP_SPECS = {
   'quick-settings': { width: 372, height: 452, cornerRadius: 22, requiresAcrylic: true },
@@ -510,8 +511,8 @@ class TaskbarManager {
     if (this._shortcutCache?.has(key)) return this._shortcutCache.get(key);
     let info = null;
     try {
-      if (key.endsWith('.lnk') && fs.existsSync(p) && typeof shell.readShortcutLink === 'function') {
-        const sc = shell.readShortcutLink(p);
+      if (key.endsWith('.lnk') && fs.existsSync(p)) {
+        const sc = parseLnkFile(p);
         if (sc && (sc.target || sc.icon || sc.appUserModelId)) {
           info = {
             kind: 'lnk',
@@ -1606,7 +1607,7 @@ class TaskbarManager {
         if (!this.settings?.customTaskbar?.enabled) return;
 
         if (!topoChanged && !recreate) {
-          if (workAreaOnly && (!this._lastWorkAreaMutationAt || (Date.now() - this._lastWorkAreaMutationAt) > 1500)) {
+          if (workAreaOnly && (!this._lastWorkAreaMutationAt || (Date.now() - this._lastWorkAreaMutationAt) > 150)) {
             this.updateBounds();
             this.broadcastDisplayInfo();
           }
@@ -1881,10 +1882,16 @@ class TaskbarManager {
         this._workAreaReconcileAfterDrag = true;
         return;
       }
+      const pIdBefore = screen.getPrimaryDisplay()?.id;
+      const prevSuppressed = pIdBefore !== undefined ? this.suppressedMacTopDisplays.has(pIdBefore) : false;
       const currentDisplays = screen.getAllDisplays().filter(d => wantedIds.has(d.id));
       this.updateBounds();
       this.syncMacTopSurfaceSafety(currentDisplays, this.settings.customTaskbar || {}, `${reason || 'reservation'}:live-workarea`);
-      this.broadcastDisplayInfo();
+      const pNow = screen.getPrimaryDisplay()?.id;
+      const nowSuppressed = pNow !== undefined ? this.suppressedMacTopDisplays.has(pNow) : prevSuppressed;
+      if (nowSuppressed !== prevSuppressed || reason === 'reservation-unconfirmed') {
+        this.broadcastDisplayInfo();
+      }
       const nextIdx = scheduleDelays.findIndex(d => d > elapsedTarget);
       if (nextIdx !== -1) {
         const nextDelay = Math.max(80, scheduleDelays[nextIdx] - elapsedTarget);
@@ -2188,9 +2195,7 @@ class TaskbarManager {
       tbCfg.showHoverPreviews]);
     const workAreaLayoutKey = JSON.stringify([
       tbCfg.enabled, tbCfg.style, tbCfg.position, tbCfg.allDisplays,
-      tbCfg.nativeTaskbar, tbCfg.workAreaMode, tbCfg.autoHide, tbCfg.barHeight,
-      tbCfg.macDockVisibilityMode,
-      this.getMacDockVisibilityMode(tbCfg) === 'always' ? tbCfg.macDockIconSize : 0
+      tbCfg.nativeTaskbar, tbCfg.workAreaMode, tbCfg.autoHide, tbCfg.barHeight
     ]);
     const layoutChanged = this._layoutKey !== layoutKey;
     const workAreaLayoutChanged = this._workAreaLayoutKey !== workAreaLayoutKey;
@@ -2876,6 +2881,15 @@ class TaskbarManager {
     return false;
   }
 
+  isPointInMacActivityTriggerDip(dx, dy, pad = 4) {
+    const info = this.macActivityTriggerRectDip;
+    if (!info || !Number.isFinite(dx) || !Number.isFinite(dy)) return false;
+    const win = (info.win && !info.win.isDestroyed()) ? info.win : this.windows.get(info.displayId);
+    if (!win || win.isDestroyed() || !win.isVisible()) return false;
+    return dx >= (info.x - pad) && dx <= (info.x + info.width + pad) &&
+           dy >= (info.y - pad) && dy <= (info.y + info.height + pad);
+  }
+
   isPointInMacActivityTriggerPhys(px, py) {
     const info = this.macActivityTriggerRectDip;
     if (!info || !Number.isFinite(px) || !Number.isFinite(py)) return false;
@@ -3279,33 +3293,18 @@ class TaskbarManager {
       capsuleWidth,
       itemCount: pinnedCnt + Math.min(6, this.cachedWindows?.length || 2)
     };
-    const dockStatus = this.macDockReservedStatusByDisplay?.get(display.id);
-    const dockWin = this.macDockWindows.get(display.id) || null;
-    if (dockStatus?.reservedConfirmed && Array.isArray(dockStatus.requestedWork) && dockStatus.requestedWork.length === 4) {
-      return this.windowController.computeMacDockBoundsFromPhysicalRect(display, dockStatus.requestedWork, tbCfg, {
-        ...baseOpts,
-        screenToDipRect: (dockWin && !dockWin.isDestroyed() && typeof screen.screenToDipRect === 'function')
-          ? (r) => screen.screenToDipRect(dockWin, r)
-          : null
-      });
-    }
     const bounds = this.windowController.computeMacDockBounds(display, tbCfg, baseOpts);
     if (!bounds) return null;
-    // Never double-count MeNotch's own pending or active Mac Dock AppBar reservation;
-    // only offset upward for kept native taskbar or genuine external third-party AppBars.
-    const dockMode = this.getMacDockVisibilityMode(tbCfg);
+    // Floating Mac Dock never registers its own full-width bottom AppBar; only offset upward
+    // when a kept native taskbar or genuine external third-party AppBar owns bottom work area.
     const configuredNativeMode = tbCfg?.nativeTaskbar || 'hide';
     const primaryId = screen.getPrimaryDisplay()?.id;
     const nativeKeptOnDisplay = configuredNativeMode === 'keep' || this._nativeTaskbarFallback ||
       !this.isNativeHidden || (this._nativePartialVisibility && display.id !== primaryId);
-    const expectsOwnBottomAppBar = dockMode === 'always' && tbCfg?.macDockWorkArea !== 'overlay' &&
-      !nativeKeptOnDisplay && !this.fullscreenWorkAreaReleasedDisplays.has(display.id);
     const work = display.workArea;
     const waBottomGap = work ? Math.max(0, Math.round((display.bounds.y + display.bounds.height) - (work.y + work.height))) : 0;
     const ownReservedFlag = this.macDockReservedDisplays.has(display.id);
-    const ownReservationFailed = dockStatus && dockStatus.reservedConfirmed === false;
-    if (waBottomGap > 4 && waBottomGap <= 200 &&
-        (nativeKeptOnDisplay || (!ownReservedFlag && (!expectsOwnBottomAppBar || ownReservationFailed)))) {
+    if (waBottomGap > 4 && waBottomGap <= 200 && (nativeKeptOnDisplay || !ownReservedFlag)) {
       bounds.y -= Math.max(0, Math.min(bounds.y - display.bounds.y, waBottomGap));
     }
     return bounds;
@@ -3364,7 +3363,11 @@ class TaskbarManager {
 
       this.windowController.commitBounds(displayId, dockWin, bounds, display, 'syncMacDockWindows:initial', 'TaskbarManager', { isMacDock: true });
       this.windowController.commitZOrder(displayId, dockWin, true, 'status', 'syncMacDockWindows', 'TaskbarManager', 'mac-dock');
-      this.setWinIgnoreMouse(dockWin, displayId, false, 'mac-dock');
+      let initOverDock = false;
+      try {
+        initOverDock = this.isCursorInsideDockOrPopup(display, dockWin, screen.getCursorScreenPoint(), this.macDockRects);
+      } catch { }
+      this.setWinIgnoreMouse(dockWin, displayId, !initOverDock, 'mac-dock');
       try { dockWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: fullscreenRevealEnabled }); } catch { }
       dockWin.loadFile(htmlPath, { query: { role: 'mac-dock', displayId: String(displayId) } });
 
@@ -3374,7 +3377,7 @@ class TaskbarManager {
         const current = this.settings.customTaskbar;
         if (!liveDisplay || !current?.enabled || !this.isMacTahoeDesktop(current)) return;
         const liveBounds = this.getMacDockBounds(liveDisplay, current);
-        this.windowController.commitBounds(displayId, dockWin, liveBounds, liveDisplay, 'mac-dock:loaded');
+        this.windowController.commitBounds(displayId, dockWin, liveBounds, liveDisplay, 'mac-dock:loaded', 'TaskbarManager', { isMacDock: true });
         this.sendDisplayInfo(dockWin, liveDisplay, screen.getPrimaryDisplay().id);
         dockWin.webContents.send('taskbar:settings-updated', this.buildRendererTaskbarSettings());
         if (this.cachedWindows) dockWin.webContents.send('taskbar:windows-updated', this.cachedWindows);
@@ -4624,7 +4627,7 @@ class TaskbarManager {
       if (Array.isArray(rects) && rects.length > 0) {
         const validRects = rects.filter(r => r && r.width > 4 && r.height > 4 && r.bottom > 0 && r.top < b.height);
         if (validRects.length > 0) {
-          const pad = rectMap === this.macDockRects ? 10 : 12;
+          const pad = rectMap === this.macDockRects ? 4 : 12;
           const bottomPad = rectMap === this.macDockRects ? 2 : 12;
           return validRects.some(r =>
             lx >= (r.left - pad) && lx <= (r.right + pad) &&
@@ -4822,7 +4825,7 @@ class TaskbarManager {
         }
       }
 
-      // 2. Bottom Mac Dock: compact content-sized HWND is ALWAYS click-ready while visible (zero polling lag!)
+      // 2. Bottom Mac Dock: compact floating overlay is interactive strictly over the visible capsule bounds
       if (dockWin && !dockWin.isDestroyed()) {
         const dockVisibleNow = isFullscreen
           ? (this.macDockRevealedDisplays.has(dId) || this.hasSurfacePopup(dId, 'mac-dock') || this.hasSurfacePreview(dId, 'mac-dock'))
@@ -4832,8 +4835,9 @@ class TaskbarManager {
             this.macDockHoveredDisplays.has(dId) ||
             this.hasSurfacePopup(dId, 'mac-dock') ||
             this.hasSurfacePreview(dId, 'mac-dock'));
-        if (dockVisibleNow && dockWin.isVisible()) {
-          setIgnoreWithHysteresis(dockWin, dId, false, 'mac-dock');
+        if (isOnThisDisplay && dockVisibleNow && dockWin.isVisible()) {
+          const overDockSurface = this.isCursorInsideDockOrPopup(display, dockWin, cursor, this.macDockRects);
+          setIgnoreWithHysteresis(dockWin, dId, !overDockSurface, 'mac-dock');
         } else {
           setIgnoreWithHysteresis(dockWin, dId, true, 'mac-dock');
         }
@@ -5415,15 +5419,15 @@ class TaskbarManager {
     const rawWorkAreaMode = tbCfg.workAreaMode || 'reserved';
     const isTahoeTopMenuBar = this.isMacTahoeDesktop(tbCfg);
     const dockMode = isTahoeTopMenuBar ? this.getMacDockVisibilityMode(tbCfg) : 'always';
-    const reserveMacBottomDock = isTahoeTopMenuBar && dockMode === 'always' && (tbCfg.macDockWorkArea !== 'overlay');
-    const dockReserveHeight = reserveMacBottomDock && this.windowController?.getMacDockReserveHeight
-      ? this.windowController.getMacDockReserveHeight(tbCfg)
-      : 0;
+    // Mac floating Dock is a compact floating overlay above maximized windows (no full-width bottom AppBar strip);
+    // preserve only the primary monitor's top menu bar reservation.
+    const reserveMacBottomDock = false;
+    const dockReserveHeight = 0;
 
     // Real per-monitor SHAppBarMessage edge reservation:
     // - When native taskbar is hidden and custom bar is fixed (not autoHide) and reserved: reserve on every active display (top or bottom).
-    // - When native bottom taskbar is kept visible and custom bar is fixed at top + reserved: register top AppBar alongside Windows' bottom taskbar!
-    // - In Mac Tahoe Always-Visible Dock mode, reserve top edge on primary display AND bottom dock edge on each active dock display.
+    // - When native bottom taskbar is kept visible and custom bar is fixed at top + reserved: register top AppBar alongside Windows' bottom taskbar.
+    // - In Mac Tahoe Desktop mode, reserve only the top edge on the primary display while the bottom Dock floats as an overlay.
     const shouldReserve = (isTahoeTopMenuBar || (rawWorkAreaMode === 'reserved' && !autoHide)) && (
       nativeMode === 'hide' ||
       (nativeMode === 'keep' && isTop)
@@ -6628,6 +6632,12 @@ Add-Type -TypeDefinition $c -Language CSharp
 
       bindMc('helper-ready', () => {
         const tbCfg = this.settings?.customTaskbar || {};
+        if (typeof this.mediaController?.getRunningWindows === 'function') {
+          this.mediaController.getRunningWindows();
+        }
+        if (typeof this.mediaController?.getSystemTrayApps === 'function') {
+          this.mediaController.getSystemTrayApps();
+        }
         if (!tbCfg.enabled) return;
         const incSec = tbCfg.allDisplays !== false;
         const nativeMode = tbCfg.nativeTaskbar || 'hide';
@@ -6825,8 +6835,9 @@ Add-Type -TypeDefinition $c -Language CSharp
         }, 10000);
       }
 
-      // Initial baseline + queries
+      // Initial baseline + queries (skipped if helper not ready yet; helper-ready triggers authoritative sync)
       setTimeout(() => {
+        if (!this.mediaController?.helperReady) return;
         if (typeof this.mediaController.requestWorkAreaBaseline === 'function') {
           this.mediaController.requestWorkAreaBaseline();
         }
@@ -7300,8 +7311,6 @@ Add-Type -TypeDefinition $c -Language CSharp
           this.broadcastDisplayInfo();
           return;
         }
-        this.scheduleNativeTaskbarApply(tbCfg.nativeTaskbar || 'hide', tbCfg.allDisplays !== false);
-      } else if (tbCfg.enabled && !this._pendingNativeHideTimer) {
         this.scheduleNativeTaskbarApply(tbCfg.nativeTaskbar || 'hide', tbCfg.allDisplays !== false);
       }
     });
@@ -7928,7 +7937,11 @@ Add-Type -TypeDefinition $c -Language CSharp
               }
             }
             if (win.isVisible()) {
-              this.setWinIgnoreMouse(win, dId, false, 'mac-dock');
+              let overDock = false;
+              try {
+                overDock = this.isCursorInsideDockOrPopup(disp, win, screen.getCursorScreenPoint(), this.macDockRects);
+              } catch { }
+              this.setWinIgnoreMouse(win, dId, !overDock, 'mac-dock');
             }
           }
         }

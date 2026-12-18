@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('notch', {
   },
   setIgnoreMouseEvents: (ignore, options) => ipcRenderer.send('notch:set-ignore-mouse-events', ignore, options),
   onExpandedState: (callback) => {
-    const handler = (_event, isExpanded, epoch) => callback(isExpanded, epoch);
+    const handler = (_event, isExpanded, epoch, tab) => callback(isExpanded, epoch, tab);
     ipcRenderer.on('notch:expanded-state', handler);
     return () => ipcRenderer.removeListener('notch:expanded-state', handler);
   },

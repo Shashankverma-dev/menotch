@@ -420,7 +420,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         return { w: standardW, h: 42 };
       }
       if (currentActiveTabId === 'tab-system' || currentActiveTabId === 'tab-weather') {
-        return { w: standardW, h: Math.max(standardH, 250) };
+        return { w: standardW, h: Math.max(standardH, 254) };
       }
       if (currentActiveTabId === 'tab-home') {
         const wrap = document.querySelector('#tab-home .home-2x2-wrapper');
@@ -476,6 +476,13 @@ document.addEventListener('DOMContentLoaded', async () => {
         const tw = shape === 'wide' ? 216 : (shape === 'compact' ? 188 : 196);
         return { w: tw, h: 28 };
       }
+    }
+    const isMacAttachedMode = Boolean(
+      activeSettings?.customTaskbar?.enabled &&
+      String(activeSettings?.customTaskbar?.style || activeSettings?.customTaskbar?.look || '').toLowerCase() === 'macos-tahoe-dock'
+    );
+    if (isMacAttachedMode && !isExpanded && !isModeActive) {
+      return { w: 180, h: 36 };
     }
     if (isMinimalOrTuckedArrow) {
       return { w: 48, h: 20 };
@@ -758,8 +765,16 @@ document.addEventListener('DOMContentLoaded', async () => {
       return;
     }
 
-    const currentW = lastMeasuredW || notchContainer.offsetWidth || 224;
-    const currentH = lastMeasuredH || notchContainer.offsetHeight || 26;
+    const isMacAttachedMode = Boolean(
+      activeSettings?.customTaskbar?.enabled &&
+      String(activeSettings?.customTaskbar?.style || activeSettings?.customTaskbar?.look || '').toLowerCase() === 'macos-tahoe-dock'
+    );
+    let currentW = lastMeasuredW || notchContainer.offsetWidth || 224;
+    let currentH = lastMeasuredH || notchContainer.offsetHeight || 26;
+    if (isMacAttachedMode && isExpanded && !isTransitionActive && currentH < 80) {
+      currentW = Math.min(target.w, 200);
+      currentH = 44;
+    }
     if (!isTransitionActive && Math.abs(currentW - target.w) <= 1 && Math.abs(currentH - target.h) <= 1) {
       notchContainer.style.setProperty('width', target.w + 'px', 'important');
       notchContainer.style.setProperty('height', target.h + 'px', 'important');
@@ -1235,7 +1250,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (window.notch.onExpandedState) {
     let lastHandledMainEpoch = 0;
-    const handleExpandedStateChange = (expanded, mainEpoch) => {
+    const handleExpandedStateChange = (expanded, mainEpoch, initialTab = '') => {
       if (typeof mainEpoch === 'number') {
         if (mainEpoch < lastHandledMainEpoch) return;
         lastHandledMainEpoch = mainEpoch;
@@ -1244,6 +1259,9 @@ document.addEventListener('DOMContentLoaded', async () => {
       const wasExpandedState = Boolean(isExpanded);
       isExpanded = nextExpanded;
       if (nextExpanded) {
+        if (typeof initialTab === 'string' && initialTab.trim()) {
+          requestedTabFromIPC = initialTab.trim();
+        }
         // Yield any active transient notification cleanly when user expands the Notch
         if (currentNotchMode === 'notification') {
           if (toastTimer) {
@@ -1259,13 +1277,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         notchContainer.classList.remove('collapsed', 'is-closing');
         notchContainer.classList.add('expanded');
         if (!wasExpandedState) {
-          if (requestedTabFromIPC) {
-            switchTab(requestedTabFromIPC, null, true);
-          } else if (!currentActiveTabId && liveMediaState && (liveMediaState.playing || liveMediaState.title)) {
-            switchTab('tab-music', null, true);
-          } else {
-            switchTab(currentActiveTabId || ((liveMediaState && (liveMediaState.playing || liveMediaState.title)) ? 'tab-music' : 'tab-home'), null, true);
-          }
+          const initTargetTab = requestedTabFromIPC
+            || currentActiveTabId
+            || ((liveMediaState && (liveMediaState.playing || liveMediaState.title)) ? 'tab-music' : 'tab-home');
+          requestedTabFromIPC = null;
+          switchTab(initTargetTab, null, true, true);
           playHapticPop();
           applyVisibilityState(true);
           startContourTransition();
@@ -1278,9 +1294,19 @@ document.addEventListener('DOMContentLoaded', async () => {
           }, 60);
         }
       } else {
+        requestedTabFromIPC = null;
         notchContainer.classList.remove('expanded', 'is-opening');
         notchContainer.classList.add('collapsed');
         if (notchBgPath) notchBgPath.style.filter = 'none';
+        if (notchSpotlightModal && !notchSpotlightModal.classList.contains('hidden')) {
+          closeSpotlight();
+        }
+        const noteModal = document.getElementById('notchNoteModal');
+        if (noteModal && !noteModal.classList.contains('hidden')) noteModal.classList.add('hidden');
+        const qsModal = document.getElementById('quickSiteAddModal');
+        if (qsModal && !qsModal.classList.contains('hidden')) qsModal.classList.add('hidden');
+        setNotchTextInputFocusable(false);
+        reportInteractiveBounds();
         if (typeof window.stopCallAudioAndCameraPreview === 'function') {
           window.stopCallAudioAndCameraPreview();
         }
@@ -1570,6 +1596,11 @@ document.addEventListener('DOMContentLoaded', async () => {
   function applyAppSettings(settings) {
     if (!settings) return;
     activeSettings = settings;
+    const isMacAttachedMode = Boolean(
+      settings?.customTaskbar?.enabled &&
+      String(settings?.customTaskbar?.style || settings?.customTaskbar?.look || '').toLowerCase() === 'macos-tahoe-dock'
+    );
+    document.body.classList.toggle('mac-desktop-attached', isMacAttachedMode);
     console.log('[Renderer] App settings applied: vis=' + settings.visibility + ', style=' + settings.style + ', shape=' + settings.shape);
 
     // 1. Style: 'notch' | 'island' | 'line'
@@ -2815,7 +2846,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   window.switchTab = switchTab;
-  function switchTab(tabId, customDockBtnId = null, skipTransition = false) {
+  function switchTab(tabId, customDockBtnId = null, skipTransition = false, forceSync = false) {
     if (tabId === 'tab-pet') tabId = 'tab-home';
 
     const noteModal = document.getElementById('notchNoteModal');
@@ -2828,7 +2859,7 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (noteModal) noteModal.classList.add('hidden');
     }
     const prevTabId = currentActiveTabId;
-    if (prevTabId === tabId && isExpanded) {
+    if (!forceSync && prevTabId === tabId && isExpanded) {
       if (tabId !== 'tab-notes' && noteModal) noteModal.classList.add('hidden');
       return;
     }
@@ -2925,11 +2956,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         lastMeasuredW = targetBounds.w;
         lastMeasuredH = targetBounds.h;
         updateNotchContour(false, targetBounds.w, targetBounds.h);
-        syncSettledGlassGeometry(true, targetBounds.w, targetBounds.h);
         if (window.notch?.sendExpandedDimensions) {
           window.notch.sendExpandedDimensions(targetBounds.w, targetBounds.h);
         }
+        syncSettledGlassGeometry(true, targetBounds.w, targetBounds.h);
       }
+      reportInteractiveBounds();
     }
 
     // Defer heavy data fetches so tab panel repainting renders at 60 FPS without frame drops
@@ -3026,6 +3058,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         visibleCards[2].classList.add('is-span-2');
       }
     }
+    if (isExpanded && currentActiveTabId === 'tab-home' && typeof reportInteractiveBounds === 'function') {
+      requestAnimationFrame(() => reportInteractiveBounds());
+    }
   }
 
   if (window.notch?.onOpenTab) {
@@ -3035,11 +3070,11 @@ document.addEventListener('DOMContentLoaded', async () => {
       if (tabId) {
         requestedTabFromIPC = tabId;
         switchTab(tabId, null, false);
+        requestedTabFromIPC = null;
         if (sub && tabId === 'tab-tools') {
           const subBtn = document.querySelector(`.tools-subnav .subnav-btn[data-sub="${sub}"]`);
           if (subBtn) subBtn.click();
         }
-        setTimeout(() => { requestedTabFromIPC = null; }, 600);
       }
     });
   }
@@ -11924,8 +11959,16 @@ document.addEventListener('DOMContentLoaded', async () => {
   };
 
   document.addEventListener('pointerdown', (ev) => {
-    if (isTextInputEl(ev.target)) {
-      setNotchTextInputFocusable(true);
+    const targetInput = ev.target?.closest?.('input, textarea, select, [contenteditable="true"], .note-editor') || ev.target;
+    if (isTextInputEl(targetInput)) {
+      const p = window.notch?.setFocusable?.(true);
+      if (p && typeof p.then === 'function') {
+        p.then(() => {
+          if (isExpanded && targetInput && targetInput.isConnected && document.activeElement !== targetInput) {
+            try { targetInput.focus({ preventScroll: true }); } catch (_) { }
+          }
+        }).catch(() => { });
+      }
     }
   }, true);
 

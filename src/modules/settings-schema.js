@@ -140,6 +140,7 @@ function createDefaultSettings() {
       macDockIconSize: 38,
       macDockIconSpacing: 8,
       macDockVisibilityMode: 'always',
+      macDockWorkArea: 'overlay',
       macDockMagnificationEnabled: false,
       macDockMagnificationScale: 1,
       macDockMagnificationRadius: 0,
@@ -492,6 +493,7 @@ function normalizeSettings(raw, currentBase = null) {
         macDockVisibilityMode: ['always', 'smart', 'auto-hide'].includes(rawTb.macDockVisibilityMode)
           ? rawTb.macDockVisibilityMode
           : (baseTb.macDockVisibilityMode || 'always'),
+        macDockWorkArea: isMac ? 'overlay' : (rawTb.macDockWorkArea === 'reserved' ? 'reserved' : 'overlay'),
         // Static hover policy: always migrate legacy magnification settings to disabled / 1.0x
         macDockMagnificationEnabled: false,
         macDockMagnificationScale: 1,
