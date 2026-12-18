@@ -108,14 +108,20 @@ function Pick {
 # Unified P/Invoke C# Compilation (Single csc.exe process invocation for instant boot & zero CPU spike)
 try {
   Add-Type -AssemblyName System.Drawing
-  Add-Type -ReferencedAssemblies 'System.Drawing' -TypeDefinition @'
+  Add-Type -AssemblyName System.Web.Extensions -ErrorAction SilentlyContinue
+  Add-Type -ReferencedAssemblies 'System.Drawing', 'System.Web.Extensions' -TypeDefinition @'
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Security;
+using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
+using System.Web.Script.Serialization;
 
 namespace TwoCode {
   public static class Quns {
@@ -627,6 +633,7 @@ namespace TwoCode {
     private static uint _wmTaskbarCreated = 0;
     private static readonly object _wakeLock = new object();
     private static System.Threading.Tasks.TaskCompletionSource<bool> _wakeTcs = null;
+    private static readonly ConcurrentQueue<string> _asyncOutQueue = new ConcurrentQueue<string>();
     private static System.Threading.Timer _coalesceTimer = null;
     private static Thread _pumpThread = null;
     private static IntPtr _pumpHwnd = IntPtr.Zero;
@@ -1299,9 +1306,94 @@ namespace TwoCode {
       return _abFullscreenActive;
     }
 
+    public static void WakeMainLoop() {
+      lock (_wakeLock) {
+        if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
+          _wakeTcs.TrySetResult(true);
+        }
+      }
+    }
+
+    public static void EnqueueAsyncJson(string jsonLine) {
+      if (string.IsNullOrEmpty(jsonLine)) return;
+      _asyncOutQueue.Enqueue(jsonLine);
+      WakeMainLoop();
+    }
+
+    public static string[] DrainAsyncJson() {
+      if (_asyncOutQueue.IsEmpty) return new string[0];
+      var list = new List<string>();
+      string item;
+      while (_asyncOutQueue.TryDequeue(out item)) {
+        if (!string.IsNullOrEmpty(item)) list.Add(item);
+      }
+      return list.ToArray();
+    }
+
+    public static void ExtendNativeShownCooldown(long extraMs) {
+      long target = NowMs() + Math.Max(0L, extraMs);
+      while (true) {
+        long cur = Interlocked.Read(ref _nativeShownCooldownTicks);
+        if (target <= cur) break;
+        if (Interlocked.CompareExchange(ref _nativeShownCooldownTicks, target, cur) == cur) break;
+      }
+    }
+
+    public static bool IsShellOverlayOpen() {
+      bool found = false;
+      try {
+        Func<IntPtr, string> procLower = (IntPtr w) => {
+          try {
+            uint pId = 0;
+            GetWindowThreadProcessId(w, out pId);
+            if (pId == 0) return "";
+            IntPtr hP = OpenProcess(0x1000u, false, pId);
+            if (hP == IntPtr.Zero) return "";
+            try {
+              var sb = new System.Text.StringBuilder(512);
+              int sz = sb.Capacity;
+              if (QueryFullProcessImageName(hP, 0, sb, ref sz)) {
+                return System.IO.Path.GetFileNameWithoutExtension(sb.ToString()).ToLowerInvariant();
+              }
+            } finally { CloseHandle(hP); }
+          } catch {}
+          return "";
+        };
+        Func<IntPtr, bool> isCloaked = (IntPtr w) => {
+          try {
+            int cl = 0;
+            return (DwmGetWindowAttribute(w, 14, out cl, 4) == 0 && cl != 0);
+          } catch { return false; }
+        };
+        IntPtr fg = GetForegroundWindow();
+        if (fg != IntPtr.Zero) {
+          string fgProc = procLower(fg);
+          if (fgProc == "startmenuexperiencehost" || fgProc == "searchhost" || fgProc == "shellexperiencehost") {
+            return true;
+          }
+        }
+        EnumWindows((w, lp) => {
+          if (w == IntPtr.Zero || !IsWindowVisible(w)) return true;
+          if (isCloaked(w)) return true;
+          string p = procLower(w);
+          if (p == "startmenuexperiencehost" || p == "searchhost" || p == "shellexperiencehost") {
+            var sbC = new System.Text.StringBuilder(64);
+            GetClassName(w, sbC, 64);
+            string cls = sbC.ToString();
+            if (cls == "Windows.UI.Core.CoreWindow" || cls == "ApplicationFrameWindow" || cls.IndexOf("Start", StringComparison.OrdinalIgnoreCase) >= 0) {
+              found = true;
+              return false;
+            }
+          }
+          return true;
+        }, IntPtr.Zero);
+      } catch {}
+      return found;
+    }
+
     public static System.Threading.Tasks.Task<bool> WaitForWinEventAsync(int timeoutMs) {
       lock (_wakeLock) {
-        if (_winEventDirty) return System.Threading.Tasks.Task.FromResult(true);
+        if (_winEventDirty || !_asyncOutQueue.IsEmpty) return System.Threading.Tasks.Task.FromResult(true);
         _wakeTcs = new System.Threading.Tasks.TaskCompletionSource<bool>();
         var tcs = _wakeTcs;
         var t = new System.Threading.Timer(_ => { try { tcs.TrySetResult(false); } catch {} }, null, Math.Max(10, timeoutMs), Timeout.Infinite);
@@ -2443,7 +2535,7 @@ namespace TwoCode {
         IntPtr hp = FindWindow("Shell_TrayWnd", null);
         if (hp != IntPtr.Zero) {
           CaptureOrigAppBarStateOnce(hp);
-          if (releaseEdgeAutoHide && includeSecondary && (_origAppBarState & 1) == 0) {
+          if (releaseEdgeAutoHide && (_origAppBarState & 1) == 0) {
             SetTaskbarAppBarState(hp, true);
             toggledAutoHide = true;
             Thread.Sleep(180);
@@ -4686,6 +4778,995 @@ namespace TwoCodeVolume {
     }
   }
 }
+
+namespace TwoCodeBt {
+  [StructLayout(LayoutKind.Sequential)]
+  public struct BLUETOOTH_FIND_RADIO_PARAMS { public uint dwSize; }
+  public static class BtApi {
+    [DllImport("Bthprops.cpl", SetLastError = true)]
+    public static extern IntPtr BluetoothFindFirstRadio(ref BLUETOOTH_FIND_RADIO_PARAMS pbtfrp, out IntPtr phRadio);
+    [DllImport("Bthprops.cpl", SetLastError = true)]
+    public static extern bool BluetoothFindRadioClose(IntPtr hFind);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool CloseHandle(IntPtr hObject);
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct BLUETOOTH_DEVICE_INFO {
+      public uint dwSize;
+      public ulong Address;
+      public uint ulClassofDevice;
+      [MarshalAs(UnmanagedType.Bool)] public bool fConnected;
+      [MarshalAs(UnmanagedType.Bool)] public bool fRemembered;
+      [MarshalAs(UnmanagedType.Bool)] public bool fAuthenticated;
+      public ushort stLastSeen0, stLastSeen1, stLastSeen2, stLastSeen3, stLastSeen4, stLastSeen5, stLastSeen6, stLastSeen7;
+      public ushort stLastUsed0, stLastUsed1, stLastUsed2, stLastUsed3, stLastUsed4, stLastUsed5, stLastUsed6, stLastUsed7;
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 248)] public string szName;
+    }
+    [DllImport("Bthprops.cpl", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern uint BluetoothSetServiceState(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi, ref Guid pGuidService, uint dwServiceFlags);
+    [DllImport("Bthprops.cpl", SetLastError = true, CharSet = CharSet.Unicode)]
+    public static extern uint BluetoothGetDeviceInfo(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi);
+
+    public static bool ToggleAudioServices(ulong btAddr, bool connect) {
+      if (btAddr == 0) return false;
+      var frp = new BLUETOOTH_FIND_RADIO_PARAMS { dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_FIND_RADIO_PARAMS)) };
+      IntPtr hRadio = IntPtr.Zero;
+      IntPtr hFind = BluetoothFindFirstRadio(ref frp, out hRadio);
+      if (hFind == IntPtr.Zero) return false;
+      bool anyOk = false;
+      try {
+        var info = new BLUETOOTH_DEVICE_INFO();
+        info.dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
+        info.Address = btAddr;
+        Guid[] svcGuids = new Guid[] {
+          new Guid("0000110b-0000-1000-8000-00805f9b34fb"),
+          new Guid("0000111e-0000-1000-8000-00805f9b34fb"),
+          new Guid("00001108-0000-1000-8000-00805f9b34fb")
+        };
+        uint flag = connect ? 1u : 0u;
+        foreach (var g in svcGuids) {
+          Guid svc = g;
+          uint rc = BluetoothSetServiceState(hRadio, ref info, ref svc, flag);
+          if (rc == 0) anyOk = true;
+        }
+      } finally {
+        BluetoothFindRadioClose(hFind);
+        if (hRadio != IntPtr.Zero) CloseHandle(hRadio);
+      }
+      return anyOk;
+    }
+
+    public static int QueryClassicConnected(ulong btAddr) {
+      if (btAddr == 0) return -1;
+      var frp = new BLUETOOTH_FIND_RADIO_PARAMS { dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_FIND_RADIO_PARAMS)) };
+      IntPtr hRadio = IntPtr.Zero;
+      IntPtr hFind = BluetoothFindFirstRadio(ref frp, out hRadio);
+      if (hFind == IntPtr.Zero) return -1;
+      try {
+        var info = new BLUETOOTH_DEVICE_INFO();
+        info.dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
+        info.Address = btAddr;
+        uint rc = BluetoothGetDeviceInfo(hRadio, ref info);
+        if (rc == 0) return info.fConnected ? 1 : 0;
+        return -1;
+      } finally {
+        BluetoothFindRadioClose(hFind);
+        if (hRadio != IntPtr.Zero) CloseHandle(hRadio);
+      }
+    }
+  }
+}
+
+namespace TwoCodeWifi {
+  public static class WlanApi {
+    private const uint WLAN_NOTIFICATION_SOURCE_NONE = 0x00000000u;
+    private const uint WLAN_NOTIFICATION_SOURCE_ACM  = 0x00000008u;
+    private const uint WLAN_NOTIFICATION_SOURCE_MSM  = 0x00000010u;
+    private const uint ERROR_SUCCESS = 0u;
+    private const uint ERROR_ACCESS_DENIED = 5u;
+    private const uint ERROR_SERVICE_NOT_ACTIVE = 1062u;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WLAN_NOTIFICATION_DATA {
+      public uint NotificationSource;
+      public uint NotificationCode;
+      public Guid InterfaceGuid;
+      public uint dwDataSize;
+      public IntPtr pData;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WLAN_INTERFACE_INFO {
+      public Guid InterfaceGuid;
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+      public string strInterfaceDescription;
+      public uint isState;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct DOT11_SSID {
+      public uint uSSIDLength;
+      [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+      public byte[] ucSSID;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WLAN_AVAILABLE_NETWORK {
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+      public string strProfileName;
+      public DOT11_SSID dot11Ssid;
+      public int dot11BssType;
+      public uint uNumberOfBssids;
+      [MarshalAs(UnmanagedType.Bool)]
+      public bool bNetworkConnectable;
+      public uint wlanNotConnectableReason;
+      public uint uNumberOfPhyTypes;
+      [MarshalAs(UnmanagedType.ByValArray, SizeConst = 8)]
+      public uint[] dot11PhyTypes;
+      [MarshalAs(UnmanagedType.Bool)]
+      public bool bMorePhyTypes;
+      public uint wlanSignalQuality;
+      [MarshalAs(UnmanagedType.Bool)]
+      public bool bSecurityEnabled;
+      public uint dot11DefaultAuthAlgorithm;
+      public uint dot11DefaultCipherAlgorithm;
+      public uint dwFlags;
+      public uint dwReserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WLAN_PROFILE_INFO {
+      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)]
+      public string strProfileName;
+      public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct WLAN_PHY_RADIO_STATE {
+      public uint dwPhyIndex;
+      public uint dot11SoftwareRadioState;
+      public uint dot11HardwareRadioState;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct WLAN_CONNECTION_PARAMETERS {
+      public uint wlanConnectionMode;
+      [MarshalAs(UnmanagedType.LPWStr)]
+      public string strProfile;
+      public IntPtr pDot11Ssid;
+      public IntPtr pDesiredBssidList;
+      public int dot11BssType;
+      public uint dwFlags;
+    }
+
+    public delegate void WlanNotificationCallback(ref WLAN_NOTIFICATION_DATA data, IntPtr context);
+
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanOpenHandle(uint dwClientVersion, IntPtr pReserved, out uint pdwNegotiatedVersion, out IntPtr phClientHandle);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanCloseHandle(IntPtr hClientHandle, IntPtr pReserved);
+    [DllImport("wlanapi.dll")]
+    private static extern void WlanFreeMemory(IntPtr pMemory);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanEnumInterfaces(IntPtr hClientHandle, IntPtr pReserved, out IntPtr ppInterfaceList);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanScan(IntPtr hClientHandle, ref Guid pInterfaceGuid, IntPtr pDot11Ssid, IntPtr pIeData, IntPtr pReserved);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanGetAvailableNetworkList(IntPtr hClientHandle, ref Guid pInterfaceGuid, uint dwFlags, IntPtr pReserved, out IntPtr ppAvailableNetworkList);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanGetProfileList(IntPtr hClientHandle, ref Guid pInterfaceGuid, IntPtr pReserved, out IntPtr ppProfileList);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanQueryInterface(IntPtr hClientHandle, ref Guid pInterfaceGuid, uint OpCode, IntPtr pReserved, out uint pdwDataSize, out IntPtr ppData, out uint pWlanOpcodeValueType);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanRegisterNotification(IntPtr hClientHandle, uint dwNotifSource, [MarshalAs(UnmanagedType.Bool)] bool bIgnoreDuplicate, WlanNotificationCallback funcCallback, IntPtr pCallbackContext, IntPtr pReserved, out uint pdwPrevNotifSource);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanConnect(IntPtr hClientHandle, ref Guid pInterfaceGuid, ref WLAN_CONNECTION_PARAMETERS pConnectionParameters, IntPtr pReserved);
+    [DllImport("wlanapi.dll")]
+    private static extern uint WlanDisconnect(IntPtr hClientHandle, ref Guid pInterfaceGuid, IntPtr pReserved);
+    [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint WlanSetProfile(IntPtr hClientHandle, ref Guid pInterfaceGuid, uint dwFlags, [MarshalAs(UnmanagedType.LPWStr)] string strProfileXml, [MarshalAs(UnmanagedType.LPWStr)] string strAllUserProfileSecurity, [MarshalAs(UnmanagedType.Bool)] bool bOverwrite, IntPtr pReserved, out uint pdwReasonCode);
+    [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint WlanDeleteProfile(IntPtr hClientHandle, ref Guid pInterfaceGuid, [MarshalAs(UnmanagedType.LPWStr)] string strProfileName, IntPtr pReserved);
+    [DllImport("wlanapi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint WlanReasonCodeToString(uint dwReasonCode, uint dwBufferSize, StringBuilder pStringBuffer, IntPtr pReserved);
+
+    private static readonly object _scanGate = new object();
+    private static readonly object _watchLock = new object();
+    private static IntPtr _watchClient = IntPtr.Zero;
+    private static WlanNotificationCallback _watchCb = null;
+
+    public static void EnsureWlanWatcher() {
+      lock (_watchLock) {
+        if (_watchClient != IntPtr.Zero) return;
+        try {
+          uint ver;
+          IntPtr h;
+          if (WlanOpenHandle(2u, IntPtr.Zero, out ver, out h) != ERROR_SUCCESS || h == IntPtr.Zero) return;
+          _watchClient = h;
+          _watchCb = (ref WLAN_NOTIFICATION_DATA data, IntPtr ctx) => {
+            try {
+              bool relevant = false;
+              if (data.NotificationSource == WLAN_NOTIFICATION_SOURCE_ACM) {
+                uint c = data.NotificationCode;
+                if (c == 10u || c == 11u || c == 13u || c == 14u || c == 21u) relevant = true;
+              } else if (data.NotificationSource == WLAN_NOTIFICATION_SOURCE_MSM) {
+                if (data.NotificationCode == 10u) relevant = true;
+              }
+              if (relevant) {
+                var js = new JavaScriptSerializer();
+                var ev = new Dictionary<string, object>();
+                ev["source"] = data.NotificationSource;
+                ev["code"] = data.NotificationCode;
+                ev["iface"] = data.InterfaceGuid.ToString();
+                var wrap = new Dictionary<string, object>();
+                wrap["wlan_event"] = ev;
+                TwoCode.Front.EnqueueAsyncJson(js.Serialize(wrap));
+              }
+            } catch {}
+          };
+          uint prev;
+          WlanRegisterNotification(_watchClient, WLAN_NOTIFICATION_SOURCE_ACM | WLAN_NOTIFICATION_SOURCE_MSM, true, _watchCb, IntPtr.Zero, IntPtr.Zero, out prev);
+        } catch {}
+      }
+    }
+
+    public static void StopWlanWatcher() {
+      lock (_watchLock) {
+        if (_watchClient != IntPtr.Zero) {
+          try {
+            uint prev;
+            WlanRegisterNotification(_watchClient, WLAN_NOTIFICATION_SOURCE_NONE, true, null, IntPtr.Zero, IntPtr.Zero, out prev);
+          } catch {}
+          try { WlanCloseHandle(_watchClient, IntPtr.Zero); } catch {}
+          _watchClient = IntPtr.Zero;
+          GC.KeepAlive(_watchCb);
+          _watchCb = null;
+        }
+      }
+    }
+
+    private static string ReasonText(uint reasonCode) {
+      if (reasonCode == 0) return "";
+      try {
+        var sb = new StringBuilder(512);
+        if (WlanReasonCodeToString(reasonCode, (uint)sb.Capacity, sb, IntPtr.Zero) == ERROR_SUCCESS) {
+          string msg = sb.ToString().Trim();
+          if (!string.IsNullOrEmpty(msg)) return msg;
+        }
+      } catch {}
+      return "Windows WLAN reason 0x" + reasonCode.ToString("X");
+    }
+
+    private static string DecodeSsid(DOT11_SSID s) {
+      if (s.ucSSID == null || s.uSSIDLength == 0) return "";
+      int len = (int)Math.Min(s.uSSIDLength, (uint)s.ucSSID.Length);
+      if (len <= 0) return "";
+      try { return Encoding.UTF8.GetString(s.ucSSID, 0, len).Trim('\0'); }
+      catch { return Encoding.ASCII.GetString(s.ucSSID, 0, len).Trim('\0'); }
+    }
+
+    private static string AuthLabel(uint auth) {
+      switch (auth) {
+        case 1u: return "Open";
+        case 2u: return "WEP (Shared)";
+        case 3u: return "WPA-Enterprise";
+        case 4u: return "WPA-Personal";
+        case 5u: return "WPA-None";
+        case 6u: return "WPA2-Enterprise";
+        case 7u: return "WPA2-Personal";
+        case 8u: return "WPA3-Enterprise";
+        case 9u: return "WPA3-Personal";
+        case 10u: return "Enhanced Open";
+        default: return "Secured";
+      }
+    }
+
+    private static string CipherLabel(uint cipher) {
+      switch (cipher) {
+        case 0u: return "None";
+        case 1u: return "WEP40";
+        case 2u: return "TKIP";
+        case 4u: return "AES (CCMP)";
+        case 5u: return "WEP104";
+        case 8u: return "GCMP";
+        case 9u: return "GCMP-256";
+        default: return "";
+      }
+    }
+
+    private sealed class IfaceSnapshot {
+      public Guid Guid;
+      public string Description;
+      public uint IsState;
+      public bool Connected;
+      public bool RadioHwOff;
+      public bool RadioSwOff;
+      public string ConnectedSsid = "";
+      public uint Signal = 0;
+    }
+
+    private static List<IfaceSnapshot> EnumerateInterfaces(IntPtr hClient, out uint enumErr) {
+      var list = new List<IfaceSnapshot>();
+      enumErr = 0u;
+      IntPtr pList = IntPtr.Zero;
+      try {
+        enumErr = WlanEnumInterfaces(hClient, IntPtr.Zero, out pList);
+        if (enumErr != ERROR_SUCCESS || pList == IntPtr.Zero) return list;
+        int count = Marshal.ReadInt32(pList, 0);
+        int itemSize = Marshal.SizeOf(typeof(WLAN_INTERFACE_INFO));
+        for (int i = 0; i < count; i++) {
+          IntPtr pItem = new IntPtr(pList.ToInt64() + 8L + (long)i * itemSize);
+          var ii = (WLAN_INTERFACE_INFO)Marshal.PtrToStructure(pItem, typeof(WLAN_INTERFACE_INFO));
+          var snap = new IfaceSnapshot();
+          snap.Guid = ii.InterfaceGuid;
+          snap.Description = (ii.strInterfaceDescription ?? "").Trim();
+          snap.IsState = ii.isState;
+          snap.Connected = (ii.isState == 1u);
+
+          uint dataSz = 0u;
+          IntPtr pData = IntPtr.Zero;
+          uint valType = 0u;
+          // wlan_intf_opcode_radio_state = 4 (returns WLAN_RADIO_STATE: dwNumberOfPhys + WLAN_PHY_RADIO_STATE[64])
+          if (WlanQueryInterface(hClient, ref snap.Guid, 4u, IntPtr.Zero, out dataSz, out pData, out valType) == ERROR_SUCCESS && pData != IntPtr.Zero) {
+            try {
+              int phyCount = Math.Max(0, Marshal.ReadInt32(pData, 0));
+              if (phyCount > 0) {
+                int phySz = Marshal.SizeOf(typeof(WLAN_PHY_RADIO_STATE));
+                bool anyHwOff = false;
+                bool anySwOff = false;
+                bool anyOn = false;
+                for (int p = 0; p < phyCount && (4 + (p + 1) * phySz) <= (int)dataSz; p++) {
+                  IntPtr pPhy = new IntPtr(pData.ToInt64() + 4L + (long)p * phySz);
+                  var phy = (WLAN_PHY_RADIO_STATE)Marshal.PtrToStructure(pPhy, typeof(WLAN_PHY_RADIO_STATE));
+                  if (phy.dot11HardwareRadioState == 2u) anyHwOff = true;
+                  if (phy.dot11SoftwareRadioState == 2u) anySwOff = true;
+                  if (phy.dot11HardwareRadioState == 1u && phy.dot11SoftwareRadioState == 1u) anyOn = true;
+                }
+                if (!anyOn) {
+                  snap.RadioHwOff = anyHwOff;
+                  snap.RadioSwOff = anySwOff;
+                }
+              }
+            } finally { WlanFreeMemory(pData); }
+          }
+
+          if (snap.Connected) {
+            uint connSz = 0u;
+            IntPtr pConn = IntPtr.Zero;
+            uint connVal = 0u;
+            if (WlanQueryInterface(hClient, ref snap.Guid, 7u, IntPtr.Zero, out connSz, out pConn, out connVal) == ERROR_SUCCESS && pConn != IntPtr.Zero) {
+              try {
+                if (connSz >= 560u) {
+                  uint ssidLen = (uint)Marshal.ReadInt32(pConn, 520);
+                  if (ssidLen > 0 && ssidLen <= 32) {
+                    byte[] bytes = new byte[ssidLen];
+                    Marshal.Copy(new IntPtr(pConn.ToInt64() + 524L), bytes, 0, (int)ssidLen);
+                    snap.ConnectedSsid = Encoding.UTF8.GetString(bytes, 0, (int)ssidLen).Trim('\0');
+                  }
+                  if (connSz >= 584u) {
+                    snap.Signal = (uint)Marshal.ReadInt32(pConn, 580);
+                  }
+                }
+              } finally { WlanFreeMemory(pConn); }
+            }
+          }
+          list.Add(snap);
+        }
+      } finally {
+        if (pList != IntPtr.Zero) WlanFreeMemory(pList);
+      }
+      return list;
+    }
+
+    private static IfaceSnapshot PickPrimaryInterface(List<IfaceSnapshot> ifaces) {
+      if (ifaces == null || ifaces.Count == 0) return null;
+      foreach (var f in ifaces) { if (f.Connected) return f; }
+      foreach (var f in ifaces) { if (!f.RadioHwOff && !f.RadioSwOff) return f; }
+      return ifaces[0];
+    }
+
+    private static HashSet<string> ReadSavedProfiles(IntPtr hClient, Guid ifGuid, out Dictionary<string, string> ssidToProfile) {
+      var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+      ssidToProfile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+      IntPtr pList = IntPtr.Zero;
+      try {
+        if (WlanGetProfileList(hClient, ref ifGuid, IntPtr.Zero, out pList) == ERROR_SUCCESS && pList != IntPtr.Zero) {
+          int count = Marshal.ReadInt32(pList, 0);
+          int sz = Marshal.SizeOf(typeof(WLAN_PROFILE_INFO));
+          for (int i = 0; i < count; i++) {
+            IntPtr pItem = new IntPtr(pList.ToInt64() + 8L + (long)i * sz);
+            var pi = (WLAN_PROFILE_INFO)Marshal.PtrToStructure(pItem, typeof(WLAN_PROFILE_INFO));
+            if (!string.IsNullOrEmpty(pi.strProfileName)) {
+              string pName = pi.strProfileName.Trim();
+              set.Add(pName);
+              if (!ssidToProfile.ContainsKey(pName)) ssidToProfile[pName] = pName;
+            }
+          }
+        }
+      } finally {
+        if (pList != IntPtr.Zero) WlanFreeMemory(pList);
+      }
+      return set;
+    }
+
+    public static Dictionary<string, object> GetQuickWifiState() {
+      var res = new Dictionary<string, object>();
+      res["hasAdapter"] = false;
+      res["on"] = false;
+      res["hardwareOff"] = false;
+      res["connected"] = false;
+      res["ssid"] = "";
+      res["signal"] = 0;
+      res["bars"] = 0;
+      res["adapterName"] = "";
+      res["adapterCount"] = 0;
+      IntPtr hClient = IntPtr.Zero;
+      try {
+        uint ver;
+        uint openRc = WlanOpenHandle(2u, IntPtr.Zero, out ver, out hClient);
+        if (openRc != ERROR_SUCCESS || hClient == IntPtr.Zero) {
+          res["serviceInactive"] = (openRc == ERROR_SERVICE_NOT_ACTIVE);
+          return res;
+        }
+        uint enumErr;
+        var ifaces = EnumerateInterfaces(hClient, out enumErr);
+        res["adapterCount"] = ifaces.Count;
+        var primary = PickPrimaryInterface(ifaces);
+        if (primary == null) return res;
+        res["hasAdapter"] = true;
+        res["adapterName"] = primary.Description;
+        res["hardwareOff"] = primary.RadioHwOff;
+        res["on"] = (!primary.RadioHwOff && !primary.RadioSwOff);
+        res["connected"] = primary.Connected;
+        res["ssid"] = primary.ConnectedSsid ?? "";
+        res["signal"] = (int)primary.Signal;
+        if (primary.Connected && primary.Signal > 0) {
+          res["bars"] = Math.Max(1, Math.Min(4, (int)Math.Ceiling(primary.Signal / 25.0)));
+        }
+      } catch {}
+      finally {
+        if (hClient != IntPtr.Zero) { try { WlanCloseHandle(hClient, IntPtr.Zero); } catch {} }
+      }
+      return res;
+    }
+
+    public static Dictionary<string, object> ScanWifi(bool activeScan) {
+      var outDict = new Dictionary<string, object>();
+      outDict["ok"] = false;
+      outDict["on"] = false;
+      outDict["hasAdapter"] = false;
+      outDict["hardwareOff"] = false;
+      outDict["locationPermissionDenied"] = false;
+      outDict["serviceInactive"] = false;
+      outDict["connectedSsid"] = "";
+      outDict["adapterName"] = "";
+      outDict["scanStatus"] = "idle";
+      outDict["why"] = "";
+      outDict["networks"] = new List<Dictionary<string, object>>();
+
+      lock (_scanGate) {
+        IntPtr hClient = IntPtr.Zero;
+        try {
+          uint ver;
+          uint openRc = WlanOpenHandle(2u, IntPtr.Zero, out ver, out hClient);
+          if (openRc != ERROR_SUCCESS || hClient == IntPtr.Zero) {
+            outDict["serviceInactive"] = (openRc == ERROR_SERVICE_NOT_ACTIVE);
+            outDict["scanStatus"] = (openRc == ERROR_SERVICE_NOT_ACTIVE) ? "service_inactive" : "open_failed";
+            outDict["why"] = (openRc == ERROR_SERVICE_NOT_ACTIVE)
+              ? "Windows WLAN AutoConfig service (WlanSvc) is not running."
+              : "Unable to open Windows Wi-Fi handle (error " + openRc + ").";
+            return outDict;
+          }
+
+          uint enumErr;
+          var ifaces = EnumerateInterfaces(hClient, out enumErr);
+          if (ifaces.Count == 0) {
+            outDict["ok"] = true;
+            outDict["hasAdapter"] = false;
+            outDict["scanStatus"] = "no_adapter";
+            outDict["why"] = "No Wi-Fi adapter detected.";
+            return outDict;
+          }
+
+          var primary = PickPrimaryInterface(ifaces);
+          outDict["hasAdapter"] = true;
+          outDict["adapterName"] = primary.Description;
+          outDict["connectedSsid"] = primary.ConnectedSsid ?? "";
+
+          var adapterList = new List<Dictionary<string, object>>();
+          foreach (var f in ifaces) {
+            adapterList.Add(new Dictionary<string, object> {
+              { "name", f.Description },
+              { "connected", f.Connected },
+              { "ssid", f.ConnectedSsid ?? "" },
+              { "radioOff", f.RadioHwOff || f.RadioSwOff },
+              { "hardwareOff", f.RadioHwOff }
+            });
+          }
+          outDict["adapters"] = adapterList;
+
+          if (primary.RadioHwOff) {
+            outDict["ok"] = true;
+            outDict["on"] = false;
+            outDict["hardwareOff"] = true;
+            outDict["scanStatus"] = "hardware_off";
+            outDict["why"] = "Wi-Fi hardware switch is turned off.";
+            return outDict;
+          }
+          if (primary.RadioSwOff) {
+            outDict["ok"] = true;
+            outDict["on"] = false;
+            outDict["scanStatus"] = "radio_off";
+            outDict["why"] = "Wi-Fi is turned off.";
+            return outDict;
+          }
+
+          outDict["on"] = true;
+          Guid targetGuid = primary.Guid;
+
+          if (activeScan) {
+            var scanDone = new ManualResetEventSlim(false);
+            object cbLock = new object();
+            bool cbDisposed = false;
+            bool scanFailed = false;
+            uint prevSource = 0u;
+            WlanNotificationCallback cb = (ref WLAN_NOTIFICATION_DATA data, IntPtr ctx) => {
+              if (data.NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM) return;
+              if (data.InterfaceGuid != targetGuid) return;
+              uint code = data.NotificationCode;
+              if (code == 7u || code == 8u || code == 26u) {
+                lock (cbLock) {
+                  if (!cbDisposed) {
+                    if (code == 8u) scanFailed = true;
+                    try { scanDone.Set(); } catch {}
+                  }
+                }
+              }
+            };
+            try {
+              WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_ACM, false, cb, IntPtr.Zero, IntPtr.Zero, out prevSource);
+              uint scanRc = WlanScan(hClient, ref targetGuid, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+              if (scanRc == ERROR_ACCESS_DENIED) {
+                outDict["locationPermissionDenied"] = true;
+                outDict["errorCode"] = 5;
+                outDict["scanStatus"] = "access_denied";
+                outDict["why"] = "Windows Location Services access is required to scan nearby Wi-Fi networks.";
+                return outDict;
+              }
+              if (scanRc == ERROR_SUCCESS) {
+                bool signaled = scanDone.Wait(4200);
+                outDict["scanStatus"] = scanFailed ? "scan_failed" : (signaled ? "completed" : "timeout_cached");
+              } else {
+                outDict["scanStatus"] = "scan_err_" + scanRc;
+              }
+            } finally {
+              lock (cbLock) { cbDisposed = true; }
+              try {
+                uint p2;
+                WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_NONE, false, null, IntPtr.Zero, IntPtr.Zero, out p2);
+              } catch {}
+              GC.KeepAlive(cb);
+              try { scanDone.Dispose(); } catch {}
+            }
+          }
+
+          Dictionary<string, string> profileMap;
+          HashSet<string> savedSet = ReadSavedProfiles(hClient, targetGuid, out profileMap);
+
+          IntPtr pNetList = IntPtr.Zero;
+          uint listRc = WlanGetAvailableNetworkList(hClient, ref targetGuid, 3u, IntPtr.Zero, out pNetList);
+          if (listRc == ERROR_ACCESS_DENIED) {
+            outDict["locationPermissionDenied"] = true;
+            outDict["errorCode"] = 5;
+            outDict["scanStatus"] = "access_denied";
+            outDict["why"] = "Windows Location Services permission is disabled for Wi-Fi network scanning.";
+            return outDict;
+          }
+
+          var bySsid = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+          if (listRc == ERROR_SUCCESS && pNetList != IntPtr.Zero) {
+            try {
+              int netCount = Marshal.ReadInt32(pNetList, 0);
+              int netSz = Marshal.SizeOf(typeof(WLAN_AVAILABLE_NETWORK));
+              for (int i = 0; i < netCount; i++) {
+                IntPtr pNet = new IntPtr(pNetList.ToInt64() + 8L + (long)i * netSz);
+                var net = (WLAN_AVAILABLE_NETWORK)Marshal.PtrToStructure(pNet, typeof(WLAN_AVAILABLE_NETWORK));
+                string ssid = DecodeSsid(net.dot11Ssid);
+                if (string.IsNullOrEmpty(ssid)) continue;
+
+                bool isConnected = ((net.dwFlags & 1u) != 0) || (!string.IsNullOrEmpty(primary.ConnectedSsid) && string.Equals(ssid, primary.ConnectedSsid, StringComparison.OrdinalIgnoreCase));
+                string profName = (net.strProfileName ?? "").Trim();
+                bool hasProf = ((net.dwFlags & 2u) != 0) || !string.IsNullOrEmpty(profName) || savedSet.Contains(ssid);
+                uint auth = net.dot11DefaultAuthAlgorithm;
+                uint cipher = net.dot11DefaultCipherAlgorithm;
+                bool secured = net.bSecurityEnabled && auth != 1u && auth != 10u;
+                bool enterprise = (auth == 3u || auth == 6u || auth == 8u);
+                int sig = (int)Math.Min(100u, net.wlanSignalQuality);
+                int bars = Math.Max(1, Math.Min(4, (int)Math.Ceiling(Math.Max(1, sig) / 25.0)));
+
+                Dictionary<string, object> existing;
+                if (bySsid.TryGetValue(ssid, out existing)) {
+                  bool prevConn = (bool)existing["connected"];
+                  int prevSig = (int)existing["signal"];
+                  if (prevConn && !isConnected) continue;
+                  if (prevConn == isConnected && sig <= prevSig) continue;
+                }
+
+                bySsid[ssid] = new Dictionary<string, object> {
+                  { "ssid", ssid },
+                  { "profileName", !string.IsNullOrEmpty(profName) ? profName : (savedSet.Contains(ssid) ? ssid : "") },
+                  { "signal", sig },
+                  { "bars", bars },
+                  { "secured", secured },
+                  { "auth", AuthLabel(auth) },
+                  { "cipher", CipherLabel(cipher) },
+                  { "enterprise", enterprise },
+                  { "saved", hasProf },
+                  { "connected", isConnected },
+                  { "connectable", net.bNetworkConnectable },
+                  { "notConnectableReason", net.bNetworkConnectable ? "" : ReasonText(net.wlanNotConnectableReason) },
+                  { "bssids", (int)net.uNumberOfBssids }
+                };
+              }
+            } finally {
+              WlanFreeMemory(pNetList);
+            }
+          }
+
+          var sorted = new List<Dictionary<string, object>>(bySsid.Values);
+          sorted.Sort((a, b) => {
+            int ac = (bool)a["connected"] ? 0 : ((bool)a["saved"] ? 1 : 2);
+            int bc = (bool)b["connected"] ? 0 : ((bool)b["saved"] ? 1 : 2);
+            if (ac != bc) return ac.CompareTo(bc);
+            int sigCmp = ((int)b["signal"]).CompareTo((int)a["signal"]);
+            if (sigCmp != 0) return sigCmp;
+            return string.Compare((string)a["ssid"], (string)b["ssid"], StringComparison.OrdinalIgnoreCase);
+          });
+          if (sorted.Count > 24) sorted.RemoveRange(24, sorted.Count - 24);
+          outDict["ok"] = true;
+          outDict["networks"] = sorted;
+          return outDict;
+        } catch (Exception ex) {
+          outDict["scanStatus"] = "exception";
+          outDict["why"] = ex.Message;
+          return outDict;
+        } finally {
+          if (hClient != IntPtr.Zero) { try { WlanCloseHandle(hClient, IntPtr.Zero); } catch {} }
+        }
+      }
+    }
+
+    public static Dictionary<string, object> ConnectWifi(string ssid, string password, string auth, string cipher, bool autoConnect) {
+      var res = new Dictionary<string, object>();
+      res["ok"] = false;
+      res["ssid"] = ssid ?? "";
+      res["needsCredentials"] = false;
+      res["enterprise"] = false;
+      res["why"] = "";
+
+      if (string.IsNullOrEmpty(ssid)) {
+        res["why"] = "Network name (SSID) is required.";
+        return res;
+      }
+
+      IntPtr hClient = IntPtr.Zero;
+      try {
+        uint ver;
+        uint openRc = WlanOpenHandle(2u, IntPtr.Zero, out ver, out hClient);
+        if (openRc != ERROR_SUCCESS || hClient == IntPtr.Zero) {
+          res["why"] = "Windows WLAN service is unavailable.";
+          return res;
+        }
+        uint enumErr;
+        var ifaces = EnumerateInterfaces(hClient, out enumErr);
+        var primary = PickPrimaryInterface(ifaces);
+        if (primary == null) {
+          res["why"] = "No Wi-Fi adapter detected.";
+          return res;
+        }
+        if (primary.RadioHwOff || primary.RadioSwOff) {
+          res["why"] = primary.RadioHwOff ? "Wi-Fi hardware switch is off." : "Wi-Fi is turned off.";
+          return res;
+        }
+
+        Guid targetGuid = primary.Guid;
+        Dictionary<string, string> profMap;
+        HashSet<string> savedSet = ReadSavedProfiles(hClient, targetGuid, out profMap);
+        bool hasPassword = !string.IsNullOrEmpty(password);
+        bool hasProfile = savedSet.Contains(ssid);
+        string authStr = auth ?? "";
+        string cipherStr = cipher ?? "";
+        bool isEnterprise = authStr.IndexOf("Enterprise", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            authStr.IndexOf("802.1X", StringComparison.OrdinalIgnoreCase) >= 0;
+
+        if (isEnterprise && !hasProfile) {
+          res["enterprise"] = true;
+          res["why"] = "Enterprise 802.1X networks require signing in through Windows Wi-Fi settings.";
+          return res;
+        }
+
+        bool isOpen = authStr.Equals("Open", StringComparison.OrdinalIgnoreCase) ||
+                      authStr.Equals("Enhanced Open", StringComparison.OrdinalIgnoreCase);
+
+        if (!hasProfile && !hasPassword && !isOpen) {
+          res["needsCredentials"] = true;
+          res["why"] = "This network requires a security key.";
+          return res;
+        }
+
+        if (hasPassword && !isOpen && password.Length < 8 &&
+            authStr.IndexOf("WEP", StringComparison.OrdinalIgnoreCase) < 0) {
+          res["needsCredentials"] = true;
+          res["why"] = "Wi-Fi security key must be at least 8 characters.";
+          return res;
+        }
+
+        bool addedTemporaryOrNew = false;
+        string targetProfile = ssid;
+        if (hasPassword || (!hasProfile && isOpen)) {
+          string escSsid = SecurityElement.Escape(ssid);
+          string modeStr = autoConnect ? "auto" : "manual";
+          string xml;
+          if (isOpen) {
+            string authTag = authStr.IndexOf("Enhanced", StringComparison.OrdinalIgnoreCase) >= 0 ? "OWE" : "open";
+            string encTag = authTag == "OWE" ? "AES" : "none";
+            xml = "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">" +
+                  "<name>" + escSsid + "</name><SSIDConfig><SSID><name>" + escSsid + "</name></SSID></SSIDConfig>" +
+                  "<connectionType>ESS</connectionType><connectionMode>" + modeStr + "</connectionMode>" +
+                  "<MSM><security><authEncryption><authentication>" + authTag + "</authentication><encryption>" + encTag + "</encryption><useOneX>false</useOneX></authEncryption></security></MSM>" +
+                  "</WLANProfile>";
+          } else {
+            string escKey = SecurityElement.Escape(password);
+            string xmlAuth = "WPA2PSK";
+            if (authStr.IndexOf("WPA3", StringComparison.OrdinalIgnoreCase) >= 0) xmlAuth = "WPA3SAE";
+            else if (authStr.IndexOf("WPA-Personal", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                     authStr.IndexOf("WPA2", StringComparison.OrdinalIgnoreCase) < 0) xmlAuth = "WPAPSK";
+            string xmlEnc = (cipherStr.IndexOf("TKIP", StringComparison.OrdinalIgnoreCase) >= 0 && xmlAuth != "WPA3SAE") ? "TKIP" : "AES";
+            xml = "<?xml version=\"1.0\"?><WLANProfile xmlns=\"http://www.microsoft.com/networking/WLAN/profile/v1\">" +
+                  "<name>" + escSsid + "</name><SSIDConfig><SSID><name>" + escSsid + "</name></SSID></SSIDConfig>" +
+                  "<connectionType>ESS</connectionType><connectionMode>" + modeStr + "</connectionMode>" +
+                  "<MSM><security><authEncryption><authentication>" + xmlAuth + "</authentication><encryption>" + xmlEnc + "</encryption><useOneX>false</useOneX></authEncryption>" +
+                  "<sharedKey><keyType>passPhrase</keyType><protected>false</protected><keyMaterial>" + escKey + "</keyMaterial></sharedKey>" +
+                  "</security></MSM></WLANProfile>";
+          }
+          uint setReason = 0u;
+          uint setRc = WlanSetProfile(hClient, ref targetGuid, 0u, xml, null, true, IntPtr.Zero, out setReason);
+          if (setRc != ERROR_SUCCESS) {
+            res["needsCredentials"] = !isOpen;
+            res["why"] = setReason != 0 ? ReasonText(setReason) : ("Unable to save Wi-Fi profile (error " + setRc + ").");
+            return res;
+          }
+          addedTemporaryOrNew = !hasProfile;
+        }
+
+        var connDone = new ManualResetEventSlim(false);
+        object cbLock = new object();
+        bool cbDisposed = false;
+        bool connSucceeded = false;
+        uint connReasonCode = 0u;
+        uint prevSource = 0u;
+        WlanNotificationCallback cb = (ref WLAN_NOTIFICATION_DATA data, IntPtr ctx) => {
+          if (data.NotificationSource != WLAN_NOTIFICATION_SOURCE_ACM) return;
+          if (data.InterfaceGuid != targetGuid) return;
+          uint code = data.NotificationCode;
+          if (code == 10u || code == 11u) {
+            uint rCode = 0u;
+            if (data.pData != IntPtr.Zero && data.dwDataSize >= 560u) {
+              try { rCode = (uint)Marshal.ReadInt32(data.pData, 556); } catch {}
+            }
+            lock (cbLock) {
+              if (!cbDisposed) {
+                connReasonCode = rCode;
+                connSucceeded = (code == 10u && rCode == 0u);
+                try { connDone.Set(); } catch {}
+              }
+            }
+          }
+        };
+
+        try {
+          WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_ACM, false, cb, IntPtr.Zero, IntPtr.Zero, out prevSource);
+          var cp = new WLAN_CONNECTION_PARAMETERS();
+          cp.wlanConnectionMode = 0u;
+          cp.strProfile = targetProfile;
+          cp.pDot11Ssid = IntPtr.Zero;
+          cp.pDesiredBssidList = IntPtr.Zero;
+          cp.dot11BssType = 1;
+          cp.dwFlags = 0u;
+          uint connRc = WlanConnect(hClient, ref targetGuid, ref cp, IntPtr.Zero);
+          if (connRc != ERROR_SUCCESS) {
+            if (addedTemporaryOrNew) { try { WlanDeleteProfile(hClient, ref targetGuid, ssid, IntPtr.Zero); } catch {} }
+            res["needsCredentials"] = (!isOpen && !hasProfile);
+            res["why"] = "Connection request rejected (error " + connRc + ").";
+            return res;
+          }
+
+          bool signaled = connDone.Wait(7200);
+          if (connSucceeded) {
+            res["ok"] = true;
+            return res;
+          }
+
+          uint e2;
+          var postIf = PickPrimaryInterface(EnumerateInterfaces(hClient, out e2));
+          if (postIf != null && postIf.Connected && string.Equals(postIf.ConnectedSsid, ssid, StringComparison.OrdinalIgnoreCase)) {
+            res["ok"] = true;
+            return res;
+          }
+
+          if (addedTemporaryOrNew) {
+            try { WlanDeleteProfile(hClient, ref targetGuid, ssid, IntPtr.Zero); } catch {}
+          }
+          res["needsCredentials"] = (!isOpen && hasPassword);
+          res["why"] = !signaled
+            ? "Connection attempt timed out. Verify signal and security key."
+            : (connReasonCode != 0 ? ReasonText(connReasonCode) : "Could not connect to Wi-Fi network.");
+          return res;
+        } finally {
+          lock (cbLock) { cbDisposed = true; }
+          try {
+            uint p2;
+            WlanRegisterNotification(hClient, WLAN_NOTIFICATION_SOURCE_NONE, false, null, IntPtr.Zero, IntPtr.Zero, out p2);
+          } catch {}
+          GC.KeepAlive(cb);
+          try { connDone.Dispose(); } catch {}
+        }
+      } catch (Exception ex) {
+        res["why"] = ex.Message;
+        return res;
+      } finally {
+        if (hClient != IntPtr.Zero) { try { WlanCloseHandle(hClient, IntPtr.Zero); } catch {} }
+      }
+    }
+
+    public static Dictionary<string, object> DisconnectWifi() {
+      var res = new Dictionary<string, object> { { "ok", false }, { "disconnected", false }, { "why", "" } };
+      IntPtr hClient = IntPtr.Zero;
+      try {
+        uint ver;
+        if (WlanOpenHandle(2u, IntPtr.Zero, out ver, out hClient) != ERROR_SUCCESS || hClient == IntPtr.Zero) {
+          res["why"] = "Windows WLAN service is unavailable.";
+          return res;
+        }
+        uint enumErr;
+        var ifaces = EnumerateInterfaces(hClient, out enumErr);
+        bool anyDisconnected = false;
+        foreach (var f in ifaces) {
+          Guid g = f.Guid;
+          if (f.Connected) {
+            if (WlanDisconnect(hClient, ref g, IntPtr.Zero) == ERROR_SUCCESS) anyDisconnected = true;
+          }
+        }
+        if (anyDisconnected) Thread.Sleep(160);
+        res["ok"] = true;
+        res["disconnected"] = anyDisconnected;
+        return res;
+      } catch (Exception ex) {
+        res["why"] = ex.Message;
+        return res;
+      } finally {
+        if (hClient != IntPtr.Zero) { try { WlanCloseHandle(hClient, IntPtr.Zero); } catch {} }
+      }
+    }
+
+    public static Dictionary<string, object> ForgetWifi(string ssid) {
+      var res = new Dictionary<string, object> { { "ok", false }, { "ssid", ssid ?? "" }, { "why", "" } };
+      if (string.IsNullOrEmpty(ssid)) {
+        res["why"] = "Network name is required.";
+        return res;
+      }
+      IntPtr hClient = IntPtr.Zero;
+      try {
+        uint ver;
+        if (WlanOpenHandle(2u, IntPtr.Zero, out ver, out hClient) != ERROR_SUCCESS || hClient == IntPtr.Zero) {
+          res["why"] = "Windows WLAN service is unavailable.";
+          return res;
+        }
+        uint enumErr;
+        var ifaces = EnumerateInterfaces(hClient, out enumErr);
+        bool deleted = false;
+        foreach (var f in ifaces) {
+          Guid g = f.Guid;
+          Dictionary<string, string> pMap;
+          HashSet<string> pSet = ReadSavedProfiles(hClient, g, out pMap);
+          if (pSet.Contains(ssid) && WlanDeleteProfile(hClient, ref g, ssid, IntPtr.Zero) == ERROR_SUCCESS) {
+            deleted = true;
+          }
+        }
+        res["ok"] = deleted;
+        if (!deleted) res["why"] = "Saved profile not found.";
+        return res;
+      } catch (Exception ex) {
+        res["why"] = ex.Message;
+        return res;
+      } finally {
+        if (hClient != IntPtr.Zero) { try { WlanCloseHandle(hClient, IntPtr.Zero); } catch {} }
+      }
+    }
+
+    private static void EnqueueReplyAndEvent(string reqId, string eventKey, Dictionary<string, object> payload, bool ok, string reason) {
+      try {
+        var js = new JavaScriptSerializer();
+        js.MaxJsonLength = 4194304;
+        if (!string.IsNullOrEmpty(eventKey) && payload != null) {
+          var evWrap = new Dictionary<string, object>();
+          evWrap[eventKey] = payload;
+          TwoCode.Front.EnqueueAsyncJson(js.Serialize(evWrap));
+        }
+        if (!string.IsNullOrEmpty(reqId)) {
+          var rep = new Dictionary<string, object>();
+          rep["reqId"] = reqId;
+          rep["ok"] = ok;
+          rep["reason"] = reason ?? "";
+          rep["data"] = payload;
+          var repWrap = new Dictionary<string, object>();
+          repWrap["reply"] = rep;
+          TwoCode.Front.EnqueueAsyncJson(js.Serialize(repWrap));
+        }
+      } catch {}
+    }
+
+    public static void ScanWifiAsyncToQueue(string reqId, bool activeScan) {
+      Task.Run(() => {
+        Dictionary<string, object> wl;
+        try {
+          wl = ScanWifi(activeScan);
+        } catch (Exception ex) {
+          wl = new Dictionary<string, object> {
+            { "ok", false }, { "on", false }, { "hasAdapter", true },
+            { "networks", new List<Dictionary<string, object>>() }, { "why", ex.Message }
+          };
+        }
+        bool ok = wl.ContainsKey("ok") && (bool)wl["ok"];
+        string why = wl.ContainsKey("why") ? (string)wl["why"] : "";
+        EnqueueReplyAndEvent(reqId, "wifi_list", wl, ok, why);
+      });
+    }
+
+    public static void ConnectWifiAsyncToQueue(string reqId, string ssid, string password, string auth, string cipher, bool autoConnect) {
+      Task.Run(() => {
+        Dictionary<string, object> wc;
+        try {
+          wc = ConnectWifi(ssid, password, auth, cipher, autoConnect);
+        } catch (Exception ex) {
+          wc = new Dictionary<string, object> {
+            { "ok", false }, { "ssid", ssid ?? "" }, { "why", ex.Message }
+          };
+        }
+        bool ok = wc.ContainsKey("ok") && (bool)wc["ok"];
+        string why = wc.ContainsKey("why") ? (string)wc["why"] : "";
+        EnqueueReplyAndEvent(reqId, "wifi_connect", wc, ok, why);
+      });
+    }
+
+    public static void DisconnectWifiAsyncToQueue(string reqId) {
+      Task.Run(() => {
+        Dictionary<string, object> wd;
+        try {
+          wd = DisconnectWifi();
+        } catch (Exception ex) {
+          wd = new Dictionary<string, object> { { "ok", false }, { "disconnected", false }, { "why", ex.Message } };
+        }
+        bool ok = wd.ContainsKey("ok") && (bool)wd["ok"];
+        string why = wd.ContainsKey("why") ? (string)wd["why"] : "";
+        EnqueueReplyAndEvent(reqId, "wifi_connect", wd, ok, why);
+      });
+    }
+
+    public static void ForgetWifiAsyncToQueue(string reqId, string ssid) {
+      Task.Run(() => {
+        Dictionary<string, object> wf;
+        try {
+          wf = ForgetWifi(ssid);
+        } catch (Exception ex) {
+          wf = new Dictionary<string, object> { { "ok", false }, { "ssid", ssid ?? "" }, { "why", ex.Message } };
+        }
+        bool ok = wf.ContainsKey("ok") && (bool)wf["ok"];
+        string why = wf.ContainsKey("why") ? (string)wf["why"] : "";
+        EnqueueReplyAndEvent(reqId, "wifi_forget", wf, ok, why);
+      });
+    }
+  }
+}
 '@
 }
 catch {
@@ -5461,129 +6542,179 @@ function Radio($kind) {
   $all = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
   $all | Where-Object { [string]$_.Kind -eq $kind } | Select-Object -First 1
 }
-try {
-  Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-namespace TwoCodeBt {
-  [StructLayout(LayoutKind.Sequential)]
-  public struct BLUETOOTH_FIND_RADIO_PARAMS { public uint dwSize; }
-  public static class BtApi {
-    [DllImport("Bthprops.cpl", SetLastError = true)]
-    public static extern IntPtr BluetoothFindFirstRadio(ref BLUETOOTH_FIND_RADIO_PARAMS pbtfrp, out IntPtr phRadio);
-    [DllImport("Bthprops.cpl", SetLastError = true)]
-    public static extern bool BluetoothFindRadioClose(IntPtr hFind);
-    [DllImport("kernel32.dll", SetLastError = true)]
-    public static extern bool CloseHandle(IntPtr hObject);
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    public struct BLUETOOTH_DEVICE_INFO {
-      public uint dwSize;
-      public ulong Address;
-      public uint ulClassofDevice;
-      [MarshalAs(UnmanagedType.Bool)] public bool fConnected;
-      [MarshalAs(UnmanagedType.Bool)] public bool fRemembered;
-      [MarshalAs(UnmanagedType.Bool)] public bool fAuthenticated;
-      public ushort stLastSeen0, stLastSeen1, stLastSeen2, stLastSeen3, stLastSeen4, stLastSeen5, stLastSeen6, stLastSeen7;
-      public ushort stLastUsed0, stLastUsed1, stLastUsed2, stLastUsed3, stLastUsed4, stLastUsed5, stLastUsed6, stLastUsed7;
-      [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 248)] public string szName;
-    }
-    [DllImport("Bthprops.cpl", SetLastError = true, CharSet = CharSet.Unicode)]
-    public static extern uint BluetoothSetServiceState(IntPtr hRadio, ref BLUETOOTH_DEVICE_INFO pbtdi, ref Guid pGuidService, uint dwServiceFlags);
+# MTA background RunspacePool for non-blocking WinRT Bluetooth / Radio operations
+$script:asyncPool = [runspacefactory]::CreateRunspacePool(1, 3)
+$script:asyncPool.ApartmentState = [System.Threading.ApartmentState]::MTA
+$script:asyncPool.Open()
 
-    public static bool ToggleAudioServices(ulong btAddr, bool connect) {
-      if (btAddr == 0) return false;
-      var frp = new BLUETOOTH_FIND_RADIO_PARAMS { dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_FIND_RADIO_PARAMS)) };
-      IntPtr hRadio = IntPtr.Zero;
-      IntPtr hFind = BluetoothFindFirstRadio(ref frp, out hRadio);
-      if (hFind == IntPtr.Zero) return false;
-      bool anyOk = false;
+function Invoke-AsyncPsTask([string]$reqId, [scriptblock]$work, [string]$eventKey = '', $fallbackData = $null, [hashtable]$taskArgs = $null) {
+  $ps = [powershell]::Create()
+  $ps.RunspacePool = $script:asyncPool
+  $workText = $work.ToString()
+  $wrapperScript = {
+    param($innerReqId, $innerText, $innerEventKey, $innerFallback, $innerArgs)
+    if (-not $global:_btWorkerWinRtInit) {
+      $global:_btWorkerWinRtInit = $true
       try {
-        var info = new BLUETOOTH_DEVICE_INFO();
-        info.dwSize = (uint)Marshal.SizeOf(typeof(BLUETOOTH_DEVICE_INFO));
-        info.Address = btAddr;
-        Guid[] svcGuids = new Guid[] {
-          new Guid("0000110b-0000-1000-8000-00805f9b34fb"), // AudioSink A2DP
-          new Guid("0000111e-0000-1000-8000-00805f9b34fb"), // Handsfree HFP
-          new Guid("00001108-0000-1000-8000-00805f9b34fb")  // Headset HSP
-        };
-        uint flag = connect ? 1u : 0u;
-        foreach (var g in svcGuids) {
-          Guid svc = g;
-          uint rc = BluetoothSetServiceState(hRadio, ref info, ref svc, flag);
-          if (rc == 0) anyOk = true;
-        }
-      } finally {
-        BluetoothFindRadioClose(hFind);
-        if (hRadio != IntPtr.Zero) CloseHandle(hRadio);
+        [void][Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]
+        [void][Windows.Devices.Radios.Radio, Windows.System.Devices, ContentType = WindowsRuntime]
+        [void][Windows.Devices.Bluetooth.BluetoothDevice, Windows.Devices.Bluetooth, ContentType = WindowsRuntime]
+        [void][Windows.Devices.Bluetooth.BluetoothLEDevice, Windows.Devices.Bluetooth, ContentType = WindowsRuntime]
+        [void][Windows.Devices.Enumeration.DeviceInformation, Windows.Devices.Enumeration, ContentType = WindowsRuntime]
+      } catch {}
+      $global:_asTaskM = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+      $global:_asTaskAct = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]
+      $global:_awaitCache = @{}
+      function global:WorkerAwait($op, [Type]$type, [int]$timeoutMs = 1800) {
+        $m = $global:_awaitCache[$type.FullName]
+        if (-not $m) { $m = $global:_asTaskM.MakeGenericMethod(@($type)); $global:_awaitCache[$type.FullName] = $m }
+        $t = $m.Invoke($null, @($op))
+        if ($t.Wait($timeoutMs)) { return $t.Result }
+        throw [System.TimeoutException]::new("winrt_timeout")
       }
-      return anyOk;
+      function global:WorkerAwaitAction($act, [int]$timeoutMs = 2000) {
+        $t = $global:_asTaskAct.Invoke($null, @($act))
+        if (-not $t.Wait($timeoutMs)) { throw [System.TimeoutException]::new("winrt_action_timeout") }
+      }
+      function global:BuildNetStateInWorker {
+        $wifiQuick = [TwoCodeWifi.WlanApi]::GetQuickWifiState()
+        $o = @{ wifi = $wifiQuick; bt = $null; wired = $false; airplaneOn = $false; internetLevel = 'None' }
+        try {
+          $airReg = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\RadioManagement\SystemRadioState' -ErrorAction SilentlyContinue
+          if ($null -ne $airReg.'(default)') { $o.airplaneOn = ([int]$airReg.'(default)' -eq 1) }
+        } catch {}
+        try {
+          $allRadios = WorkerAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]) 1400
+          $b = $allRadios | Where-Object { [string]$_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+          if ($b) { $o.bt = @{ hasAdapter = $true; on = ([string]$b.State -eq 'On'); devices = @() } }
+          else { $o.bt = @{ hasAdapter = $false; on = $false; devices = @() } }
+          $p = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+          if ($p) {
+            try { $o.internetLevel = [string]$p.GetNetworkConnectivityLevel() } catch {}
+            if ($p.IsWlanConnectionProfile) { $o.wifi['hasAdapter'] = $true; $o.wifi['on'] = $true }
+            else { $o.wired = $true }
+          }
+          if ($o.bt -and $o.bt.on) {
+            $names = New-Object System.Collections.Generic.List[string]
+            $seenK = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+            foreach ($cls in @([Windows.Devices.Bluetooth.BluetoothDevice], [Windows.Devices.Bluetooth.BluetoothLEDevice])) {
+              try {
+                $sel = $cls::GetDeviceSelectorFromConnectionStatus([Windows.Devices.Bluetooth.BluetoothConnectionStatus]::Connected)
+                $list = WorkerAwait ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($sel, @('System.Devices.Aep.DeviceAddress'))) ([Windows.Devices.Enumeration.DeviceInformationCollection]) 900
+                foreach ($d in $list) {
+                  $addr = ''
+                  try { if ($d.Properties.ContainsKey('System.Devices.Aep.DeviceAddress')) { $addr = ([string]$d.Properties['System.Devices.Aep.DeviceAddress'] -replace '[:\-]', '').ToUpperInvariant() } } catch {}
+                  $k = if ($addr) { $addr } else { [string]$d.Id }
+                  if ($d.Name -and $seenK.Add($k)) { $names.Add([string]$d.Name) }
+                }
+              } catch {}
+            }
+            $o.bt.devices = @($names | Select-Object -First 6)
+          }
+        } catch {}
+        return $o
+      }
+    }
+    try {
+      # Compile script text inside this worker runspace so global helpers resolve without cross-runspace closures
+      $taskSb = [scriptblock]::Create($innerText)
+      $outRes = & $taskSb $innerArgs
+      $ok = $true
+      $why = ''
+      $data = $outRes
+      if ($outRes -is [System.Collections.IDictionary]) {
+        if ($outRes.Contains('ok')) { $ok = [bool]$outRes['ok'] }
+        if ($outRes.Contains('why') -and $null -ne $outRes['why']) { $why = [string]$outRes['why'] }
+      }
+      if ($innerEventKey) {
+        [TwoCode.Front]::EnqueueAsyncJson((@{ $innerEventKey = $data } | ConvertTo-Json -Compress -Depth 8))
+      }
+      if (-not [string]::IsNullOrWhiteSpace($innerReqId)) {
+        $repObj = @{ reply = @{ reqId = $innerReqId; ok = $ok; reason = $why; data = $data } }
+        [TwoCode.Front]::EnqueueAsyncJson(($repObj | ConvertTo-Json -Compress -Depth 8))
+      }
+    } catch {
+      $errMsg = $_.Exception.Message
+      if ($innerEventKey -and $null -ne $innerFallback) {
+        try {
+          [TwoCode.Front]::EnqueueAsyncJson((@{ $innerEventKey = $innerFallback } | ConvertTo-Json -Compress -Depth 8))
+        } catch {}
+      }
+      if (-not [string]::IsNullOrWhiteSpace($innerReqId)) {
+        try {
+          $repErr = @{ reply = @{ reqId = $innerReqId; ok = $false; reason = $errMsg; data = $innerFallback } }
+          [TwoCode.Front]::EnqueueAsyncJson(($repErr | ConvertTo-Json -Compress -Depth 8))
+        } catch {}
+      }
     }
   }
+  [void]$ps.AddScript($wrapperScript).AddArgument($reqId).AddArgument($workText).AddArgument($eventKey).AddArgument($fallbackData).AddArgument($taskArgs)
+  $iar = $ps.BeginInvoke()
+  $null = [System.Threading.Tasks.Task]::Run([Action]{
+    try { [void]$ps.EndInvoke($iar) } catch {}
+    try { $ps.Dispose() } catch {}
+  })
 }
-"@ -ErrorAction SilentlyContinue
-}
-catch {}
 
 function NetState {
-  if (-not $netOk) { return @{ none = $true } }
-  $o = @{ wifi = $null; bt = $null; wired = $false; airplaneOn = $false; internetLevel = 'None' }
-  $w = Radio 'WiFi'; $b = Radio 'Bluetooth'
+  $wifiQuick = [TwoCodeWifi.WlanApi]::GetQuickWifiState()
+  $o = @{ wifi = $wifiQuick; bt = $null; wired = $false; airplaneOn = $false; internetLevel = 'None' }
   try {
     $airReg = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\RadioManagement\SystemRadioState' -ErrorAction SilentlyContinue
     if ($null -ne $airReg.'(default)') { $o.airplaneOn = ([int]$airReg.'(default)' -eq 1) }
   }
   catch {}
-  $hasWifiRadio = ($null -ne $w)
-  $ifaceLines = @()
-  try { $ifaceLines = @(netsh wlan show interfaces 2>$null) } catch {}
-  $hasWlanIface = $hasWifiRadio -or (-not (($ifaceLines | Out-String) -match 'no wireless interface'))
-  if ($w) { $o.wifi = @{ on = ([string]$w.State -eq 'On'); connected = $false; hasAdapter = $hasWlanIface } }
-  elseif ($hasWlanIface) { $o.wifi = @{ on = $false; connected = $false; hasAdapter = $true } }
-  else { $o.wifi = @{ on = $false; connected = $false; hasAdapter = $false } }
-  if ($b) { $o.bt = @{ on = ([string]$b.State -eq 'On'); devices = @() } }
   try {
-    $ifaceConnected = $false
-    $ifaceSsid = ''
-    $ifaceSignal = 0
-    foreach ($ln in $ifaceLines) {
-      if ($ln -match '^\s*State\s*:\s*connected\s*$') { $ifaceConnected = $true }
-      elseif ($ln -match '^\s*SSID\s*:\s*(.+)$') { $ifaceSsid = $matches[1].Trim() }
-      elseif ($ln -match '^\s*Signal\s*:\s*(\d+)%') { $ifaceSignal = [int]$matches[1] }
-    }
-    if ($ifaceConnected -and $ifaceSsid) {
-      if (-not $o.wifi) { $o.wifi = @{ on = $true; hasAdapter = $true } }
-      $o.wifi.connected = $true
-      $o.wifi.ssid = $ifaceSsid
-      $o.wifi.signal = $ifaceSignal
-      $o.wifi.bars = [Math]::Max(1, [Math]::Min(4, [int][Math]::Ceiling($ifaceSignal / 25.0)))
+    if ($netOk) {
+      $b = Radio 'Bluetooth'
+      if ($b) { $o.bt = @{ on = ([string]$b.State -eq 'On'); devices = @() } }
+      else {
+        $w = Radio 'WiFi'
+        if ($w -and -not $o.wifi.hasAdapter) {
+          $o.wifi.hasAdapter = $true
+          $o.wifi.on = ([string]$w.State -eq 'On')
+        }
+      }
     }
   }
   catch {}
   try {
-    $p = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
-    if ($p) {
-      try { $o.internetLevel = [string]$p.GetNetworkConnectivityLevel() } catch {}
-      if ($p.IsWlanConnectionProfile) {
-        if (-not $o.wifi) { $o.wifi = @{ on = $true; hasAdapter = $true } }
-        $ssidWinRt = [string]$p.WlanConnectionProfileDetails.GetConnectedSsid()
-        if ($ssidWinRt) {
-          $o.wifi.connected = $true
-          $o.wifi.ssid = $ssidWinRt
+    if ($netOk) {
+      $p = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+      if ($p) {
+        try { $o.internetLevel = [string]$p.GetNetworkConnectivityLevel() } catch {}
+        if ($p.IsWlanConnectionProfile) {
+          $o.wifi.hasAdapter = $true
+          $o.wifi.on = $true
+          try {
+            $ssidWinRt = [string]$p.WlanConnectionProfileDetails.GetConnectedSsid()
+            if ($ssidWinRt -and -not $o.wifi.ssid) {
+              $o.wifi.connected = $true
+              $o.wifi.ssid = $ssidWinRt
+            }
+          } catch {}
+          $bars = $p.GetSignalBars(); if ($null -ne $bars -and -not $o.wifi.bars) { $o.wifi.bars = [int]$bars }
         }
-        $bars = $p.GetSignalBars(); if ($null -ne $bars -and -not $o.wifi.bars) { $o.wifi.bars = [int]$bars }
+        else { $o.wired = $true }
       }
-      else { $o.wired = $true }
     }
   }
   catch {}
   if ($o.bt -and $o.bt.on) {
-    # (with Bluetooth off Windows still listed a phone as connected)
-    $names = @()
+    $names = New-Object System.Collections.Generic.List[string]
+    $seenBtKey = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($cls in @([Windows.Devices.Bluetooth.BluetoothDevice], [Windows.Devices.Bluetooth.BluetoothLEDevice])) {
       try {
         $sel = $cls::GetDeviceSelectorFromConnectionStatus([Windows.Devices.Bluetooth.BluetoothConnectionStatus]::Connected)
-        $list = Await ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($sel)) ([Windows.Devices.Enumeration.DeviceInformationCollection])
-        foreach ($d in $list) { if ($d.Name -and $names -notcontains $d.Name) { $names += [string]$d.Name } }
+        $list = Await ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($sel, @('System.Devices.Aep.DeviceAddress'))) ([Windows.Devices.Enumeration.DeviceInformationCollection]) 900
+        foreach ($d in $list) {
+          $addr = ''
+          try { if ($d.Properties.ContainsKey('System.Devices.Aep.DeviceAddress')) { $addr = ([string]$d.Properties['System.Devices.Aep.DeviceAddress'] -replace '[:\-]', '').ToUpperInvariant() } } catch {}
+          $k = if ($addr) { $addr } else { [string]$d.Id }
+          if ($d.Name -and $seenBtKey.Add($k)) { $names.Add([string]$d.Name) }
+        }
       }
       catch {}
     }
@@ -5591,287 +6722,75 @@ function NetState {
   }
   $o
 }
-function SetRadio($kind, $on) {
-  $ok = $false; $why = ''
-  try {
-    $access = Await ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus])
-    $r = Radio $(if ($kind -match 'wifi') { 'WiFi' } else { 'Bluetooth' })
-    if (-not $r) { $why = 'none' }
-    elseif ([string]$access -ne 'Allowed') { $why = [string]$access }
-    else {
-      $state = $(if ($on) { [Windows.Devices.Radios.RadioState]::On } else { [Windows.Devices.Radios.RadioState]::Off })
-      $res = Await ($r.SetStateAsync($state)) ([Windows.Devices.Radios.RadioAccessStatus])
-      $ok = ([string]$res -eq 'Allowed'); if (-not $ok) { $why = [string]$res }
-      if ($ok) { Start-Sleep -Milliseconds 180 }
-    }
-  }
-  catch { $why = 'failed' }
-  $rObj = @{ kind = $kind; on = $on; ok = $ok; why = $why }
-  Say @{ radio = $rObj }
-  return $rObj
-}
 
-function ScanWifi {
-  $w = Radio 'WiFi'
-  $hasWlanIface = ($null -ne $w)
-  $isOn = if ($w) { [string]$w.State -eq 'On' } else { $false }
-  $connectedSsid = ''
-  $savedSet = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
-  try {
-    foreach ($pl in (netsh wlan show profiles 2>$null)) {
-      if ($pl -match 'All User Profile\s*:\s*(.+)$') { [void]$savedSet.Add($matches[1].Trim()) }
-    }
-    $ifConnected = $false
-    $ifLines = @(netsh wlan show interfaces 2>$null)
-    $ifText = ($ifLines -join "`n")
-    if ($ifText -notmatch 'no wireless interface' -and $ifText -match '\bName\s*:') {
-      $hasWlanIface = $true
-      if (-not $w) { $isOn = $true }
-    }
-    foreach ($il in $ifLines) {
-      if ($il -match '^\s*State\s*:\s*connected\s*$') { $ifConnected = $true }
-      elseif ($il -match '^\s*SSID\s*:\s*(.+)$' -and $ifConnected) { $connectedSsid = $matches[1].Trim(); break }
-    }
-  }
-  catch {}
-  $bySsid = @{}
-  if ($isOn) {
+function SetRadioAsync([string]$reqId, [string]$kind, [bool]$on) {
+  Invoke-AsyncPsTask $reqId {
+    param($a)
+    $kind = [string]$a.kind; $on = [bool]$a.on
+    $ok = $false; $why = ''; $accessStr = 'Unspecified'; $hardwareOff = $false
     try {
-      $curSsid = ''
-      $curAuth = ''
-      $curCipher = ''
-      $curBand = ''
-      $curSig = 0
-      foreach ($ln in (netsh wlan show networks mode=bssid 2>$null)) {
-        if ($ln -match '^\s*SSID\s+\d+\s*:\s*(.*)$') {
-          if ($curSsid) {
-            if (-not $bySsid.ContainsKey($curSsid) -or $curSig -gt $bySsid[$curSsid].signal) {
-              $bySsid[$curSsid] = @{
-                ssid = $curSsid; signal = $curSig;
-                bars = [Math]::Max(1, [Math]::Min(4, [int][Math]::Ceiling([Math]::Max(1, $curSig) / 25.0)));
-                secured = ($curAuth -notmatch '^(Open|Enhanced Open)$');
-                auth = $curAuth;
-                cipher = $curCipher;
-                band = $curBand;
-                enterprise = ($curAuth -match 'Enterprise|802\.1X');
-                saved = $savedSet.Contains($curSsid);
-                connected = ($connectedSsid -and $curSsid -ieq $connectedSsid)
-              }
-            }
-          }
-          $curSsid = $matches[1].Trim(); $curAuth = ''; $curCipher = ''; $curBand = ''; $curSig = 0
-        }
-        elseif ($ln -match '^\s*Authentication\s*:\s*(.+)$') { $curAuth = $matches[1].Trim() }
-        elseif ($ln -match '^\s*(?:Encryption|Cipher)\s*:\s*(.+)$' -and -not $curCipher) { $curCipher = $matches[1].Trim() }
-        elseif ($ln -match '^\s*Band\s*:\s*(.+)$' -and -not $curBand) { $curBand = $matches[1].Trim() }
-        elseif ($ln -match '^\s*Signal\s*:\s*(\d+)%') {
-          $sVal = [int]$matches[1]; if ($sVal -gt $curSig) { $curSig = $sVal }
+      $access = WorkerAwait ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) 1500
+      $accessStr = [string]$access
+      $allRadios = WorkerAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]) 1500
+      $targetKind = if ($kind -match 'wifi') { 'WiFi' } else { 'Bluetooth' }
+      $r = $allRadios | Where-Object { [string]$_.Kind -eq $targetKind } | Select-Object -First 1
+      if (-not $r) {
+        $why = if ($targetKind -eq 'WiFi') { 'No Wi-Fi radio found on this device.' } else { 'No Bluetooth radio found on this device.' }
+      } elseif ($accessStr -ne 'Allowed') {
+        $why = "Windows radio access denied ($accessStr)."
+      } else {
+        $wq = if ($targetKind -eq 'WiFi') { [TwoCodeWifi.WlanApi]::GetQuickWifiState() } else { $null }
+        if ($wq -and $wq['hardwareOff'] -eq $true) {
+          $hardwareOff = $true
+          $why = 'Wi-Fi hardware radio switch is locked off.'
+        } else {
+          $state = if ($on) { [Windows.Devices.Radios.RadioState]::On } else { [Windows.Devices.Radios.RadioState]::Off }
+          $res = WorkerAwait ($r.SetStateAsync($state)) ([Windows.Devices.Radios.RadioAccessStatus]) 2200
+          $resStr = [string]$res
+          $ok = ($resStr -eq 'Allowed')
+          if (-not $ok) { $why = "Windows rejected radio change ($resStr)." }
+          else { Start-Sleep -Milliseconds 180 }
         }
       }
-      if ($curSsid) {
-        if (-not $bySsid.ContainsKey($curSsid) -or $curSig -gt $bySsid[$curSsid].signal) {
-          $bySsid[$curSsid] = @{
-            ssid = $curSsid; signal = $curSig;
-            bars = [Math]::Max(1, [Math]::Min(4, [int][Math]::Ceiling([Math]::Max(1, $curSig) / 25.0)));
-            secured = ($curAuth -notmatch '^(Open|Enhanced Open)$');
-            auth = $curAuth;
-            cipher = $curCipher;
-            band = $curBand;
-            enterprise = ($curAuth -match 'Enterprise|802\.1X');
-            saved = $savedSet.Contains($curSsid);
-            connected = ($connectedSsid -and $curSsid -ieq $connectedSsid)
-          }
-        }
-      }
+    } catch {
+      $why = $_.Exception.Message
     }
-    catch {}
-  }
-  $nets = @($bySsid.Values | Sort-Object @{Expression = { if ($_.connected) { 0 } elseif ($_.saved) { 1 } else { 2 } } }, @{Expression = { - $_.signal } })
-  $wlObj = @{ on = $isOn; hasAdapter = $hasWlanIface; connectedSsid = $connectedSsid; networks = @($nets | Select-Object -First 15) }
-  Say @{ wifi_list = $wlObj }
-  return $wlObj
+    $netPost = BuildNetStateInWorker
+    [TwoCode.Front]::EnqueueAsyncJson((@{ net = $netPost } | ConvertTo-Json -Compress -Depth 8))
+    @{ kind = $kind; on = $on; ok = $ok; why = $why; accessStatus = $accessStr; hardwareOff = $hardwareOff; net = $netPost }
+  } 'radio' @{ kind = $kind; on = $on; ok = $false; why = 'radio_failed' } @{ kind = $kind; on = $on }
 }
 
-function EscapeXml([string]$val) {
-  if ([string]::IsNullOrEmpty($val)) { return '' }
-  return [System.Security.SecurityElement]::Escape($val)
+function StartWifiScanAsync([string]$reqId, [bool]$activeScan = $true) {
+  [TwoCodeWifi.WlanApi]::ScanWifiAsyncToQueue($reqId, $activeScan)
 }
 
-function ConnectWifi([string]$rawPayload) {
-  $ssid = ''
-  $password = ''
-  $auth = ''
-  $cipher = ''
-  $autoConnect = $true
-  $hasPassword = $false
-  $ok = $false; $needsCreds = $false; $enterprise = $false; $why = ''
-
+function StartWifiConnectAsync([string]$reqId, [string]$rawPayload) {
+  $ssid = ''; $password = ''; $auth = ''; $cipher = ''; $autoConnect = $true
   try {
     $trimmed = if ($rawPayload) { $rawPayload.Trim() } else { '' }
     if ($trimmed.StartsWith('{')) {
       $obj = $trimmed | ConvertFrom-Json
       $ssid = [string]$obj.ssid
-      if ($null -ne $obj.password) {
-        $password = [string]$obj.password
-        $hasPassword = ($password.Length -gt 0)
-      }
+      if ($null -ne $obj.password) { $password = [string]$obj.password }
       if ($obj.auth) { $auth = [string]$obj.auth }
       if ($obj.cipher) { $cipher = [string]$obj.cipher }
       if ($null -ne $obj.autoConnect) { $autoConnect = [bool]$obj.autoConnect }
-    }
-    else {
+    } else {
       $ssid = $trimmed
     }
+  } catch {}
+  [TwoCodeWifi.WlanApi]::ConnectWifiAsyncToQueue($reqId, $ssid, $password, $auth, $cipher, $autoConnect)
+  Invoke-AsyncPsTask '' { BuildNetStateInWorker } 'net' $null
+}
 
-    if (-not $ssid) {
-      $why = 'missing_ssid'
-    }
-    else {
-      $hasProfile = $false
-      foreach ($pl in (netsh wlan show profiles 2>$null)) {
-        if ($pl -match 'All User Profile\s*:\s*(.+)$' -and $matches[1].Trim() -ieq $ssid) { $hasProfile = $true; break }
-      }
+function StartWifiDisconnectAsync([string]$reqId) {
+  [TwoCodeWifi.WlanApi]::DisconnectWifiAsyncToQueue($reqId)
+  Invoke-AsyncPsTask '' { Start-Sleep -Milliseconds 220; BuildNetStateInWorker } 'net' $null
+}
 
-      if ($auth -match 'Enterprise|802\.1X') {
-        $enterprise = $true
-        $why = 'enterprise_auth'
-      }
-      elseif ($hasProfile -and -not $hasPassword) {
-        $out = netsh wlan connect name="$ssid" ssid="$ssid" 2>&1
-        $ok = ($LASTEXITCODE -eq 0)
-        if (-not $ok) { $why = ($out | Out-String).Trim() }
-        else { Start-Sleep -Milliseconds 450 }
-      }
-      elseif (-not $hasPassword -and $auth -match 'Open') {
-        $tmpXml = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "menotch_wlan_$([guid]::NewGuid().ToString('N')).xml")
-        try {
-          $xSsid = EscapeXml $ssid
-          $connMode = if ($autoConnect) { 'auto' } else { 'manual' }
-          $xml = @"
-<?xml version="1.0"?>
-<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
-  <name>$xSsid</name>
-  <SSIDConfig><SSID><name>$xSsid</name></SSID></SSIDConfig>
-  <connectionType>ESS</connectionType>
-  <connectionMode>$connMode</connectionMode>
-  <MSM><security><authEncryption><authentication>open</authentication><encryption>none</encryption><useOneX>false</useOneX></authEncryption></security></MSM>
-</WLANProfile>
-"@
-          [System.IO.File]::WriteAllText($tmpXml, $xml, [System.Text.Encoding]::UTF8)
-          $addOut = netsh wlan add profile filename="$tmpXml" user=current 2>&1
-          if ($LASTEXITCODE -ne 0) {
-            $why = ($addOut | Out-String).Trim()
-          }
-          else {
-            $connOut = netsh wlan connect name="$ssid" ssid="$ssid" 2>&1
-            $ok = ($LASTEXITCODE -eq 0)
-            if (-not $ok) { $why = ($connOut | Out-String).Trim() }
-            else { Start-Sleep -Milliseconds 450 }
-          }
-        }
-        finally {
-          if (Test-Path $tmpXml) { Remove-Item -LiteralPath $tmpXml -Force -ErrorAction SilentlyContinue }
-        }
-      }
-      elseif (-not $hasPassword) {
-        $needsCreds = $true
-        $why = 'profile_missing'
-      }
-      else {
-        # Secured Wi-Fi connection with explicit passphrase supplied in panel
-        $tmpXml = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), "menotch_wlan_$([guid]::NewGuid().ToString('N')).xml")
-        $addedFresh = -not $hasProfile
-        try {
-          $xSsid = EscapeXml $ssid
-          $xKey = EscapeXml $password
-          $connMode = if ($autoConnect) { 'auto' } else { 'manual' }
-          $xmlAuth = 'WPA2PSK'
-          if ($auth -match 'WPA3') { $xmlAuth = 'WPA3SAE' }
-          elseif ($auth -match 'WPA-Personal' -and $auth -notmatch 'WPA2|WPA3') { $xmlAuth = 'WPAPSK' }
-          $xmlEnc = 'AES'
-          if ($cipher -match 'TKIP' -and $xmlAuth -ne 'WPA3SAE') { $xmlEnc = 'TKIP' }
-          $xml = @"
-<?xml version="1.0"?>
-<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1">
-  <name>$xSsid</name>
-  <SSIDConfig><SSID><name>$xSsid</name></SSID></SSIDConfig>
-  <connectionType>ESS</connectionType>
-  <connectionMode>$connMode</connectionMode>
-  <MSM>
-    <security>
-      <authEncryption>
-        <authentication>$xmlAuth</authentication>
-        <encryption>$xmlEnc</encryption>
-        <useOneX>false</useOneX>
-      </authEncryption>
-      <sharedKey>
-        <keyType>passPhrase</keyType>
-        <protected>false</protected>
-        <keyMaterial>$xKey</keyMaterial>
-      </sharedKey>
-    </security>
-  </MSM>
-</WLANProfile>
-"@
-          [System.IO.File]::WriteAllText($tmpXml, $xml, [System.Text.Encoding]::UTF8)
-          $addOut = netsh wlan add profile filename="$tmpXml" user=current 2>&1
-          if ($LASTEXITCODE -ne 0) {
-            $needsCreds = $true
-            $why = ($addOut | Out-String).Trim()
-          }
-          else {
-            $connOut = netsh wlan connect name="$ssid" ssid="$ssid" 2>&1
-            if ($LASTEXITCODE -ne 0) {
-              $why = ($connOut | Out-String).Trim()
-              $needsCreds = $true
-            }
-            else {
-              # Poll up to ~4.2s to detect actual connection vs authentication failure
-              $connectedNow = $false
-              $sawAssociating = $false
-              for ($i = 0; $i -lt 12; $i++) {
-                Start-Sleep -Milliseconds 350
-                $ifLines = netsh wlan show interfaces 2>$null
-                $st = ''; $curIfSsid = ''
-                foreach ($il in $ifLines) {
-                  if ($il -match '^\s*State\s*:\s*(.+)$') { $st = $matches[1].Trim().ToLowerInvariant() }
-                  elseif ($il -match '^\s*SSID\s*:\s*(.+)$') { $curIfSsid = $matches[1].Trim() }
-                }
-                if ($st -eq 'connected' -and $curIfSsid -ieq $ssid) {
-                  $connectedNow = $true; break
-                }
-                if ($st -eq 'associating' -or $st -eq 'authenticating' -or $st -eq 'connecting') {
-                  $sawAssociating = $true
-                }
-                elseif ($sawAssociating -and $st -eq 'disconnected') {
-                  break
-                }
-              }
-              if ($connectedNow) {
-                $ok = $true
-              }
-              else {
-                $needsCreds = $true
-                $why = 'auth_failed'
-                if ($addedFresh) {
-                  try { [void](netsh wlan delete profile name="$ssid" 2>$null) } catch {}
-                }
-              }
-            }
-          }
-        }
-        finally {
-          if (Test-Path $tmpXml) { Remove-Item -LiteralPath $tmpXml -Force -ErrorAction SilentlyContinue }
-        }
-      }
-    }
-  }
-  catch { $why = 'failed' }
-
-  $wcObj = @{ ok = $ok; ssid = $ssid; needsCredentials = $needsCreds; enterprise = $enterprise; why = $why }
-  Say @{ wifi_connect = $wcObj }
-  try { Say @{ net = (NetState) } } catch {}
-  return $wcObj
+function StartWifiForgetAsync([string]$reqId, [string]$ssid) {
+  [TwoCodeWifi.WlanApi]::ForgetWifiAsyncToQueue($reqId, $ssid)
 }
 
 function GetBatteryStatus {
@@ -5897,68 +6816,277 @@ function GetBatteryStatus {
   }
 }
 
-function ListBtDevices {
-  $b = Radio 'Bluetooth'
-  $hasBtAdapter = ($null -ne $b)
-  $isOn = if ($b) { [string]$b.State -eq 'On' } else { $false }
-  $connIds = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
-  $devices = @()
-  $seenNames = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
-  if ($isOn) {
-    foreach ($cls in @([Windows.Devices.Bluetooth.BluetoothDevice], [Windows.Devices.Bluetooth.BluetoothLEDevice])) {
-      try {
-        $cSel = $cls::GetDeviceSelectorFromConnectionStatus([Windows.Devices.Bluetooth.BluetoothConnectionStatus]::Connected)
-        $cList = Await ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($cSel)) ([Windows.Devices.Enumeration.DeviceInformationCollection])
-        foreach ($d in $cList) { if ($d.Id) { [void]$connIds.Add($d.Id) } }
+function StartBtListAsync([string]$reqId, [bool]$includeDiscoverable = $false) {
+  Invoke-AsyncPsTask $reqId {
+    param($a)
+    $includeDiscoverable = [bool]$a.includeDiscoverable
+    $access = 'Unspecified'
+    try { $access = [string](WorkerAwait ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) 1400) } catch {}
+    $allRadios = WorkerAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]) 1400
+    $b = $allRadios | Where-Object { [string]$_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+    $hasBtAdapter = ($null -ne $b)
+    $isOn = if ($b) { [string]$b.State -eq 'On' } else { $false }
+    $pairedList = New-Object 'System.Collections.Generic.List[hashtable]'
+    $availList = New-Object 'System.Collections.Generic.List[hashtable]'
+    if ($isOn) {
+      $reqProps = @('System.Devices.Aep.DeviceAddress', 'System.Devices.Aep.IsConnected', 'System.Devices.Aep.IsPaired', 'System.Devices.Aep.CanPair', 'System.Devices.Aep.Category', 'System.Devices.Aep.IsPresent', '{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2')
+      $connIds = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+      $connAddrs = New-Object System.Collections.Generic.HashSet[string]([System.StringComparer]::OrdinalIgnoreCase)
+      foreach ($cls in @([Windows.Devices.Bluetooth.BluetoothDevice], [Windows.Devices.Bluetooth.BluetoothLEDevice])) {
+        try {
+          $cSel = $cls::GetDeviceSelectorFromConnectionStatus([Windows.Devices.Bluetooth.BluetoothConnectionStatus]::Connected)
+          $cList = WorkerAwait ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($cSel, $reqProps)) ([Windows.Devices.Enumeration.DeviceInformationCollection]) 1200
+          foreach ($d in $cList) {
+            if ($d.Id) { [void]$connIds.Add($d.Id) }
+            try {
+              if ($d.Properties.ContainsKey('System.Devices.Aep.DeviceAddress')) {
+                $na = ([string]$d.Properties['System.Devices.Aep.DeviceAddress'] -replace '[:\-]', '').ToUpperInvariant()
+                if ($na) { [void]$connAddrs.Add($na) }
+              }
+            } catch {}
+          }
+        } catch {}
       }
-      catch {}
+
+      $byKey = @{}
+      function ExtractBtDev($di, [bool]$isBle, [bool]$defaultPaired) {
+        if (-not $di -or -not $di.Name) { return }
+        $addrRaw = ''
+        $isConnProp = $false
+        $isPairedProp = $defaultPaired
+        $canPairProp = $false
+        $catRaw = ''
+        $batt = $null
+        try {
+          $psMap = $di.Properties
+          if ($psMap.ContainsKey('System.Devices.Aep.DeviceAddress') -and $null -ne $psMap['System.Devices.Aep.DeviceAddress']) {
+            $addrRaw = [string]$psMap['System.Devices.Aep.DeviceAddress']
+          }
+          if ($psMap.ContainsKey('System.Devices.Aep.IsConnected') -and $null -ne $psMap['System.Devices.Aep.IsConnected']) {
+            $isConnProp = [bool]$psMap['System.Devices.Aep.IsConnected']
+          }
+          if ($psMap.ContainsKey('System.Devices.Aep.IsPaired') -and $null -ne $psMap['System.Devices.Aep.IsPaired']) {
+            $isPairedProp = [bool]$psMap['System.Devices.Aep.IsPaired']
+          }
+          if ($psMap.ContainsKey('System.Devices.Aep.CanPair') -and $null -ne $psMap['System.Devices.Aep.CanPair']) {
+            $canPairProp = [bool]$psMap['System.Devices.Aep.CanPair']
+          }
+          if ($psMap.ContainsKey('System.Devices.Aep.Category') -and $null -ne $psMap['System.Devices.Aep.Category']) {
+            $catRaw = [string]$psMap['System.Devices.Aep.Category']
+          }
+          if ($psMap.ContainsKey('{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2') -and $null -ne $psMap['{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2']) {
+            $batt = [int]$psMap['{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2']
+          }
+        } catch {}
+        if (-not $addrRaw -and $di.Id -match '([0-9a-fA-F]{2}(?:[:\-][0-9a-fA-F]{2}){5}|[0-9a-fA-F]{12})') {
+          $addrRaw = $matches[1]
+        }
+        $normAddr = ($addrRaw -replace '[:\-]', '').ToUpperInvariant()
+        $dedupKey = if ($normAddr) { $normAddr } else { [string]$di.Id }
+        $isConn = $isConnProp -or $connIds.Contains($di.Id) -or ($normAddr -and $connAddrs.Contains($normAddr))
+        $isAudio = ($catRaw -match 'Audio|Headphone|Speaker|Microphone') -or ($di.Name -match 'AirPods|Buds|Pod|Headphone|Speaker|Sony|JBL|Bose|Beats|Sennheiser|Audio|TWS|ANC|Sound|Neckband')
+        $entry = @{
+          id        = [string]$di.Id
+          name      = [string]$di.Name
+          address   = $normAddr
+          connected = [bool]$isConn
+          paired    = [bool]$isPairedProp
+          canPair   = [bool]$canPairProp
+          battery   = $batt
+          category  = $catRaw
+          kind      = if ($isAudio) { 'audio' } elseif ($isBle) { 'ble' } else { 'classic' }
+        }
+        if ($byKey.ContainsKey($dedupKey)) {
+          $prev = $byKey[$dedupKey]
+          # Prefer paired/connected or Classic over BLE shadow for same MAC address
+          if (($entry.connected -and -not $prev.connected) -or ($entry.paired -and -not $prev.paired) -or ($entry.kind -eq 'audio' -and $prev.kind -eq 'ble')) {
+            if ($null -eq $entry.battery -and $null -ne $prev.battery) { $entry.battery = $prev.battery }
+            $byKey[$dedupKey] = $entry
+          } elseif ($null -eq $prev.battery -and $null -ne $entry.battery) {
+            $prev.battery = $entry.battery
+          }
+        } else {
+          $byKey[$dedupKey] = $entry
+        }
+      }
+
+      foreach ($cls in @([Windows.Devices.Bluetooth.BluetoothDevice], [Windows.Devices.Bluetooth.BluetoothLEDevice])) {
+        try {
+          $isBle = ($cls -eq [Windows.Devices.Bluetooth.BluetoothLEDevice])
+          $pSel = $cls::GetDeviceSelectorFromPairingState($true)
+          $pList = WorkerAwait ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($pSel, $reqProps)) ([Windows.Devices.Enumeration.DeviceInformationCollection]) 1400
+          foreach ($d in $pList) { ExtractBtDev $d $isBle $true }
+        } catch {}
+      }
+
+      if ($includeDiscoverable) {
+        try {
+          $discSnap = [System.Collections.Concurrent.ConcurrentDictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+          $watchers = New-Object System.Collections.Generic.List[object]
+          foreach ($cls in @([Windows.Devices.Bluetooth.BluetoothDevice], [Windows.Devices.Bluetooth.BluetoothLEDevice])) {
+            try {
+              $isBle = ($cls -eq [Windows.Devices.Bluetooth.BluetoothLEDevice])
+              $uSel = $cls::GetDeviceSelectorFromPairingState($false)
+              $w = [Windows.Devices.Enumeration.DeviceInformation]::CreateWatcher($uSel, $reqProps)
+              $w.add_Added([Windows.Foundation.TypedEventHandler[Windows.Devices.Enumeration.DeviceWatcher, Windows.Devices.Enumeration.DeviceInformation]]{
+                param($sender, $args)
+                if ($args -and $args.Name) { $null = $discSnap.TryAdd($args.Id, @{ di = $args; ble = $isBle }) }
+              }.GetNewClosure())
+              $w.Start()
+              $watchers.Add($w)
+            } catch {}
+          }
+          if ($watchers.Count -gt 0) {
+            Start-Sleep -Milliseconds 1700
+            foreach ($w in $watchers) { try { $w.Stop() } catch {} }
+            foreach ($kv in $discSnap.GetEnumerator()) {
+              ExtractBtDev $kv.Value.di ([bool]$kv.Value.ble) $false
+            }
+          }
+        } catch {}
+      }
+
+      foreach ($v in $byKey.Values) {
+        if ($v.paired) { $pairedList.Add($v) }
+        else { $availList.Add($v) }
+      }
     }
-    foreach ($cls in @([Windows.Devices.Bluetooth.BluetoothDevice], [Windows.Devices.Bluetooth.BluetoothLEDevice])) {
-      try {
-        $pSel = $cls::GetDeviceSelectorFromPairingState($true)
-        $pList = Await ([Windows.Devices.Enumeration.DeviceInformation]::FindAllAsync($pSel)) ([Windows.Devices.Enumeration.DeviceInformationCollection])
-        foreach ($d in $pList) {
-          if (-not $d.Name -or -not $seenNames.Add($d.Name)) { continue }
-          $isConn = $connIds.Contains($d.Id)
-          $isAudio = ($d.Name -match 'Airwave|Buds|Pod|Headphone|Speaker|Sony|JBL|Bose|Beats|Sennheiser|Audio|TWS|ANC|Sound|Neckband')
-          $devices += @{
-            id        = [string]$d.Id
-            name      = [string]$d.Name
-            connected = [bool]$isConn
-            kind      = $(if ($isAudio) { 'audio' } elseif ($cls -eq [Windows.Devices.Bluetooth.BluetoothLEDevice]) { 'ble' } else { 'classic' })
+    $pairedSorted = @($pairedList | Sort-Object @{Expression = { if ($_.connected) { 0 } else { 1 } } }, @{Expression = { $_.name } } | Select-Object -First 20)
+    $availSorted = @($availList | Sort-Object @{Expression = { $_.name } } | Select-Object -First 16)
+    $allMerged = @($pairedSorted + $availSorted)
+    @{
+      ok = $true
+      on = $isOn
+      hasAdapter = $hasBtAdapter
+      accessStatus = $access
+      paired = @($pairedSorted)
+      available = @($availSorted)
+      devices = @($allMerged)
+      why = $(if (-not $hasBtAdapter) { 'No Bluetooth adapter detected.' } elseif (-not $isOn) { 'Bluetooth is turned off.' } else { '' })
+    }
+  } 'bt_list' @{ ok = $false; on = $false; hasAdapter = $true; paired = @(); available = @(); devices = @(); why = 'bt_scan_failed' } @{ includeDiscoverable = $includeDiscoverable }
+}
+
+function StartBtToggleAsync([string]$reqId, [string]$devId, [bool]$connect) {
+  Invoke-AsyncPsTask $reqId {
+    param($a)
+    $devId = [string]$a.devId; $connect = [bool]$a.connect
+    $ok = $false; $why = ''; $verifiedConnected = $false; $unsupportedAction = $false
+    try {
+      $allRadios = WorkerAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]) 1200
+      $b = $allRadios | Where-Object { [string]$_.Kind -eq 'Bluetooth' } | Select-Object -First 1
+      if (-not $b -or [string]$b.State -ne 'On') {
+        $why = 'Turn on Bluetooth before managing devices.'
+      } elseif (-not $devId) {
+        $why = 'missing_device_id'
+      } else {
+        $di = WorkerAwait ([Windows.Devices.Enumeration.DeviceInformation]::CreateFromIdAsync($devId, @('System.Devices.Aep.DeviceAddress', 'System.Devices.Aep.IsConnected'))) ([Windows.Devices.Enumeration.DeviceInformation]) 1400
+        $btAddr = [uint64]0
+        $addrRaw = ''
+        if ($di -and $di.Properties.ContainsKey('System.Devices.Aep.DeviceAddress') -and $null -ne $di.Properties['System.Devices.Aep.DeviceAddress']) {
+          $addrRaw = [string]$di.Properties['System.Devices.Aep.DeviceAddress']
+        } elseif ($devId -match '([0-9a-fA-F]{2}(?:[:\-][0-9a-fA-F]{2}){5}|[0-9a-fA-F]{12})') {
+          $addrRaw = $matches[1]
+        }
+        $hexClean = ($addrRaw -replace '[:\-]', '')
+        if ($hexClean.Length -eq 12) {
+          try { $btAddr = [Convert]::ToUInt64($hexClean, 16) } catch {}
+        }
+        $audioToggled = $false
+        if ($btAddr -gt 0) {
+          $audioToggled = [TwoCodeBt.BtApi]::ToggleAudioServices($btAddr, $connect)
+        }
+        if (-not $audioToggled -and $devId -match 'BluetoothLE') {
+          try {
+            $bleDev = WorkerAwait ([Windows.Devices.Bluetooth.BluetoothLEDevice]::FromIdAsync($devId)) ([Windows.Devices.Bluetooth.BluetoothLEDevice]) 1500
+            if ($bleDev) {
+              if ($connect) {
+                $null = WorkerAwait ($bleDev.GetGattServicesAsync([Windows.Devices.Bluetooth.BluetoothCacheMode]::Uncached)) ([Windows.Devices.Bluetooth.GenericAttributeProfile.GattDeviceServicesResult]) 1800
+              }
+              $bleDev.Dispose()
+            }
+          } catch {}
+        }
+        Start-Sleep -Milliseconds 350
+        # Always verify live connection state from Windows rather than assuming success
+        $diAfter = WorkerAwait ([Windows.Devices.Enumeration.DeviceInformation]::CreateFromIdAsync($devId, @('System.Devices.Aep.IsConnected'))) ([Windows.Devices.Enumeration.DeviceInformation]) 1200
+        if ($diAfter -and $diAfter.Properties.ContainsKey('System.Devices.Aep.IsConnected') -and $null -ne $diAfter.Properties['System.Devices.Aep.IsConnected']) {
+          $verifiedConnected = [bool]$diAfter.Properties['System.Devices.Aep.IsConnected']
+        }
+        if (-not $verifiedConnected -and $btAddr -gt 0) {
+          $classicConn = [TwoCodeBt.BtApi]::QueryClassicConnected($btAddr)
+          if ($classicConn -eq 1) { $verifiedConnected = $true }
+          elseif ($classicConn -eq 0) { $verifiedConnected = $false }
+        }
+        $ok = ($verifiedConnected -eq $connect)
+        if (-not $ok) {
+          $unsupportedAction = $true
+          $why = if ($connect) {
+            'Could not establish a connection via Control Center. Ensure device is awake/in range or use More Bluetooth settings.'
+          } else {
+            'Windows keeps this device profile managed by the system; disconnect it from More Bluetooth settings.'
           }
         }
       }
-      catch {}
+    } catch {
+      $why = $_.Exception.Message
+      $unsupportedAction = $true
     }
-  }
-  $sorted = @($devices | Sort-Object @{Expression = { if ($_.connected) { 0 } else { 1 } } }, @{Expression = { $_.name } })
-  $btObj = @{ on = $isOn; hasAdapter = $hasBtAdapter; devices = @($sorted | Select-Object -First 14) }
-  Say @{ bt_list = $btObj }
-  return $btObj
+    if ($ok) {
+      try {
+        [TwoCode.Front]::EnqueueAsyncJson((@{ net = (BuildNetStateInWorker) } | ConvertTo-Json -Compress -Depth 8))
+      } catch {}
+    }
+    @{ id = $devId; connected = $verifiedConnected; ok = $ok; unsupportedAction = $unsupportedAction; why = $why }
+  } 'bt_toggle_dev' @{ id = $devId; connected = $false; ok = $false; unsupportedAction = $true; why = 'bt_toggle_failed' } @{ devId = $devId; connect = $connect }
 }
 
-function ToggleBtDevice([string]$devId, [bool]$connect) {
-  $ok = $false; $fallback = $false
-  try {
-    $btAddr = [uint64]0
-    if ($devId -match '([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})$') {
-      $hexClean = $matches[1] -replace ':', ''
-      $btAddr = [Convert]::ToUInt64($hexClean, 16)
+function StartBtPairAsync([string]$reqId, [string]$devId, [bool]$unpair = $false) {
+  Invoke-AsyncPsTask $reqId {
+    param($a)
+    $devId = [string]$a.devId; $unpair = [bool]$a.unpair
+    $ok = $false; $why = ''; $pairedNow = $false; $requiresSettings = $false
+    try {
+      $di = WorkerAwait ([Windows.Devices.Enumeration.DeviceInformation]::CreateFromIdAsync($devId)) ([Windows.Devices.Enumeration.DeviceInformation]) 1500
+      if (-not $di) {
+        $why = 'Device is no longer available.'
+      } elseif ($unpair) {
+        $uRes = WorkerAwait ($di.Pairing.UnpairAsync()) ([Windows.Devices.Enumeration.DeviceUnpairingResult]) 3000
+        $pairedNow = $false
+        $ok = ([string]$uRes.Status -eq 'Paired' -or [string]$uRes.Status -eq 'Unpaired' -or [string]$uRes.Status -eq 'AlreadyUnpaired')
+        if ([string]$uRes.Status -ne 'Unpaired' -and [string]$uRes.Status -ne 'AlreadyUnpaired') {
+          $ok = $false
+          $why = "Unpair failed ($([string]$uRes.Status))."
+        }
+      } else {
+        $custom = $di.Pairing.Custom
+        $pinRef = @{ needed = $false }
+        $custom.add_PairingRequested([Windows.Foundation.TypedEventHandler[Windows.Devices.Enumeration.DeviceInformationCustomPairing, Windows.Devices.Enumeration.DevicePairingRequestedEventArgs]]{
+          param($sender, $args)
+          if ($args.PairingKind -eq [Windows.Devices.Enumeration.DevicePairingKinds]::ConfirmOnly) {
+            $args.Accept()
+          } else {
+            $pinRef.needed = $true
+          }
+        }.GetNewClosure())
+        $pRes = WorkerAwait ($custom.PairAsync([Windows.Devices.Enumeration.DevicePairingKinds]::ConfirmOnly)) ([Windows.Devices.Enumeration.DevicePairingResult]) 4500
+        $stStr = [string]$pRes.Status
+        $ok = ($stStr -eq 'Paired' -or $stStr -eq 'AlreadyPaired')
+        $pairedNow = $ok
+        if (-not $ok) {
+          if ($pinRef.needed -or $stStr -match 'Required|Authentication|AccessDenied|ProtectionLevel') {
+            $requiresSettings = $true
+            $why = 'PIN or interactive consent is required to pair this device. Use More Bluetooth settings.'
+          } else {
+            $why = "Pairing failed ($stStr)."
+          }
+        }
+      }
+    } catch {
+      $why = $_.Exception.Message
     }
-    if ($btAddr -gt 0) {
-      $ok = [TwoCodeBt.BtApi]::ToggleAudioServices($btAddr, $connect)
-    }
-    if (-not $ok) { $fallback = $true }
-  }
-  catch { $fallback = $true }
-  $btTObj = @{ id = $devId; connected = $connect; ok = $ok; fallbackSettings = $fallback }
-  Say @{ bt_toggle_dev = $btTObj }
-  if ($ok) {
-    Start-Sleep -Milliseconds 300
-    try { Say @{ net = (NetState) } } catch {}
-  }
-  return $btTObj
+    @{ id = $devId; ok = $ok; paired = $pairedNow; unpair = $unpair; pairingRequiresSettings = $requiresSettings; why = $why }
+  } 'bt_pair' @{ id = $devId; ok = $false; paired = $false; why = 'bt_pair_failed' } @{ devId = $devId; unpair = $unpair }
 }
 
 function GetBrightnessInfo {
@@ -6125,11 +7253,23 @@ $script:lastWinEventPush = [DateTime]::MinValue
 $script:initScanDone = $false
 Say @{ helper_ready = $true; inputDiag = ([TwoCode.Front]::GetInputStructDiag()) }
 # Notifications are strictly queried on-demand via notifs_get (zero startup lag or DB locks)
+function FlushAsyncLines {
+  $lines = [TwoCode.Front]::DrainAsyncJson()
+  if ($null -ne $lines -and $lines.Length -gt 0) {
+    foreach ($ln in $lines) {
+      [Console]::Out.WriteLine($ln)
+    }
+    [Console]::Out.Flush()
+  }
+}
 while ($true) {
+  FlushAsyncLines
   FlushRawMouseClicks
   if ($pending.IsCompleted) {
     $cmd = $pending.Result
     if ($null -eq $cmd) {
+      try { [TwoCodeWifi.WlanApi]::StopWlanWatcher() } catch {}
+      try { $script:asyncPool.Close() } catch {}
       try { [TwoCode.Front]::ShutdownRestoreOnce($true) } catch {}
       break
     } # TwoCode is gone
@@ -6141,6 +7281,8 @@ while ($true) {
     }
     $parts = $trimmedCmd.Split(' ')
     if ($parts[0] -eq 'quit') {
+      try { [TwoCodeWifi.WlanApi]::StopWlanWatcher() } catch {}
+      try { $script:asyncPool.Close() } catch {}
       try { [TwoCode.Front]::ShutdownRestoreOnce($false) } catch {}
       break
     }
@@ -6214,50 +7356,23 @@ while ($true) {
     if ($parts[0] -eq 'say' -and $parts.Count -ge 4) { SayAloud $parts[1] $parts[2] $parts[3]; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'listen') { VoiceTyping; $pending = $reader.ReadLineAsync(); continue }
     if ($parts[0] -eq 'net') {
-      try {
-        $ns = NetState
-        Say @{ net = $ns }
-        Reply $script:curReqId (-not $ns.none) $ns $(if ($ns.none) { 'net_unavailable' } else { '' })
-      } catch {
-        [Console]::Error.WriteLine("[MeNotch PS] net failed: $($_.Exception.Message)")
-        $nsErr = @{ none = $true }
-        Say @{ net = $nsErr }
-        Reply $script:curReqId $false $nsErr $_.Exception.Message
-      }
+      $localNetReq = $script:curReqId
+      Invoke-AsyncPsTask $localNetReq { BuildNetStateInWorker } 'net' @{ none = $true }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'radio' -and $parts.Count -ge 3) {
-      $rData = SetRadio $parts[1] ($parts[2] -eq '1')
-      $nsPost = $null
-      try { $nsPost = NetState; Say @{ net = $nsPost } } catch {}
-      $rOk = [bool]($rData -and $rData.ok)
-      Reply $script:curReqId $rOk @{ kind = $parts[1]; on = ($parts[2] -eq '1'); ok = $rOk; why = [string]$rData.why; net = $nsPost } $(if ($rOk) { '' } else { [string]$rData.why })
+      SetRadioAsync $script:curReqId $parts[1] ($parts[2] -eq '1')
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'wifi_scan') {
-      try {
-        $wl = ScanWifi
-        Reply $script:curReqId $true $wl ''
-      } catch {
-        [Console]::Error.WriteLine("[MeNotch PS] wifi_scan failed: $($_.Exception.Message)")
-        $wlErr = @{ on = $false; hasAdapter = $true; networks = @() }
-        Say @{ wifi_list = $wlErr }
-        Reply $script:curReqId $false $wlErr $_.Exception.Message
-      }
+      $wantActive = ($parts.Count -lt 2 -or $parts[1] -ne '0')
+      StartWifiScanAsync $script:curReqId $wantActive
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'wifi_connect' -and $parts.Count -ge 2) {
-      try {
-        $payload = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
-        $wcRes = ConnectWifi $payload
-        Reply $script:curReqId ([bool]$wcRes.ok) $wcRes $(if ($wcRes.ok) { '' } else { [string]$wcRes.why })
-      }
-      catch {
-        [Console]::Error.WriteLine("[MeNotch PS] wifi_connect failed: $($_.Exception.Message)")
-        $wcErr = @{ ok = $false; why = 'decode_error' }
-        Say @{ wifi_connect = $wcErr }
-        Reply $script:curReqId $false $wcErr $_.Exception.Message
-      }
+      $payload = ''
+      try { $payload = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) } catch {}
+      StartWifiConnectAsync $script:curReqId $payload
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'battery_get') {
@@ -6290,55 +7405,31 @@ while ($true) {
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'wifi_disconnect') {
-      $wdOk = $false; $wdWhy = ''
-      try { [void](netsh wlan disconnect 2>$null); $wdOk = ($LASTEXITCODE -eq 0); Start-Sleep -Milliseconds 180 } catch { $wdWhy = $_.Exception.Message }
-      $wdData = @{ ok = $wdOk; disconnected = $wdOk; why = $wdWhy }
-      Say @{ wifi_connect = $wdData }
-      try { Say @{ net = (NetState) } } catch {}
-      Reply $script:curReqId $wdOk $wdData $wdWhy
+      StartWifiDisconnectAsync $script:curReqId
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'wifi_forget' -and $parts.Count -ge 2) {
-      $fOk = $false; $fSsid = ''; $fWhy = ''
-      try {
-        $fSsid = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
-        if ($fSsid) {
-          [void](netsh wlan delete profile name="$fSsid" 2>$null)
-          $fOk = ($LASTEXITCODE -eq 0)
-          if (-not $fOk) { $fWhy = 'delete_profile_failed' }
-        } else { $fWhy = 'empty_ssid' }
-      }
-      catch { $fWhy = $_.Exception.Message }
-      $wfData = @{ ok = $fOk; ssid = $fSsid; why = $fWhy }
-      Say @{ wifi_forget = $wfData }
-      try { Say @{ net = (NetState) } } catch {}
-      Reply $script:curReqId $fOk $wfData $fWhy
+      $fSsid = ''
+      try { $fSsid = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) } catch {}
+      StartWifiForgetAsync $script:curReqId $fSsid
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'bt_list') {
-      try {
-        $btData = ListBtDevices
-        Reply $script:curReqId $true $btData ''
-      } catch {
-        [Console]::Error.WriteLine("[MeNotch PS] bt_list failed: $($_.Exception.Message)")
-        $btErr = @{ on = $false; devices = @() }
-        Say @{ bt_list = $btErr }
-        Reply $script:curReqId $false $btErr $_.Exception.Message
-      }
+      $incDisc = ($parts.Count -lt 2 -or $parts[1] -ne '0')
+      StartBtListAsync $script:curReqId $incDisc
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'bt_toggle_dev' -and $parts.Count -ge 3) {
-      try {
-        $devId = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
-        $btTData = ToggleBtDevice $devId ($parts[2] -eq '1')
-        Reply $script:curReqId ([bool]$btTData.ok) $btTData $(if ($btTData.ok) { '' } else { 'bt_toggle_failed' })
-      }
-      catch {
-        [Console]::Error.WriteLine("[MeNotch PS] bt_toggle_dev failed: $($_.Exception.Message)")
-        $btTErr = @{ ok = $false; fallbackSettings = $true }
-        Say @{ bt_toggle_dev = $btTErr }
-        Reply $script:curReqId $false $btTErr $_.Exception.Message
-      }
+      $devId = ''
+      try { $devId = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) } catch {}
+      StartBtToggleAsync $script:curReqId $devId ($parts[2] -eq '1')
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'bt_pair' -and $parts.Count -ge 2) {
+      $devId = ''
+      try { $devId = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) } catch {}
+      $isUnpair = ($parts.Count -ge 3 -and $parts[2] -eq '1')
+      StartBtPairAsync $script:curReqId $devId $isUnpair
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'bright') {
@@ -6422,32 +7513,42 @@ while ($true) {
     }
     if ($parts[0] -eq 'search_index' -and $parts.Count -ge 2) {
       $b64Arg = if ($parts.Count -ge 3) { $parts[2] } else { $parts[1] }
+      $localSearchReqId = $script:curReqId
       $qRaw = ""
       try { $qRaw = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64Arg)) } catch {}
-      $items = @()
       $safeQ = ($qRaw -replace "[^\p{L}\p{N}\s\.\-_]", " ").Trim()
-      if ($safeQ.Length -ge 2) {
-        try {
-          $conn = New-Object System.Data.OleDb.OleDbConnection("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
-          $conn.Open()
-          $cmd = $conn.CreateCommand()
-          $esc = $safeQ -replace "'", "''"
-          $cmd.CommandText = "SELECT TOP 24 System.ItemName, System.ItemPathDisplay, System.Kind FROM SystemIndex WHERE System.ItemName LIKE '%$esc%' ORDER BY System.DateModified DESC"
-          $rdr = $cmd.ExecuteReader()
-          while ($rdr.Read()) {
-            $name = if ($rdr.IsDBNull(0)) { "" } else { [string]$rdr.GetValue(0) }
-            $p = if ($rdr.IsDBNull(1)) { "" } else { [string]$rdr.GetValue(1) }
-            $kind = if ($rdr.IsDBNull(2)) { "" } else { [string]$rdr.GetValue(2) }
-            if (-not $p -or -not $name) { continue }
-            if ($p.StartsWith("\\{") -or $p -match '\\(WinSxS|Package Cache|\.git|node_modules)\\' -or $p -match '\\AppData\\Local\\(Temp|Packages)\\') { continue }
-            if ($name -match '^\{[0-9a-fA-F\-]{8,}\}$') { continue }
-            $items += @{ name = $name; path = $p; kind = $kind }
-            if ($items.Count -ge 12) { break }
-          }
-          $conn.Close()
-        } catch {}
+      if ($safeQ.Length -lt 2) {
+        Reply $localSearchReqId $true @{ items = @() } ''
+      } else {
+        Invoke-AsyncPsTask $localSearchReqId {
+          param($a)
+          $safeQ = [string]$a.safeQ
+          $items = New-Object 'System.Collections.Generic.List[object]'
+          try {
+            $conn = New-Object System.Data.OleDb.OleDbConnection("Provider=Search.CollatorDSO;Extended Properties='Application=Windows';")
+            $conn.Open()
+            try {
+              $cmd = $conn.CreateCommand()
+              $cmd.CommandTimeout = 2
+              $esc = $safeQ -replace "'", "''"
+              $cmd.CommandText = "SELECT TOP 48 System.ItemName, System.ItemPathDisplay, System.Kind FROM SystemIndex WHERE System.ItemName LIKE '%$esc%' AND System.ItemPathDisplay NOT LIKE '%\node_modules\%' AND System.ItemPathDisplay NOT LIKE '%\.git\%' ORDER BY System.DateModified DESC"
+              $rdr = $cmd.ExecuteReader()
+              while ($rdr.Read()) {
+                $name = if ($rdr.IsDBNull(0)) { "" } else { [string]$rdr.GetValue(0) }
+                $p = if ($rdr.IsDBNull(1)) { "" } else { [string]$rdr.GetValue(1) }
+                $kRaw = if ($rdr.IsDBNull(2)) { $null } else { $rdr.GetValue(2) }
+                $kind = if ($kRaw -is [Array]) { ($kRaw -join ',') } elseif ($null -eq $kRaw) { "" } else { [string]$kRaw }
+                if (-not $p -or -not $name) { continue }
+                if ($p.StartsWith("\\{") -or $p -match '\\(WinSxS|Package Cache|\.git|node_modules)\\' -or $p -match '\\AppData\\Local\\(Temp|Packages)\\') { continue }
+                if ($name -match '^\{[0-9a-fA-F\-]{8,}\}$') { continue }
+                $items.Add(@{ name = $name; path = $p; kind = $kind })
+                if ($items.Count -ge 12) { break }
+              }
+            } finally { try { $conn.Close(); $conn.Dispose() } catch {} }
+          } catch {}
+          @{ items = $items.ToArray() }
+        } '' @{ items = @() } @{ safeQ = $safeQ }
       }
-      Reply $script:curReqId $true @{ items = $items } ''
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'get_start_apps') {
@@ -6538,18 +7639,26 @@ while ($true) {
       }
       $pending = $reader.ReadLineAsync(); continue
     }
+    if ($parts[0] -eq 'native_cooldown' -and $parts.Count -ge 2) {
+      [int64]$cdMs = 0
+      if ([int64]::TryParse($parts[1], [ref]$cdMs) -and $cdMs -gt 0) {
+        [TwoCode.Front]::ExtendNativeShownCooldown($cdMs)
+      }
+      $pending = $reader.ReadLineAsync(); continue
+    }
     if ($parts[0] -eq 'taskbar_visibility_get') {
       try {
         $incSec = $true
         if ($parts.Count -ge 2 -and $parts[1] -eq '0') { $incSec = $false }
         $state = [TwoCode.Front]::GetNativeTaskbarVisibilityDetailed($incSec)
+        $shellOpen = [TwoCode.Front]::IsShellOverlayOpen()
         $total = [int]$state[0]
         $visibleCount = [int]$state[1]
         $primaryTotal = [int]$state[2]
         $primaryVisible = [int]$state[3]
         $secondaryTotal = [int]$state[4]
         $secondaryVisible = [int]$state[5]
-        Reply $script:curReqId ($total -gt 0) @{ ok = ($total -gt 0); total = $total; visibleCount = $visibleCount; visible = ($visibleCount -gt 0); primaryTotal = $primaryTotal; primaryVisible = ($primaryVisible -gt 0); secondaryTotal = $secondaryTotal; secondaryVisible = $secondaryVisible; partial = (($primaryVisible -eq 0) -and ($secondaryVisible -gt 0)) } $(if ($total -gt 0) { '' } else { 'no_native_taskbar_found' })
+        Reply $script:curReqId ($total -gt 0) @{ ok = ($total -gt 0); total = $total; visibleCount = $visibleCount; visible = ($visibleCount -gt 0); primaryTotal = $primaryTotal; primaryVisible = ($primaryVisible -gt 0); secondaryTotal = $secondaryTotal; secondaryVisible = $secondaryVisible; partial = (($primaryVisible -eq 0) -and ($secondaryVisible -gt 0)); shellOverlayOpen = $shellOpen } $(if ($total -gt 0) { '' } else { 'no_native_taskbar_found' })
       }
       catch {
         Reply $script:curReqId $false @{ total = 0; visibleCount = 0; visible = $true } $_.Exception.Message
@@ -7347,6 +8456,7 @@ while ($true) {
   $untilFront = [int]($frontAt - $nowUtc).TotalMilliseconds
   if ($untilFront -gt 0 -and $untilFront -lt $nextWakeMs) { $nextWakeMs = $untilFront }
   $nextWakeMs = [Math]::Max(30, $nextWakeMs)
+  FlushAsyncLines
   if (-not $pending.IsCompleted) {
     try {
       $weTask = [TwoCode.Front]::WaitForWinEventAsync($nextWakeMs)
@@ -7354,4 +8464,5 @@ while ($true) {
     }
     catch {}
   }
+  FlushAsyncLines
 }

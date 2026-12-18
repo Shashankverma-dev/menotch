@@ -29,13 +29,23 @@ contextBridge.exposeInMainWorld('taskbar', {
   closeWindow: (hwnd) => ipcRenderer.invoke('taskbar:close-window', hwnd),
   setRadio: (kind, on) => ipcRenderer.invoke('taskbar:set-radio', kind, on),
   getNetState: () => ipcRenderer.invoke('taskbar:get-net-state'),
-  scanWifi: () => ipcRenderer.invoke('taskbar:scan-wifi'),
+  scanWifi: (activeScan = true) => ipcRenderer.invoke('taskbar:scan-wifi', Boolean(activeScan)),
   connectWifi: (payload) => ipcRenderer.invoke('taskbar:connect-wifi', payload),
   disconnectWifi: () => ipcRenderer.invoke('taskbar:disconnect-wifi'),
   forgetWifi: (ssid) => ipcRenderer.invoke('taskbar:forget-wifi', ssid),
   openWindowsWifiPanel: () => ipcRenderer.invoke('taskbar:open-windows-wifi-panel'),
-  getBtDevices: () => ipcRenderer.invoke('taskbar:get-bt-devices'),
+  getBtDevices: (discoverable = false) => ipcRenderer.invoke('taskbar:get-bt-devices', Boolean(discoverable)),
   toggleBtDevice: (id, connect) => ipcRenderer.invoke('taskbar:toggle-bt-device', id, connect),
+  pairBtDevice: (id) => ipcRenderer.invoke('taskbar:pair-bt-device', id),
+  unpairBtDevice: (id) => ipcRenderer.invoke('taskbar:unpair-bt-device', id),
+  onNetStateUpdated: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:net-state-updated', handler);
+    return () => ipcRenderer.removeListener('taskbar:net-state-updated', handler);
+  },
+  inspectFrontMenu: (hwnd = 0) => ipcRenderer.invoke('taskbar:inspect-front-menu', hwnd),
+  invokeFrontMenuCmd: (hwnd, cmdId) => ipcRenderer.invoke('taskbar:invoke-front-menu-cmd', hwnd, cmdId),
+  sendTargetKeys: (hwnd, vks) => ipcRenderer.invoke('taskbar:send-target-keys', hwnd, vks),
   getAudioDevices: () => ipcRenderer.invoke('taskbar:get-audio-devices'),
   setAudioDevice: (id) => ipcRenderer.invoke('taskbar:set-audio-device', id),
   onAudioDevicesUpdated: (callback) => {

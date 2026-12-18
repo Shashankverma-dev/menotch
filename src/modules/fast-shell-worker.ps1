@@ -22,6 +22,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 
 namespace TwoCodeFast {
   public static class ShellOps {
@@ -142,6 +143,14 @@ namespace TwoCodeFast {
     [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool ShellExecuteExW(ref SHELLEXECUTEINFO lpExecInfo);
+    [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern IntPtr GetSubMenu(IntPtr hMenu, int nPos);
+    [DllImport("user32.dll")] public static extern int GetMenuItemCount(IntPtr hMenu);
+    [DllImport("user32.dll")] public static extern uint GetMenuItemID(IntPtr hMenu, int nPos);
+    [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr hMenu, uint uId, uint uFlags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr hMenu, uint uIDItem, StringBuilder lpString, int cchMax, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr GetSystemMenu(IntPtr hWnd, bool bRevert);
 
     // Persistent STA worker attached to the Default interactive desktop (eliminates per-command thread/desktop churn)
     private sealed class WorkItem {
@@ -783,11 +792,213 @@ namespace TwoCodeFast {
         return "ok|completed|" + (wasMax ? "moved_and_remaximized" : "moved_to_target_monitor");
       }, "outcome_unknown");
     }
+
+    private static string GetProcessPathSafe(IntPtr hWnd) {
+      if (hWnd == IntPtr.Zero) return "";
+      uint pid = 0;
+      GetWindowThreadProcessId(hWnd, out pid);
+      if (pid == 0) return "";
+      IntPtr h = OpenProcess(0x1000, false, pid);
+      if (h == IntPtr.Zero) return "";
+      try {
+        var sb = new StringBuilder(512);
+        int sz = sb.Capacity;
+        if (QueryFullProcessImageName(h, 0, sb, ref sz)) {
+          return sb.ToString();
+        }
+      } catch {} finally { CloseHandle(h); }
+      return "";
+    }
+
+    private static string StripMenuMnemonic(string raw) {
+      if (string.IsNullOrEmpty(raw)) return "";
+      var sb = new StringBuilder(raw.Length);
+      for (int i = 0; i < raw.Length; i++) {
+        if (raw[i] == '&') {
+          if (i + 1 < raw.Length && raw[i + 1] == '&') { sb.Append('&'); i++; }
+          continue;
+        }
+        sb.Append(raw[i]);
+      }
+      return sb.ToString().Trim();
+    }
+
+    public static string InspectFrontMenuJson(IntPtr requestedHwnd) {
+      var resDict = new Dictionary<string, object>();
+      var js = new JavaScriptSerializer();
+      string outcome = RunQueued(650, (deadlineMs) => {
+        IntPtr candidate = requestedHwnd;
+        if (candidate == IntPtr.Zero || !IsWindow(candidate)) {
+          candidate = GetForegroundWindow();
+        }
+        IntPtr target = IntPtr.Zero;
+        string why = "";
+        if (!ResolveSafeTargetWindow(candidate, out target, out why)) {
+          resDict["hasTarget"] = false;
+          resDict["reason"] = why;
+          resDict["capabilities"] = new Dictionary<string, object>();
+          resDict["nativeMenus"] = new Dictionary<string, object>();
+          return "ok|completed|no_external_target";
+        }
+        var sbTitle = new StringBuilder(256);
+        GetWindowText(target, sbTitle, 256);
+        string title = sbTitle.ToString().Trim();
+        string procName = GetProcessNameSafe(target);
+        string exePath = GetProcessPathSafe(target);
+        bool isMin = IsIconic(target);
+        bool isMax = IsZoomed(target);
+        bool isHung = IsHungAppWindow(target);
+        int style = GetWindowLong(target, -16);
+        bool canMin = (style & 0x00020000) != 0;
+        bool canMax = (style & 0x00010000) != 0;
+        bool canSize = (style & 0x00040000) != 0;
+        bool canClose = true;
+        try {
+          IntPtr sysMenu = GetSystemMenu(target, false);
+          if (sysMenu != IntPtr.Zero) {
+            uint closeState = GetMenuState(sysMenu, 0xF060u, 0u); // SC_CLOSE, MF_BYCOMMAND
+            if (closeState != 0xFFFFFFFFu && (closeState & 0x00000003u) != 0) canClose = false;
+          }
+        } catch {}
+
+        var nativeMenus = new Dictionary<string, object>();
+        bool hasNativeMenu = false;
+        if (!isHung) {
+          try {
+            IntPtr hMenu = GetMenu(target);
+            if (hMenu != IntPtr.Zero) {
+              int topCount = GetMenuItemCount(hMenu);
+              if (topCount > 0 && topCount <= 24) {
+                for (int i = 0; i < topCount; i++) {
+                  var sbTop = new StringBuilder(128);
+                  if (GetMenuString(hMenu, (uint)i, sbTop, 128, 0x0400u) <= 0) continue; // MF_BYPOSITION
+                  string topName = StripMenuMnemonic(sbTop.ToString()).TrimEnd(':');
+                  string topKey = topName.ToLowerInvariant();
+                  string mappedSlot = null;
+                  if (topKey == "file") mappedSlot = "file";
+                  else if (topKey == "edit") mappedSlot = "edit";
+                  else if (topKey == "view") mappedSlot = "view";
+                  else if (topKey == "window" || topKey == "windows") mappedSlot = "window";
+                  else if (topKey == "help") mappedSlot = "help";
+                  if (mappedSlot == null) continue;
+                  IntPtr hSub = GetSubMenu(hMenu, i);
+                  if (hSub == IntPtr.Zero) continue;
+                  int subCount = GetMenuItemCount(hSub);
+                  if (subCount <= 0) continue;
+                  var items = new List<Dictionary<string, object>>();
+                  for (int j = 0; j < subCount && items.Count < 18; j++) {
+                    uint st = GetMenuState(hSub, (uint)j, 0x0400u);
+                    if ((st & 0x00000800u) != 0) { // MF_SEPARATOR
+                      if (items.Count > 0 && !items[items.Count - 1].ContainsKey("separator")) {
+                        items.Add(new Dictionary<string, object> { { "separator", true } });
+                      }
+                      continue;
+                    }
+                    uint cmdId = GetMenuItemID(hSub, j);
+                    var sbSub = new StringBuilder(160);
+                    if (GetMenuString(hSub, (uint)j, sbSub, 160, 0x0400u) <= 0) continue;
+                    string rawSub = sbSub.ToString();
+                    string[] splitTab = rawSub.Split(new char[] { '\t' }, 2);
+                    string lbl = StripMenuMnemonic(splitTab[0]);
+                    if (string.IsNullOrEmpty(lbl)) continue;
+                    string accel = (splitTab.Length > 1) ? splitTab[1].Trim() : "";
+                    bool disabled = (st & 0x00000003u) != 0 || cmdId == 0xFFFFFFFFu || cmdId == 0u;
+                    bool hasPopup = (st & 0x00000010u) != 0;
+                    if (hasPopup && cmdId == 0xFFFFFFFFu) continue;
+                    items.Add(new Dictionary<string, object> {
+                      { "label", lbl },
+                      { "shortcut", accel },
+                      { "cmdId", (long)cmdId },
+                      { "disabled", disabled },
+                      { "checked", (st & 0x00000008u) != 0 }
+                    });
+                  }
+                  while (items.Count > 0 && items[items.Count - 1].ContainsKey("separator")) {
+                    items.RemoveAt(items.Count - 1);
+                  }
+                  if (items.Count > 0) {
+                    nativeMenus[mappedSlot] = items;
+                    hasNativeMenu = true;
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+
+        resDict["hasTarget"] = true;
+        resDict["hwnd"] = target.ToInt64().ToString();
+        resDict["title"] = title;
+        resDict["processName"] = procName;
+        resDict["exePath"] = exePath;
+        resDict["hasNativeMenu"] = hasNativeMenu;
+        resDict["capabilities"] = new Dictionary<string, object> {
+          { "isMinimized", isMin },
+          { "isMaximized", isMax },
+          { "isHung", isHung },
+          { "canMinimize", canMin },
+          { "canMaximize", canMax },
+          { "canResize", canSize },
+          { "canClose", canClose },
+          { "canReceiveShortcuts", !isHung && !isMin && IsWindowVisible(target) }
+        };
+        resDict["nativeMenus"] = nativeMenus;
+        return "ok|completed|inspected";
+      }, "rejected");
+      if (!resDict.ContainsKey("hasTarget")) {
+        resDict["hasTarget"] = false;
+        resDict["reason"] = outcome;
+        resDict["capabilities"] = new Dictionary<string, object>();
+        resDict["nativeMenus"] = new Dictionary<string, object>();
+      }
+      return js.Serialize(resDict);
+    }
+
+    public static string InvokeFrontMenuCommand(IntPtr hWnd, uint cmdId) {
+      return RunQueued(900, (deadlineMs) => {
+        IntPtr target;
+        string why = "";
+        if (!ResolveSafeTargetWindow(hWnd, out target, out why)) return "err|rejected|" + why;
+        if (IsHungAppWindow(target)) return "err|rejected|target_not_responding";
+        if (IsIconic(target)) {
+          ShowWindowAsync(target, 9);
+          WaitUntil(() => !IsIconic(target), 120, deadlineMs);
+        }
+        ForceForeground(target, deadlineMs);
+        bool sent = PostMessage(target, 0x0111, new IntPtr((long)cmdId), IntPtr.Zero); // WM_COMMAND
+        if (!sent) {
+          int err = Marshal.GetLastWin32Error();
+          return "err|rejected|" + (err == 5 ? "elevated_target_uipi_blocked" : "wm_command_failed_" + err);
+        }
+        return "ok|completed|wm_command_sent";
+      }, "rejected");
+    }
+
+    public static string SendTargetKeyChord(IntPtr hWnd, byte[] vks) {
+      if (vks == null || vks.Length == 0) return "err|rejected|empty_keys";
+      return RunQueued(1000, (deadlineMs) => {
+        IntPtr target;
+        string why = "";
+        if (!ResolveSafeTargetWindow(hWnd, out target, out why)) return "err|rejected|" + why;
+        if (IsHungAppWindow(target)) return "err|rejected|target_not_responding";
+        if (IsIconic(target)) {
+          ShowWindowAsync(target, 9);
+          WaitUntil(() => !IsIconic(target), 140, deadlineMs);
+        }
+        bool fgOk = ForceForeground(target, deadlineMs);
+        if (!fgOk) return "err|rejected|focus_blocked_by_os";
+        uint sentCount;
+        string d = DispatchWinChordRaw(vks, out sentCount);
+        if (d.StartsWith("ok|")) return "ok|completed|sendinput_target";
+        return "err|rejected|" + d.Substring(4);
+      }, "rejected");
+    }
   }
 }
 "@
 
-Add-Type -TypeDefinition $fastCode -Language CSharp
+Add-Type -AssemblyName System.Web.Extensions -ErrorAction SilentlyContinue
+Add-Type -ReferencedAssemblies 'System.Web.Extensions' -TypeDefinition $fastCode -Language CSharp
 [TwoCodeFast.ShellOps]::ParentPid = $ParentPid
 [TwoCodeFast.ShellOps]::StartDesktopWorker()
 
@@ -945,6 +1156,54 @@ while ($true) {
       $st = if ($seg.Length -ge 2) { $seg[1] } else { 'rejected' }
       $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
       Reply $reqId $ok @{ hwnd = $parts[1]; moved = $ok; reason = $why; status = $st } $(if ($ok) { '' } else { $why }) $st
+    } else {
+      Reply $reqId $false $null 'invalid_hwnd' 'rejected'
+    }
+    continue
+  }
+
+  if ($cmd -eq 'front_menu_inspect') {
+    [int64]$hwndInt = 0
+    if ($parts.Count -ge 2) { [void][int64]::TryParse($parts[1], [ref]$hwndInt) }
+    try {
+      $jsonOut = [TwoCodeFast.ShellOps]::InspectFrontMenuJson([IntPtr]$hwndInt)
+      $parsedOut = $jsonOut | ConvertFrom-Json
+      Reply $reqId $true $parsedOut '' 'completed'
+    } catch {
+      Reply $reqId $false $null $_.Exception.Message 'rejected'
+    }
+    continue
+  }
+
+  if ($cmd -eq 'front_menu_cmd' -and $parts.Count -ge 3) {
+    [int64]$hwndInt = 0; [uint32]$cmdIdVal = 0
+    if ([int64]::TryParse($parts[1], [ref]$hwndInt) -and $hwndInt -gt 0 -and [uint32]::TryParse($parts[2], [ref]$cmdIdVal) -and $cmdIdVal -gt 0) {
+      $seg = ([TwoCodeFast.ShellOps]::InvokeFrontMenuCommand([IntPtr]$hwndInt, $cmdIdVal)).Split('|', 3)
+      $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
+      $st = if ($seg.Length -ge 2) { $seg[1] } else { 'rejected' }
+      $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
+      Reply $reqId $ok @{ hwnd = $parts[1]; cmdId = $cmdIdVal; status = $st } $(if ($ok) { '' } else { $why }) $st
+    } else {
+      Reply $reqId $false $null 'invalid_front_menu_cmd' 'rejected'
+    }
+    continue
+  }
+
+  if ($cmd -eq 'target_keys' -and $parts.Count -ge 3) {
+    [int64]$hwndInt = 0
+    if ([int64]::TryParse($parts[1], [ref]$hwndInt) -and $hwndInt -gt 0) {
+      $vkList = New-Object System.Collections.Generic.List[byte]
+      for ($i = 2; $i -lt $parts.Count; $i++) {
+        $vkInt = 0
+        if ([int]::TryParse($parts[$i], [ref]$vkInt) -and $vkInt -gt 0 -and $vkInt -lt 256) {
+          $vkList.Add([byte]$vkInt)
+        }
+      }
+      $seg = ([TwoCodeFast.ShellOps]::SendTargetKeyChord([IntPtr]$hwndInt, $vkList.ToArray())).Split('|', 3)
+      $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
+      $st = if ($seg.Length -ge 2) { $seg[1] } else { 'rejected' }
+      $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
+      Reply $reqId $ok @{ hwnd = $parts[1]; status = $st } $(if ($ok) { '' } else { $why }) $st
     } else {
       Reply $reqId $false $null 'invalid_hwnd' 'rejected'
     }

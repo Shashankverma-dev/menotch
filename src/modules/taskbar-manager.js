@@ -2619,7 +2619,7 @@ class TaskbarManager {
                   const incSec = cfgNow.allDisplays !== false;
                   this._nativeTransitionInFlight = true;
                   try {
-                    st = await this.mediaController.setTaskbarVisibility(false, incSec, incSec && this.isMacTahoeDesktop(cfgNow));
+                    st = await this.mediaController.setTaskbarVisibility(false, incSec, this.isMacTahoeDesktop(cfgNow));
                   } finally {
                     this._nativeTransitionInFlight = false;
                   }
@@ -4396,19 +4396,26 @@ class TaskbarManager {
         this.windowController.commitVisibility(displayId, pWin, true, 'openPopup');
         this.windowController.commitZOrder(displayId, pWin, true, zLevel, 'openPopup', 'TaskbarManager', zRole, zRelLevel);
         slot.phase = 'VISIBLE';
-        if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
-          try {
-            pWin.webContents.send('taskbar:popup-revealed', { popupId, clientReqId, kind: slot.kind });
-          } catch { }
-        }
 
         if (popupReq.focusable && !asTooltip) {
           try {
             pWin.setFocusable(true);
             pWin.focus();
+            pWin.webContents?.focus?.();
           } catch { }
         } else {
           try { pWin.setFocusable(false); } catch { }
+        }
+
+        if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
+          try {
+            pWin.webContents.send('taskbar:popup-revealed', {
+              popupId,
+              clientReqId,
+              kind: slot.kind,
+              focusable: Boolean(popupReq.focusable && !asTooltip)
+            });
+          } catch { }
         }
 
         const ownerWin = popupFromMacDock ? macDockWin : barWin;
@@ -5835,7 +5842,7 @@ class TaskbarManager {
       return Promise.resolve(false);
     }
 
-    const releaseEdge = !show && includeSecondary && this.isMacTahoeDesktop();
+    const releaseEdge = !show && this.isMacTahoeDesktop();
 
     return controller.setTaskbarVisibility(show, includeSecondary, releaseEdge).then(async (result) => {
       if (requestId !== this._nativeTaskbarRequestId || visGen !== this.nativeVisibilityGen || topoAtCall !== this.topologyGen) {
@@ -6377,7 +6384,9 @@ Add-Type -TypeDefinition $c -Language CSharp
     return '';
   }
 
-  async queryIntegratedSearch(rawQuery = '', rawCategory = 'all') {
+  async queryIntegratedSearch(rawQuery = '', rawCategory = 'all', clientSeq = 0) {
+    const queryGen = (this._latestSearchQueryGen = (this._latestSearchQueryGen || 0) + 1);
+    const isStaleSearch = () => queryGen !== this._latestSearchQueryGen;
     const q = String(rawQuery || '').trim().toLowerCase();
     const cat = String(rawCategory || 'all').toLowerCase();
     const settingsCatalog = [
@@ -6430,6 +6439,9 @@ Add-Type -TypeDefinition $c -Language CSharp
     let scoredFiles = [];
     if ((cat === 'all' || cat === 'files') && q.length >= 2 && typeof this.mediaController?.searchIndex === 'function') {
       const rawFiles = await this.mediaController.searchIndex(q);
+      if (isStaleSearch()) {
+        return { stale: true, seq: clientSeq, bestMatch: [], apps: [], files: [], settings: [] };
+      }
       scoredFiles = (Array.isArray(rawFiles) ? rawFiles : []).slice(0, 10).map(f => {
         const cleanTitle = this.sanitizeSearchTitle(f.name) || path.win32.basename(f.path || '');
         const dirName = f.path ? path.win32.dirname(f.path) : '';
@@ -6443,6 +6455,9 @@ Add-Type -TypeDefinition $c -Language CSharp
         return { item, score: scoreMatch(cleanTitle) };
       }).filter(x => x.item.title && x.item.target);
     }
+    if (isStaleSearch()) {
+      return { stale: true, seq: clientSeq, bestMatch: [], apps: [], files: [], settings: [] };
+    }
 
     let bestMatch = [];
     if (q) {
@@ -6454,6 +6469,9 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (candidates.length > 0) {
         const top = candidates[0].item;
         const topIcon = (top.kind === 'app' || top.kind === 'uwp') ? await this.resolveSearchIcon(top) : '';
+        if (isStaleSearch()) {
+          return { stale: true, seq: clientSeq, bestMatch: [], apps: [], files: [], settings: [] };
+        }
         bestMatch = [{ ...top, icon: topIcon }];
         scoredApps = scoredApps.filter(x => !(x.item.kind === top.kind && x.item.target === top.target));
         scoredSettings = scoredSettings.filter(x => !(x.item.kind === top.kind && x.item.target === top.target));
@@ -6465,10 +6483,13 @@ Add-Type -TypeDefinition $c -Language CSharp
       ...item,
       icon: await this.resolveSearchIcon(item)
     })));
+    if (isStaleSearch()) {
+      return { stale: true, seq: clientSeq, bestMatch: [], apps: [], files: [], settings: [] };
+    }
     const settings = scoredSettings.slice(0, 5).map(x => x.item);
     const files = scoredFiles.slice(0, 8).map(x => x.item);
 
-    return { bestMatch, apps, files, settings };
+    return { seq: clientSeq, bestMatch, apps, files, settings };
   }
 
   triggerSearch() {
@@ -6545,6 +6566,27 @@ Add-Type -TypeDefinition $c -Language CSharp
       bindMc('apps-catalog-changed', (info) => {
         if (typeof this._scheduleCatalogRefresh === 'function') {
           this._scheduleCatalogRefresh(info?.reason || 'native-catalog-changed', info?.pkg || info?.family || '');
+        }
+      });
+
+      bindMc('wlan-event', () => {
+        if (this._wlanRefreshTimer) clearTimeout(this._wlanRefreshTimer);
+        this._wlanRefreshTimer = setTimeout(async () => {
+          this._wlanRefreshTimer = null;
+          if (this.isDestroyed || typeof this.mediaController?.getNetState !== 'function') return;
+          try {
+            const net = await this.mediaController.getNetState();
+            if (net) this.broadcast('taskbar:net-state-updated', net);
+          } catch { }
+        }, 220);
+        if (typeof this._wlanRefreshTimer.unref === 'function') this._wlanRefreshTimer.unref();
+      });
+
+      bindMc('radio-changed', (radioEv) => {
+        if (radioEv && this._wlanRefreshTimer == null && typeof this.mediaController?.getNetState === 'function') {
+          this.mediaController.getNetState().then((net) => {
+            if (!this.isDestroyed && net) this.broadcast('taskbar:net-state-updated', net);
+          }).catch(() => { });
         }
       });
 
@@ -6873,6 +6915,7 @@ Add-Type -TypeDefinition $c -Language CSharp
         if (this._nativeShownCheckTimer) clearTimeout(this._nativeShownCheckTimer);
         const topoAtEvent = this.topologyGen;
         const visibilityAtEvent = this.nativeVisibilityGen;
+        let overlayWaitCount = 0;
         const stale = () => visibilityAtEvent !== this.nativeVisibilityGen ||
           topoAtEvent !== this.topologyGen || !this.settings.customTaskbar?.enabled ||
           this._startupRecoveryInProgress || this._nativeTransitionInFlight ||
@@ -6884,30 +6927,37 @@ Add-Type -TypeDefinition $c -Language CSharp
             try {
               let st = await this.mediaController.getNativeTaskbarVisibilityAsync(tbCfg.allDisplays !== false);
               if (!st?.ok || st.primaryVisible == null || stale()) return;
+              // Never treat Start Menu / Action Center / Windows Search opening or recent shell flyouts as Explorer rejecting taskbar replacement.
+              const recentShellTrigger = (Date.now() - (this._lastShellOverlayTriggerAt || 0)) < 2600;
+              if ((st.shellOverlayOpen || recentShellTrigger) && overlayWaitCount < 8) {
+                overlayWaitCount++;
+                this._nativeShownCheckTimer = setTimeout(runShownCheck, 650);
+                return;
+              }
               if (st.primaryVisible || (tbCfg.allDisplays !== false && st.partial)) {
                 const now = Date.now();
-                if (!this._nativeShownRepairWindowStart || (now - this._nativeShownRepairWindowStart) > 15000) {
+                if (!this._nativeShownRepairWindowStart || (now - this._nativeShownRepairWindowStart) > 20000) {
                   this._nativeShownRepairWindowStart = now;
                   this._nativeShownRepairAttempts = 0;
                 }
                 const sinceLast = now - (this._lastShellRepair || 0);
-                // Bounded recovery: at most 2 repair attempts per 15s window (never a hide loop).
-                if ((this._nativeShownRepairAttempts || 0) < 2 && sinceLast >= 450) {
+                // Bounded recovery: up to 3 repair attempts per 20s window outside shell overlays.
+                if ((this._nativeShownRepairAttempts || 0) < 3 && sinceLast >= 450) {
                   this._nativeShownRepairAttempts = (this._nativeShownRepairAttempts || 0) + 1;
                   this._lastShellRepair = now;
                   const all = tbCfg.allDisplays !== false;
                   this._nativeTransitionInFlight = true;
                   try {
-                    st = await this.mediaController.setTaskbarVisibility(false, all, all && this.isMacTahoeDesktop());
+                    st = await this.mediaController.setTaskbarVisibility(false, all, this.isMacTahoeDesktop(tbCfg));
                   } finally {
                     this._nativeTransitionInFlight = false;
                   }
                   if (stale() || st?.primaryVisible == null) return;
-                  if (st.primaryVisible === true && (this._nativeShownRepairAttempts || 0) < 2) {
-                    this._nativeShownCheckTimer = setTimeout(runShownCheck, 520);
+                  if (st.primaryVisible === true && (this._nativeShownRepairAttempts || 0) < 3) {
+                    this._nativeShownCheckTimer = setTimeout(runShownCheck, 540);
                     return;
                   }
-                } else if ((this._nativeShownRepairAttempts || 0) < 2 && sinceLast < 450) {
+                } else if ((this._nativeShownRepairAttempts || 0) < 3 && sinceLast < 450) {
                   this._nativeShownCheckTimer = setTimeout(runShownCheck, Math.max(120, 480 - sinceLast));
                   return;
                 }
@@ -6915,7 +6965,7 @@ Add-Type -TypeDefinition $c -Language CSharp
                 this._nativeShownRepairAttempts = 0;
                 this._nativeShownRepairWindowStart = 0;
               }
-              if (topoAtEvent === this.topologyGen && st.primaryVisible === true && (this._nativeShownRepairAttempts || 0) >= 2) {
+              if (topoAtEvent === this.topologyGen && st.primaryVisible === true && (this._nativeShownRepairAttempts || 0) >= 3) {
                 this.handleNativeTaskbarVisibilityFailure('Native Windows taskbar reappeared; switched to safe overlay mode');
               } else if (topoAtEvent === this.topologyGen && st) {
                 const wasPartial = this._nativePartialVisibility;
@@ -6929,7 +6979,7 @@ Add-Type -TypeDefinition $c -Language CSharp
             } catch { }
           }
         };
-        this._nativeShownCheckTimer = setTimeout(runShownCheck, 320);
+        this._nativeShownCheckTimer = setTimeout(runShownCheck, 360);
       });
 
       bindMc('shell-taskbar-recreated', () => {
@@ -7239,18 +7289,17 @@ Add-Type -TypeDefinition $c -Language CSharp
     ipcMain.handle('taskbar:set-radio', async (_event, kind, on) => {
       if (this.mediaController && typeof this.mediaController.setRadio === 'function') {
         const res = await this.mediaController.setRadio(kind, on);
-        const net = typeof this.mediaController.getNetState === 'function'
-          ? await this.mediaController.getNetState()
-          : null;
+        const net = (res && res.net)
+          ? res.net
+          : (typeof this.mediaController.getNetState === 'function' ? await this.mediaController.getNetState() : null);
         const ok = Boolean(res?.ok);
-        const fb = !ok ? (String(kind).includes('wifi') ? 'ms-settings:network-wifi' : 'ms-settings:bluetooth') : null;
         return {
-          ...this.actionResult(ok, { ...(res || {}), net }, ok ? '' : (res?.why || 'radio_toggle_failed'), fb),
+          ...this.actionResult(ok, { ...(res || {}), net }, ok ? '' : (res?.why || 'radio_toggle_failed')),
           ...(res || {}),
           net
         };
       }
-      return { ...this.actionResult(false, null, 'radio_helper_unavailable', String(kind).includes('wifi') ? 'ms-settings:network-wifi' : 'ms-settings:bluetooth') };
+      return { ...this.actionResult(false, null, 'radio_helper_unavailable') };
     });
     ipcMain.handle('taskbar:get-net-state', async () => {
       if (this.mediaController && typeof this.mediaController.getNetState === 'function') {
@@ -7260,31 +7309,21 @@ Add-Type -TypeDefinition $c -Language CSharp
       }
       return { ...this.actionResult(false, { none: true }, 'net_helper_unavailable'), none: true };
     });
-    ipcMain.handle('taskbar:scan-wifi', async () => {
+    ipcMain.handle('taskbar:scan-wifi', async (_event, activeScan = true) => {
       if (this.mediaController && typeof this.mediaController.scanWifiNetworks === 'function') {
-        const data = await this.mediaController.scanWifiNetworks();
-        return { ...this.actionResult(true, data, '', data?.hasAdapter === false ? 'ms-settings:network-wifi' : null), ...(data || {}) };
+        const data = await this.mediaController.scanWifiNetworks(Boolean(activeScan));
+        const ok = Boolean(data?.ok !== false);
+        return { ...this.actionResult(ok, data, data?.why || ''), ...(data || {}) };
       }
-      return { ...this.actionResult(false, { on: false, networks: [] }, 'wifi_scanner_unavailable', 'ms-settings:network-wifi'), on: false, networks: [] };
+      return { ...this.actionResult(false, { ok: false, on: false, networks: [] }, 'wifi_scanner_unavailable'), ok: false, on: false, networks: [] };
     });
     ipcMain.handle('taskbar:connect-wifi', async (_event, payload) => {
       if (this.mediaController && typeof this.mediaController.connectWifi === 'function') {
         const res = await this.mediaController.connectWifi(payload);
-        let fb = null;
-        if (res?.enterprise) {
-          fb = 'ms-availablenetworks:';
-          try {
-            const netProc = spawn('explorer.exe', ['ms-availablenetworks:'], { detached: true, stdio: 'ignore', shell: false });
-            netProc.unref();
-          } catch (err) {
-            console.warn('[TaskbarManager] ms-availablenetworks failed during enterprise wifi connect:', err?.message || err);
-            fb = 'ms-settings:network-wifi';
-            shell.openExternal('ms-settings:network-wifi').catch((e2) => console.warn('[TaskbarManager] settings wifi fallback failed:', e2?.message || e2));
-          }
-        }
-        return { ...this.actionResult(Boolean(res?.ok), res, res?.why || '', fb), ...(res || {}) };
+        // Never auto-open Windows Settings; return structured enterprise/credential states cleanly to UI
+        return { ...this.actionResult(Boolean(res?.ok), res, res?.why || ''), ...(res || {}) };
       }
-      return { ...this.actionResult(false, null, 'wifi_connect_unavailable', 'ms-settings:network-wifi') };
+      return { ...this.actionResult(false, null, 'wifi_connect_unavailable') };
     });
     ipcMain.handle('taskbar:open-windows-wifi-panel', async () => {
       const flyRes = await this.spawnDetachedChecked('explorer.exe', ['ms-availablenetworks:'], { fallback: 'ms-settings:network-wifi' });
@@ -7305,35 +7344,67 @@ Add-Type -TypeDefinition $c -Language CSharp
         const res = await this.mediaController.disconnectWifi();
         return { ...this.actionResult(Boolean(res?.ok), res, res?.why || ''), ...(res || {}) };
       }
-      return this.actionResult(false, null, 'wifi_disconnect_unavailable', 'ms-settings:network-wifi');
+      return this.actionResult(false, null, 'wifi_disconnect_unavailable');
     });
     ipcMain.handle('taskbar:forget-wifi', async (_event, ssid) => {
       if (this.mediaController && typeof this.mediaController.forgetWifi === 'function') {
         const res = await this.mediaController.forgetWifi(ssid);
         return { ...this.actionResult(Boolean(res?.ok), res, res?.why || ''), ...(res || {}) };
       }
-      return this.actionResult(false, null, 'wifi_forget_unavailable', 'ms-settings:network-wifi');
+      return this.actionResult(false, null, 'wifi_forget_unavailable');
     });
-    ipcMain.handle('taskbar:get-bt-devices', async () => {
+    ipcMain.handle('taskbar:get-bt-devices', async (_event, discoverable = false) => {
       if (this.mediaController && typeof this.mediaController.getBluetoothDevices === 'function') {
-        const res = await this.mediaController.getBluetoothDevices();
-        return { ...this.actionResult(true, res, '', 'ms-settings:bluetooth'), ...(res || {}) };
+        const res = await this.mediaController.getBluetoothDevices(Boolean(discoverable));
+        const ok = Boolean(res?.ok !== false);
+        return { ...this.actionResult(ok, res, res?.why || ''), ...(res || {}) };
       }
-      return { ...this.actionResult(false, { on: false, devices: [] }, 'bluetooth_helper_unavailable', 'ms-settings:bluetooth'), on: false, devices: [] };
+      return { ...this.actionResult(false, { ok: false, on: false, paired: [], available: [], devices: [] }, 'bluetooth_helper_unavailable'), ok: false, on: false, paired: [], available: [], devices: [] };
     });
     ipcMain.handle('taskbar:toggle-bt-device', async (_event, devId, connect) => {
       if (this.mediaController && typeof this.mediaController.toggleBluetoothDevice === 'function') {
         const res = await this.mediaController.toggleBluetoothDevice(devId, connect);
-        if (res?.fallbackSettings) {
-          shell.openExternal('ms-settings:bluetooth').catch((err) => console.warn('[TaskbarManager] ms-settings:bluetooth fallback failed:', err?.message || err));
-        }
+        // Never auto-open Windows Settings on unsupported profiles; let UI present honest feedback + manual Settings button
         return {
-          ...this.actionResult(Boolean(res?.ok), res, res?.why || (res?.ok ? '' : 'bt_toggle_failed'), res?.fallbackSettings ? 'ms-settings:bluetooth' : null),
+          ...this.actionResult(Boolean(res?.ok), res, res?.why || (res?.ok ? '' : 'bt_toggle_failed')),
           ...(res || {})
         };
       }
-      shell.openExternal('ms-settings:bluetooth').catch((err) => console.warn('[TaskbarManager] ms-settings:bluetooth fallback failed:', err?.message || err));
-      return { ...this.actionResult(false, null, 'bluetooth_helper_unavailable', 'ms-settings:bluetooth'), fallbackSettings: true };
+      return { ...this.actionResult(false, null, 'bluetooth_helper_unavailable'), unsupportedAction: true };
+    });
+    ipcMain.handle('taskbar:pair-bt-device', async (_event, devId) => {
+      if (this.mediaController && typeof this.mediaController.pairBluetoothDevice === 'function') {
+        const res = await this.mediaController.pairBluetoothDevice(devId);
+        return { ...this.actionResult(Boolean(res?.ok), res, res?.why || ''), ...(res || {}) };
+      }
+      return { ...this.actionResult(false, null, 'bluetooth_helper_unavailable') };
+    });
+    ipcMain.handle('taskbar:unpair-bt-device', async (_event, devId) => {
+      if (this.mediaController && typeof this.mediaController.unpairBluetoothDevice === 'function') {
+        const res = await this.mediaController.unpairBluetoothDevice(devId);
+        return { ...this.actionResult(Boolean(res?.ok), res, res?.why || ''), ...(res || {}) };
+      }
+      return { ...this.actionResult(false, null, 'bluetooth_helper_unavailable') };
+    });
+    ipcMain.handle('taskbar:inspect-front-menu', async (_event, hwnd = 0) => {
+      if (this.mediaController && typeof this.mediaController.inspectFrontMenuAsync === 'function') {
+        return await this.mediaController.inspectFrontMenuAsync(hwnd);
+      }
+      return { hasTarget: false, capabilities: {}, nativeMenus: {} };
+    });
+    ipcMain.handle('taskbar:invoke-front-menu-cmd', async (_event, hwnd, cmdId) => {
+      if (this.mediaController && typeof this.mediaController.invokeFrontMenuCmdAsync === 'function') {
+        const res = await this.mediaController.invokeFrontMenuCmdAsync(hwnd, cmdId);
+        return this.actionResult(Boolean(res?.ok), res, res?.reason || '');
+      }
+      return this.actionResult(false, null, 'front_menu_helper_unavailable');
+    });
+    ipcMain.handle('taskbar:send-target-keys', async (_event, hwnd, vks) => {
+      if (this.mediaController && typeof this.mediaController.sendTargetKeysAsync === 'function') {
+        const res = await this.mediaController.sendTargetKeysAsync(hwnd, vks);
+        return this.actionResult(Boolean(res?.ok), res, res?.reason || '');
+      }
+      return this.actionResult(false, null, 'target_keys_helper_unavailable');
     });
     ipcMain.handle('taskbar:set-brightness', async (_event, val) => {
       if (this.mediaController && typeof this.mediaController.setBrightnessAsync === 'function') {
@@ -7577,7 +7648,7 @@ Add-Type -TypeDefinition $c -Language CSharp
     });
     ipcMain.handle('taskbar:search-query', async (_event, payload = {}) => {
       try {
-        return await this.queryIntegratedSearch(payload?.query || '', payload?.category || 'all');
+        return await this.queryIntegratedSearch(payload?.query || '', payload?.category || 'all', Number(payload?.seq || 0));
       } catch (err) {
         console.warn('[TaskbarManager] search-query failed:', err?.message || err);
         return { apps: [], files: [], settings: [], ok: false, reason: err?.message || 'search_failed' };
@@ -7645,15 +7716,11 @@ Add-Type -TypeDefinition $c -Language CSharp
         return { ...this.actionResult(true, { target: 'ms-settings:sound' }, '', 'ms-settings:sound'), target: 'ms-settings:sound' };
       } catch (err) {
         console.warn('[TaskbarManager] open-sound-settings shell.openExternal failed:', err?.message || err);
-        try {
-          exec('start ms-settings:sound', () => { });
-          return { ...this.actionResult(true, { target: 'ms-settings:sound' }, 'opened_via_shell_fallback', 'exec-start'), target: 'ms-settings:sound' };
-        } catch (err2) {
-          return this.actionResult(false, null, err2?.message || 'Unable to open sound settings', 'ms-settings:sound');
-        }
+        return this.actionResult(false, null, err?.message || 'Unable to open sound settings', 'ms-settings:sound');
       }
     });
     ipcMain.handle('taskbar:open-notifications', async () => {
+      this._lastShellOverlayTriggerAt = Date.now();
       if (this.mediaController && typeof this.mediaController.triggerActionCenterAsync === 'function') {
         const res = await this.mediaController.triggerActionCenterAsync();
         return { ...this.actionResult(Boolean(res?.ok), res?.data || { target: 'action-center' }, res?.reason || '', 'ms-settings:notifications'), target: 'action-center' };
@@ -7669,6 +7736,7 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (this._startMenuInFlight) {
         return this.actionResult(false, { target: 'start-menu' }, 'start_trigger_in_flight');
       }
+      this._lastShellOverlayTriggerAt = Date.now();
       const now = Date.now();
       if (this._lastStartMenuTriggerAt && (now - this._lastStartMenuTriggerAt) < 260) {
         return this.actionResult(false, { target: 'start-menu' }, 'start_trigger_debounced');
@@ -7706,6 +7774,7 @@ Add-Type -TypeDefinition $c -Language CSharp
     });
     ipcMain.handle('taskbar:trigger-search', async () => {
       if (this.settings.customTaskbar?.searchMode !== 'native') return this.actionResult(false, null, 'integrated_search_selected');
+      this._lastShellOverlayTriggerAt = Date.now();
       if (this.mediaController && typeof this.mediaController.triggerSearchAsync === 'function') {
         const res = await this.mediaController.triggerSearchAsync();
         return this.actionResult(Boolean(res?.ok), res?.data || { target: 'windows-search' }, res?.reason || '');
@@ -7713,6 +7782,7 @@ Add-Type -TypeDefinition $c -Language CSharp
       return this.actionResult(false, null, 'search_helper_unavailable');
     });
     ipcMain.handle('taskbar:trigger-chevron', async () => {
+      this._lastShellOverlayTriggerAt = Date.now();
       if (this.mediaController && typeof this.mediaController.triggerChevronAsync === 'function') {
         const res = await this.mediaController.triggerChevronAsync();
         return this.actionResult(Boolean(res?.ok), res?.data || { target: 'chevron' }, res?.reason || '');
@@ -7720,6 +7790,7 @@ Add-Type -TypeDefinition $c -Language CSharp
       return this.actionResult(false, null, 'chevron_helper_unavailable');
     });
     ipcMain.handle('taskbar:trigger-action-center', async () => {
+      this._lastShellOverlayTriggerAt = Date.now();
       if (this.mediaController && typeof this.mediaController.triggerActionCenterAsync === 'function') {
         const res = await this.mediaController.triggerActionCenterAsync();
         return this.actionResult(Boolean(res?.ok), res?.data || { target: 'action-center' }, res?.reason || '', 'ms-settings:notifications');
@@ -8476,7 +8547,10 @@ Add-Type -TypeDefinition $c -Language CSharp
           if (wantFocus) {
             const dId = this.getDisplayIdForWindow(win);
             if (dId !== null) this.setWinIgnoreMouse(win, dId, false);
-            win.focus();
+            if (win.isVisible()) {
+              win.focus();
+              win.webContents?.focus?.();
+            }
           }
           return this.actionResult(true, { focusable: wantFocus });
         } catch (err) {

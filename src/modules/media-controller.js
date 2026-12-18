@@ -505,15 +505,19 @@ class MediaSessionController extends EventEmitter {
     const nextMute = !this.currentVolume.muted;
     return this._sendRequest(`mute ${nextMute ? 1 : 0}`, 1500, { muted: nextMute }, 'mute');
   }
-  triggerStartMenu() { this._sendFastRequest('start_menu', 2600, { target: 'start-menu' }, 'start', true, { waitForReady: true, readyTimeoutMs: 6000 }).catch(() => {}); }
-  triggerStartMenuAsync() { return this._sendFastRequest('start_menu', 2600, { target: 'start-menu' }, 'start', true, { waitForReady: true, readyTimeoutMs: 6000 }); }
-  triggerSearch() { this._sendFastRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search').catch(() => {}); }
-  triggerSearchAsync() { return this._sendFastRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search'); }
+  extendNativeShownCooldown(ms = 2600) {
+    const val = Math.max(400, Math.min(8000, Math.round(Number(ms) || 2600)));
+    this.sendCommand(`native_cooldown ${val}`);
+  }
+  triggerStartMenu() { this.extendNativeShownCooldown(2600); this._sendFastRequest('start_menu', 2600, { target: 'start-menu' }, 'start', true, { waitForReady: true, readyTimeoutMs: 6000 }).catch(() => {}); }
+  triggerStartMenuAsync() { this.extendNativeShownCooldown(2600); return this._sendFastRequest('start_menu', 2600, { target: 'start-menu' }, 'start', true, { waitForReady: true, readyTimeoutMs: 6000 }); }
+  triggerSearch() { this.extendNativeShownCooldown(2200); this._sendFastRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search').catch(() => {}); }
+  triggerSearchAsync() { this.extendNativeShownCooldown(2200); return this._sendFastRequest(`win_chord ${0x53}`, 2000, { target: 'search' }, 'search'); }
   searchIndex(query) {
     const q = String(query || '').trim();
     if (q.length < 2) return Promise.resolve([]);
     const b64 = Buffer.from(q, 'utf8').toString('base64');
-    return this._sendRequest(`search_index ${b64}`, 2400, { items: [] }, 'sq')
+    return this._sendRequest(`search_index ${b64}`, 3200, { items: [] }, 'sq')
       .then((res) => {
         if (Array.isArray(res?.data?.items)) return res.data.items;
         return Array.isArray(res?.data) ? res.data : [];
@@ -523,16 +527,16 @@ class MediaSessionController extends EventEmitter {
     return this._sendRequest('get_start_apps', 9000, { items: [] }, 'apps')
       .then((res) => (Array.isArray(res?.data?.items) ? res.data.items : []));
   }
-  triggerChevron() { this._sendFastRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev').catch(() => {}); }
-  triggerChevronAsync() { return this._sendFastRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev'); }
-  triggerActionCenter() { this._sendFastRequest('action_center', 2000, { target: 'action-center' }, 'ac').catch(() => {}); }
-  triggerActionCenterAsync() { return this._sendFastRequest('action_center', 2000, { target: 'action-center' }, 'ac'); }
+  triggerChevron() { this.extendNativeShownCooldown(2400); this._sendFastRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev').catch(() => {}); }
+  triggerChevronAsync() { this.extendNativeShownCooldown(2400); return this._sendFastRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev'); }
+  triggerActionCenter() { this.extendNativeShownCooldown(2400); this._sendFastRequest('action_center', 2000, { target: 'action-center' }, 'ac').catch(() => {}); }
+  triggerActionCenterAsync() { this.extendNativeShownCooldown(2400); return this._sendFastRequest('action_center', 2000, { target: 'action-center' }, 'ac'); }
   hideTaskbar(includeSecondary = true, _releaseEdge = false) {
     this.sendCommand(`taskbar_hide ${includeSecondary ? 1 : 0} 0`);
   }
   showTaskbar() { this.sendCommand('taskbar_show'); }
   setTaskbarVisibility(visible, includeSecondary = true, releaseEdge = false) {
-    const cmd = visible ? 'taskbar_show' : `taskbar_hide ${includeSecondary ? 1 : 0} ${releaseEdge && includeSecondary ? 1 : 0}`;
+    const cmd = visible ? 'taskbar_show' : `taskbar_hide ${includeSecondary ? 1 : 0} ${releaseEdge ? 1 : 0}`;
     return this._sendRequest(
       cmd,
       9000,
@@ -735,8 +739,8 @@ class MediaSessionController extends EventEmitter {
   }
   toggleShowDesktop() { this._sendFastRequest('show_desktop', 2000, { target: 'show-desktop' }, 'desk').catch(() => {}); }
   toggleShowDesktopAsync() { return this._sendFastRequest('show_desktop', 2000, { target: 'show-desktop' }, 'desk'); }
-  triggerTaskView() { this._sendFastRequest('task_view', 2000, { target: 'task-view' }, 'tv').catch(() => {}); }
-  triggerTaskViewAsync() { return this._sendFastRequest('task_view', 2000, { target: 'task-view' }, 'tv'); }
+  triggerTaskView() { this.extendNativeShownCooldown(2200); this._sendFastRequest('task_view', 2000, { target: 'task-view' }, 'tv').catch(() => {}); }
+  triggerTaskViewAsync() { this.extendNativeShownCooldown(2200); return this._sendFastRequest('task_view', 2000, { target: 'task-view' }, 'tv'); }
   openRunDialog() { this.sendCommand('run_dialog'); }
   openRunDialogAsync() { return this._sendRequest('run_dialog', 2000, { target: 'run-dialog' }, 'run'); }
   getBatteryStatus() {
@@ -917,18 +921,59 @@ class MediaSessionController extends EventEmitter {
   }
 
   getNetState() {
-    return this._sendRequest('net', 1500, () => this.currentNet, 'net')
+    return this._sendRequest('net', 2500, () => this.currentNet, 'net')
       .then((res) => (res.ok && res.data) ? res.data : this.currentNet);
   }
 
   setRadio(kind, on) {
-    return this._sendRequest(`radio ${kind} ${on ? 1 : 0}`, 3000, { kind, on: Boolean(on), ok: false }, 'rad')
+    return this._sendRequest(`radio ${kind} ${on ? 1 : 0}`, 4500, { kind, on: Boolean(on), ok: false }, 'rad')
       .then((res) => res.data || { kind, on: Boolean(on), ok: false, why: res.reason });
   }
 
-  scanWifiNetworks() {
-    return this._sendRequest('wifi_scan', 7500, { on: false, hasAdapter: true, networks: [] }, 'wscan')
-      .then((res) => res.data || { on: false, hasAdapter: true, networks: [] });
+  pairBluetoothDevice(id) {
+    if (!id) return Promise.resolve({ ok: false, why: 'missing_device_id' });
+    const b64 = Buffer.from(String(id), 'utf8').toString('base64');
+    return this._sendRequest(`bt_pair ${b64} 0`, 6500, { id, ok: false, paired: false, why: 'pairing_timeout' }, 'btp')
+      .then((res) => res.data || { id, ok: false, paired: false, why: res.reason });
+  }
+
+  unpairBluetoothDevice(id) {
+    if (!id) return Promise.resolve({ ok: false, why: 'missing_device_id' });
+    const b64 = Buffer.from(String(id), 'utf8').toString('base64');
+    return this._sendRequest(`bt_pair ${b64} 1`, 4500, { id, ok: false, paired: true, unpair: true, why: 'unpair_timeout' }, 'btu')
+      .then((res) => res.data || { id, ok: false, paired: true, unpair: true, why: res.reason });
+  }
+
+  inspectFrontMenuAsync(hwnd = 0) {
+    const h = String(hwnd || '0').trim();
+    const arg = /^\d+$/.test(h) ? h : '0';
+    return this._sendFastRequest(`front_menu_inspect ${arg}`, 900, { hasTarget: false, capabilities: {}, nativeMenus: {} }, 'fmi', false)
+      .then((res) => res?.data || { hasTarget: false, capabilities: {}, nativeMenus: {} });
+  }
+
+  invokeFrontMenuCmdAsync(hwnd, cmdId) {
+    const h = String(hwnd || '').trim();
+    const cid = Math.round(Number(cmdId) || 0);
+    if (!/^\d+$/.test(h) || h === '0' || cid <= 0) {
+      return Promise.resolve({ ok: false, reason: 'invalid_front_menu_cmd' });
+    }
+    return this._sendFastRequest(`front_menu_cmd ${h} ${cid}`, 1200, { ok: false }, 'fmc', false)
+      .then((res) => ({ ok: Boolean(res?.ok), reason: res?.reason || '', status: res?.status || '' }));
+  }
+
+  sendTargetKeysAsync(hwnd, vks = []) {
+    const h = String(hwnd || '').trim();
+    const list = Array.isArray(vks) ? vks.map(v => Math.round(Number(v) || 0)).filter(v => v > 0 && v < 256) : [];
+    if (!/^\d+$/.test(h) || h === '0' || list.length === 0) {
+      return Promise.resolve({ ok: false, reason: 'invalid_target_keys' });
+    }
+    return this._sendFastRequest(`target_keys ${h} ${list.join(' ')}`, 1400, { ok: false }, 'tk', false)
+      .then((res) => ({ ok: Boolean(res?.ok), reason: res?.reason || '', status: res?.status || '' }));
+  }
+
+  scanWifiNetworks(activeScan = true) {
+    return this._sendRequest(`wifi_scan ${activeScan ? 1 : 0}`, 9500, { ok: false, on: false, hasAdapter: true, networks: [], why: 'scan_timeout' }, 'wscan')
+      .then((res) => res.data || { ok: false, on: false, hasAdapter: true, networks: [], why: res.reason });
   }
 
   connectWifi(ssidOrPayload) {
@@ -938,7 +983,7 @@ class MediaSessionController extends EventEmitter {
       : String(ssidOrPayload);
     const b64 = Buffer.from(raw, 'utf8').toString('base64');
     const ssidLabel = (typeof ssidOrPayload === 'object') ? (ssidOrPayload.ssid || '') : String(ssidOrPayload);
-    return this._sendRequest(`wifi_connect ${b64}`, 9500, { ok: false, ssid: ssidLabel }, 'wconn')
+    return this._sendRequest(`wifi_connect ${b64}`, 11500, { ok: false, ssid: ssidLabel, why: 'connect_timeout' }, 'wconn')
       .then((res) => res.data || { ok: false, ssid: ssidLabel, why: res.reason });
   }
 
@@ -954,16 +999,16 @@ class MediaSessionController extends EventEmitter {
       .then((res) => res.data || { ok: false, ssid });
   }
 
-  getBluetoothDevices() {
-    return this._sendRequest('bt_list', 4000, { on: false, devices: [] }, 'btl')
-      .then((res) => res.data || { on: false, devices: [] });
+  getBluetoothDevices(includeDiscoverable = false) {
+    return this._sendRequest(`bt_list ${includeDiscoverable ? 1 : 0}`, 5500, { ok: false, on: false, paired: [], available: [], devices: [], why: 'bt_scan_timeout' }, 'btl')
+      .then((res) => res.data || { ok: false, on: false, paired: [], available: [], devices: [], why: res.reason });
   }
 
   toggleBluetoothDevice(id, connect) {
-    if (!id) return Promise.resolve({ ok: false, fallbackSettings: true });
+    if (!id) return Promise.resolve({ ok: false, unsupportedAction: true, why: 'missing_device_id' });
     const b64 = Buffer.from(String(id), 'utf8').toString('base64');
-    return this._sendRequest(`bt_toggle_dev ${b64} ${connect ? 1 : 0}`, 5500, { ok: false, fallbackSettings: true }, 'btt')
-      .then((res) => res.data || { ok: false, fallbackSettings: true });
+    return this._sendRequest(`bt_toggle_dev ${b64} ${connect ? 1 : 0}`, 6000, { ok: false, id, unsupportedAction: true, why: 'bt_toggle_timeout' }, 'btt')
+      .then((res) => res.data || { ok: false, id, unsupportedAction: true, why: res.reason });
   }
 
   getBrightnessInfo() {
@@ -1019,10 +1064,10 @@ class MediaSessionController extends EventEmitter {
   triggerEmojiAsync() { return this._sendRequest(`win_chord ${0xBE}`, 2000, { target: 'emoji' }, 'emoji'); }
   triggerCast() { this.sendCommand(`win_chord ${0x4B}`); }
   triggerCastAsync() { return this._sendRequest(`win_chord ${0x4B}`, 2000, { target: 'cast' }, 'cast'); }
-  triggerPowerMenu() { this._sendFastRequest('power_menu', 2000, { target: 'power-menu' }, 'pm').catch(() => {}); }
-  triggerPowerMenuAsync() { return this._sendFastRequest('power_menu', 2000, { target: 'power-menu' }, 'pm'); }
-  openWidgets() { this._sendFastRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg').catch(() => {}); }
-  openWidgetsAsync() { return this._sendFastRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg'); }
+  triggerPowerMenu() { this.extendNativeShownCooldown(2200); this._sendFastRequest('power_menu', 2000, { target: 'power-menu' }, 'pm').catch(() => {}); }
+  triggerPowerMenuAsync() { this.extendNativeShownCooldown(2200); return this._sendFastRequest('power_menu', 2000, { target: 'power-menu' }, 'pm'); }
+  openWidgets() { this.extendNativeShownCooldown(2200); this._sendFastRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg').catch(() => {}); }
+  openWidgetsAsync() { this.extendNativeShownCooldown(2200); return this._sendFastRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg'); }
   showDesktop() { this.toggleShowDesktop(); }
 
   syncDwmPreviews(slots, opts = {}) {
@@ -1227,6 +1272,16 @@ class MediaSessionController extends EventEmitter {
 
       if (data.bt_toggle_dev) {
         this.emit('bt-toggle-dev', data.bt_toggle_dev);
+        return;
+      }
+
+      if (data.bt_pair) {
+        this.emit('bt-pair', data.bt_pair);
+        return;
+      }
+
+      if (data.wlan_event) {
+        this.emit('wlan-event', data.wlan_event);
         return;
       }
 

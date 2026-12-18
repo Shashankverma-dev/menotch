@@ -1311,6 +1311,23 @@ body {
   color: #fff;
 }
 
+.tb-mac-menu-item:disabled,
+.tb-mac-menu-item.is-disabled {
+  opacity: 0.42;
+  cursor: default;
+  pointer-events: none;
+}
+
+.tb-mac-menu-items {
+  max-height: min(64vh, 460px);
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.tb-mac-menu-item.is-checked {
+  padding-left: 6px;
+}
+
 .tb-mac-menu-item kbd {
   color: rgba(226, 232, 240, 0.64);
   font: 500 10px/1 "Segoe UI", system-ui, sans-serif;
@@ -8601,6 +8618,48 @@ body.role-popup #tbContextMenu .tb-ctx-section-label {
 
 .tb-qs-sub-retry-btn:hover {
   background: var(--lg-tile-hover, rgba(255, 255, 255, 0.14));
+}
+
+.tb-qs-section-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  opacity: 0.62;
+  padding: 6px 4px 2px;
+}
+
+.tb-qs-inline-banner {
+  margin: 4px 2px 6px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(251, 191, 36, 0.28);
+  font-size: 11px;
+  line-height: 1.35;
+  color: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tb-qs-inline-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tb-qs-sub-action.is-secondary {
+  padding: 5px 8px;
+  background: rgba(255, 255, 255, 0.06);
+  opacity: 0.86;
+}
+
+.tb-search-loading-pill {
+  font-size: 11px;
+  opacity: 0.7;
+  padding: 6px 10px;
 }
 
 /* Notification App Grouping Chip & Neutral Fallback Icon */
