@@ -318,10 +318,6 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
     };
   }, [resolved.backdropSrc, resolved.backdropKey, resolved.performanceMode]);
 
-  if (!resolved.enabled) {
-    return null;
-  }
-
   const scrimBoost = resolveNotchScrimBoost(resolved, role);
   const optical = buildStaticBackingStyle(
     scrimBoost > 0 ? { ...resolved, tintOpacity: Math.max(resolved.tintOpacity, scrimBoost) } : resolved,
@@ -368,6 +364,10 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
     resolved.earY,
     scrimBoost,
   ]);
+
+  if (!resolved.enabled) {
+    return null;
+  }
 
   const appliedRadius = resolved.topFlush ? '0px' : `${resolved.cornerRadius}px`;
   const useCssBlur = backend !== 'webgl2' && role !== 'popup';

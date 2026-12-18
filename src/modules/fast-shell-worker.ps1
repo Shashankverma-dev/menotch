@@ -136,6 +136,10 @@ namespace TwoCodeFast {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder s, ref int size);
     [DllImport("kernel32.dll")] public static extern uint GetProcessId(IntPtr hProcess);
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+    [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     public static extern bool ShellExecuteExW(ref SHELLEXECUTEINFO lpExecInfo);
 
@@ -248,6 +252,61 @@ namespace TwoCodeFast {
       if (item.Error != null) return "err|rejected|" + item.Error.Message.Replace('|', '_');
       if (item.Status == "rejected_expired_before_dispatch") return "err|rejected|expired_before_dispatch";
       return (item.Result as string) ?? "err|outcome_unknown|null_result";
+    }
+
+    // Run blocking ShellExecuteExW off the foreground window-action queue so dock/Start clicks never stall behind app launch.
+    private static string RunDedicatedSta(int budgetMs, Func<string> work, string fallbackStatus = "outcome_unknown") {
+      string outRes = null;
+      Exception outErr = null;
+      var done = new ManualResetEventSlim(false);
+      var t = new Thread(() => {
+        IntPtr oldDpi = IntPtr.Zero;
+        IntPtr hDef = IntPtr.Zero;
+        try {
+          try { oldDpi = SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
+          hDef = OpenDesktop("Default", 0, false, 0x01FF);
+          if (hDef != IntPtr.Zero) SetThreadDesktop(hDef);
+          outRes = work();
+        } catch (Exception ex) {
+          outErr = ex;
+        } finally {
+          if (oldDpi != IntPtr.Zero) { try { SetThreadDpiAwarenessContext(oldDpi); } catch {} }
+          if (hDef != IntPtr.Zero) { try { CloseDesktop(hDef); } catch {} }
+          try { done.Set(); } catch {}
+        }
+      });
+      t.IsBackground = true;
+      t.SetApartmentState(ApartmentState.STA);
+      t.Start();
+      if (!done.Wait(Math.Max(250, budgetMs))) {
+        return "err|" + fallbackStatus + "|launch_wait_timeout";
+      }
+      if (outErr != null) return "err|rejected|" + outErr.Message.Replace('|', '_');
+      return outRes ?? ("err|" + fallbackStatus + "|null_result");
+    }
+
+    private static bool IsCloakedWindow(IntPtr hWnd) {
+      int cloaked = 0;
+      try {
+        if (DwmGetWindowAttribute(hWnd, 14, out cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
+      } catch {}
+      return false;
+    }
+
+    private static string SnapshotTopLevelHwnds() {
+      var list = new List<string>(64);
+      try {
+        EnumWindows((w, lp) => {
+          if (w == IntPtr.Zero || !IsWindowVisible(w)) return true;
+          if (GetWindow(w, 4) != IntPtr.Zero) return true; // skip owned tool/dialog windows
+          uint pid = 0;
+          GetWindowThreadProcessId(w, out pid);
+          if (ParentPid > 0 && pid == (uint)ParentPid) return true;
+          list.Add(w.ToInt64().ToString());
+          return true;
+        }, IntPtr.Zero);
+      } catch {}
+      return string.Join(",", list);
     }
 
     private static bool WaitUntil(Func<bool> pred, int maxMs, long deadlineMs) {
@@ -592,9 +651,10 @@ namespace TwoCodeFast {
     }
 
     public static string LaunchWithMonitor(string file, string parameters, string directory, string verb, int targetX, int targetY, int showCmd) {
-      return RunQueued(2200, (deadlineMs) => {
+      return RunDedicatedSta(2400, () => {
         try {
           AllowSetForegroundWindow(-1);
+          string preHwnds = SnapshotTopLevelHwnds();
           IntPtr hMon = MonitorFromPoint(new POINT { X = targetX, Y = targetY }, 2);
           SHELLEXECUTEINFO sei = new SHELLEXECUTEINFO();
           sei.cbSize = Marshal.SizeOf(typeof(SHELLEXECUTEINFO));
@@ -612,10 +672,10 @@ namespace TwoCodeFast {
             try { pid = GetProcessId(sei.hProcess); } catch {}
             try { CloseHandle(sei.hProcess); } catch {}
           }
-          if (!ok) return "err|rejected|shellexecute_err_" + Marshal.GetLastWin32Error() + "|0|" + hMon.ToInt64();
-          return "ok|completed|" + ((hMon != IntPtr.Zero) ? "shellexecute_hmonitor" : "shellexecute_ok") + "|" + pid + "|" + hMon.ToInt64();
+          if (!ok) return "err|rejected|shellexecute_err_" + Marshal.GetLastWin32Error() + "|0|" + hMon.ToInt64() + "|" + preHwnds;
+          return "ok|completed|" + ((hMon != IntPtr.Zero) ? "shellexecute_hmonitor" : "shellexecute_ok") + "|" + pid + "|" + hMon.ToInt64() + "|" + preHwnds;
         } catch (Exception ex) {
-          return "err|rejected|" + ex.Message.Replace('|', '_') + "|0|0";
+          return "err|rejected|" + ex.Message.Replace('|', '_') + "|0|0|";
         }
       }, "outcome_unknown");
     }
@@ -626,23 +686,49 @@ namespace TwoCodeFast {
         string why = "";
         if (!ResolveSafeTargetWindow(hWnd, out target, out why)) return "err|rejected|" + why;
         if (IsIconic(target)) return "err|rejected|minimized";
+        if (IsCloakedWindow(target)) return "err|rejected|cloaked";
+        if (GetWindow(target, 4) != IntPtr.Zero) return "err|rejected|owned_window";
+        IntPtr hCurMon = MonitorFromWindow(target, 2);
+        IntPtr hDstMon = MonitorFromPoint(new POINT { X = workL + Math.Max(1, workW / 2), Y = workT + Math.Max(1, workH / 2) }, 2);
+        if (hCurMon != IntPtr.Zero && hDstMon != IntPtr.Zero && hCurMon == hDstMon) {
+          return "ok|completed|already_on_target_monitor";
+        }
         bool wasMax = IsZoomed(target);
+        INFO srcMi = new INFO();
+        srcMi.Size = Marshal.SizeOf(typeof(INFO));
+        bool hasSrcMi = (hCurMon != IntPtr.Zero && GetMonitorInfo(hCurMon, ref srcMi));
         RECT rc;
         if (!GetWindowRect(target, out rc)) return "err|rejected|getrect_failed";
         int curW = Math.Max(320, rc.R - rc.L);
         int curH = Math.Max(220, rc.B - rc.T);
+        int relX = hasSrcMi ? (rc.L - srcMi.Work.L) : 48;
+        int relY = hasSrcMi ? (rc.T - srcMi.Work.T) : 48;
         if (wasMax) {
+          WINDOWPLACEMENT wp = new WINDOWPLACEMENT();
+          wp.length = Marshal.SizeOf(typeof(WINDOWPLACEMENT));
+          if (GetWindowPlacement(target, ref wp) && wp.rcNormalPosition.R > wp.rcNormalPosition.L && wp.rcNormalPosition.B > wp.rcNormalPosition.T) {
+            curW = Math.Max(320, wp.rcNormalPosition.R - wp.rcNormalPosition.L);
+            curH = Math.Max(220, wp.rcNormalPosition.B - wp.rcNormalPosition.T);
+          }
           ShowWindowAsync(target, 9);
           WaitUntil(() => !IsZoomed(target), 120, deadlineMs);
           if (GetWindowRect(target, out rc)) {
             curW = Math.Max(320, rc.R - rc.L);
             curH = Math.Max(220, rc.B - rc.T);
+            if (hasSrcMi) {
+              relX = rc.L - srcMi.Work.L;
+              relY = rc.T - srcMi.Work.T;
+            }
           }
         }
-        int dstW = Math.Min(curW, Math.Max(320, workW - 32));
-        int dstH = Math.Min(curH, Math.Max(220, workH - 32));
-        int dstX = workL + Math.Max(0, (workW - dstW) / 2);
-        int dstY = workT + Math.Max(0, (workH - dstH) / 2);
+        int dstW = curW > workW ? Math.Max(320, workW) : curW;
+        int dstH = curH > workH ? Math.Max(220, workH) : curH;
+        int maxOffX = Math.Max(0, workW - dstW);
+        int maxOffY = Math.Max(0, workH - dstH);
+        int offX = hasSrcMi ? Math.Max(0, Math.Min(maxOffX, relX)) : Math.Max(0, maxOffX / 2);
+        int offY = hasSrcMi ? Math.Max(0, Math.Min(maxOffY, relY)) : Math.Max(0, maxOffY / 2);
+        int dstX = workL + offX;
+        int dstY = workT + offY;
         bool ok = SetWindowPos(target, IntPtr.Zero, dstX, dstY, dstW, dstH, 0x0014); // SWP_NOZORDER | SWP_NOACTIVATE
         if (ok && wasMax) ShowWindowAsync(target, 3);
         if (!ok) return "err|rejected|setwindowpos_failed";
@@ -772,13 +858,15 @@ while ($true) {
         [int]$spec.x,
         [int]$spec.y,
         $(if ($spec.showCmd) { [int]$spec.showCmd } else { 1 })
-      )).Split('|', 5)
+      )).Split('|', 6)
       $ok = ($seg.Length -ge 1 -and $seg[0] -eq 'ok')
       $st = if ($seg.Length -ge 2) { $seg[1] } else { 'rejected' }
       $why = if ($seg.Length -ge 3) { $seg[2] } else { '' }
       $pidOut = if ($seg.Length -ge 4) { [uint32]$seg[3] } else { 0 }
       $hMonOut = if ($seg.Length -ge 5) { $seg[4] } else { '0' }
-      Reply $reqId $ok @{ target = [string]$spec.file; via = $why; pid = $pidOut; hMonitor = $hMonOut; status = $st } $(if ($ok) { '' } else { $why }) $st
+      $preHwndsRaw = if ($seg.Length -ge 6) { [string]$seg[5] } else { '' }
+      $preHwndsOut = if ($preHwndsRaw) { @($preHwndsRaw.Split(',') | Where-Object { $_ }) } else { @() }
+      Reply $reqId $ok @{ target = [string]$spec.file; via = $why; pid = $pidOut; hMonitor = $hMonOut; preHwnds = $preHwndsOut; status = $st } $(if ($ok) { '' } else { $why }) $st
     } catch {
       Reply $reqId $false $null $_.Exception.Message 'rejected'
     }

@@ -588,52 +588,63 @@
     { id: 'calc', title: 'Calculator', icon: 'calc', action: 'calc.exe' }
   ];
 
-  // Helper alias for test runner compatibility
-  function resolveIcon(procName, iconHint, iconDataUrl) {
-    return renderIconHtml(procName, iconHint, iconDataUrl);
+  function isValidRenderedIconUrl(url) {
+    if (!url || typeof url !== 'string') return false;
+    const raw = url.trim();
+    if (raw.length < 24) return false;
+    return /^data:image\/(?:png|jpeg|jpg|webp|bmp|x-icon|vnd\.microsoft\.icon|svg\+xml)/i.test(raw) ||
+      /^https?:\/\//i.test(raw);
   }
 
-  function renderIconHtml(procName, iconHint, iconDataUrl) {
-    // 1. Check custom user override from Settings
+  function getIconFingerprint(url, fallbackTag = '') {
+    const tag = String(fallbackTag || '');
+    if (!isValidRenderedIconUrl(url)) return `${tag}|empty`;
+    const s = String(url);
+    return `${tag}|${s.length}:${s.slice(0, 32)}:${s.slice(-24)}`;
+  }
+
+  // Fallback handler for broken decoded image URLs so icons degrade to generic cleanly
+  document.addEventListener('error', (ev) => {
+    const img = ev.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    if (img.classList.contains('tb-app-icon-img')) {
+      const btn = img.closest('.tb-app-btn');
+      if (btn && btn._renderedIconFp && !String(btn._renderedIconFp).startsWith('err:')) {
+        btn._renderedIconFp = `err:${btn._renderedIconFp}`;
+      }
+      const wrap = img.closest('.tb-app-icon');
+      if (wrap) wrap.innerHTML = `<div class="tb-app-icon-svg">${APP_ICONS.generic}</div>`;
+    } else if (img.closest('.tb-search-item-icon')) {
+      const wrap = img.closest('.tb-search-item-icon');
+      if (wrap) wrap.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="4"/></svg>';
+    } else if (img.closest('.tb-promoted-tray-btn, .tb-tray-app-item')) {
+      img.outerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="3"/></svg>';
+    } else if (img.classList.contains('tb-nc-app-img')) {
+      img.replaceWith(document.createTextNode(''));
+    }
+  }, true);
+
+  // Helper alias for test runner compatibility
+  function resolveIcon(procName, iconHint, iconDataUrl, altText) {
+    return renderIconHtml(procName, iconHint, iconDataUrl, altText);
+  }
+
+  function renderIconHtml(procName, iconHint, iconDataUrl, altText = '') {
+    // 1. Explicit user override from Settings
     const customKey = activeSettings?.customIcons?.[procName] || activeSettings?.customIcons?.[iconHint];
     if (customKey && APP_ICONS[customKey]) {
       return `<div class="tb-app-icon-svg">${APP_ICONS[customKey]}</div>`;
     }
 
-    // 2. High-res Data URL extracted from Windows Shell / AppxManifest (reject blank/stub PNGs < 620 chars)
-    const isValidRealIcon = iconDataUrl && (
-      (iconDataUrl.startsWith('data:image') && iconDataUrl.length >= 620) ||
-      iconDataUrl.startsWith('http')
-    );
-    if (isValidRealIcon) {
-      return `<img class="tb-app-icon-img" src="${iconDataUrl}" alt="${procName || 'app'}">`;
+    // 2. Genuine Windows Shell / AppxManifest / user-uploaded icon Data URL
+    if (isValidRenderedIconUrl(iconDataUrl)) {
+      return `<img class="tb-app-icon-img" src="${escHtml(iconDataUrl)}" alt="${escHtml(altText || procName || 'app')}">`;
     }
 
-    // 3. Explicit icon hint match
+    // 3. Explicit preset hint only when native icon is pending or unavailable
     if (iconHint && APP_ICONS[iconHint]) {
       return `<div class="tb-app-icon-svg">${APP_ICONS[iconHint]}</div>`;
     }
-
-    // 4. Auto-match by process executable name
-    const p = (procName || '').toLowerCase();
-    if (p.includes('chrome')) return `<div class="tb-app-icon-svg">${APP_ICONS.chrome}</div>`;
-    if (p.includes('edge') || p.includes('msedge')) return `<div class="tb-app-icon-svg">${APP_ICONS.edge}</div>`;
-    if (p.includes('firefox')) return `<div class="tb-app-icon-svg">${APP_ICONS.firefox}</div>`;
-    if (p.includes('mail') || p.includes('outlook')) return `<div class="tb-app-icon-svg">${APP_ICONS.mail}</div>`;
-    if (p.includes('chat') || p.includes('slack') || p.includes('teams') || p.includes('whatsapp')) return `<div class="tb-app-icon-svg">${APP_ICONS.chat}</div>`;
-    if (p.includes('music') || p.includes('itunes')) return `<div class="tb-app-icon-svg">${APP_ICONS.music}</div>`;
-    if (p.includes('notes') || p.includes('onenote')) return `<div class="tb-app-icon-svg">${APP_ICONS.notes}</div>`;
-    if (p.includes('calendar')) return `<div class="tb-app-icon-svg">${APP_ICONS.calendar}</div>`;
-    if (p.includes('illustrator') || p.includes('photoshop')) return `<div class="tb-app-icon-svg">${APP_ICONS.ai}</div>`;
-    if (p.includes('brave') || p.includes('opera') || p.includes('vivaldi')) return `<div class="tb-app-icon-svg">${APP_ICONS.browser}</div>`;
-    if (p.includes('explorer')) return `<div class="tb-app-icon-svg">${APP_ICONS.folder}</div>`;
-    if (p.includes('code') || p.includes('devenv') || p.includes('idea')) return `<div class="tb-app-icon-svg">${APP_ICONS.code}</div>`;
-    if (p.includes('notepad')) return `<div class="tb-app-icon-svg">${APP_ICONS.notepad}</div>`;
-    if (p.includes('calc')) return `<div class="tb-app-icon-svg">${APP_ICONS.calc}</div>`;
-    if (p.includes('terminal') || p.includes('powershell') || p.includes('cmd') || p.includes('wt')) return `<div class="tb-app-icon-svg">${APP_ICONS.terminal}</div>`;
-    if (p.includes('spotify')) return `<div class="tb-app-icon-svg">${APP_ICONS.spotify}</div>`;
-    if (p.includes('discord')) return `<div class="tb-app-icon-svg">${APP_ICONS.discord}</div>`;
-    if (p.includes('setting')) return `<div class="tb-app-icon-svg">${APP_ICONS.settings}</div>`;
 
     return `<div class="tb-app-icon-svg">${APP_ICONS.generic}</div>`;
   }
@@ -808,8 +819,10 @@
     if (rawProc.endsWith('.exe')) rawProc = rawProc.slice(0, -4);
     const aumid = String(w.aumid || '').trim().toLowerCase();
     if (aumid) return `aumid:${aumid}`;
+    const relaunchCmd = String(w.relaunchCmd || '').trim().toLowerCase();
+    if (relaunchCmd) return `rel:${relaunchCmd}`;
     if (rawProc === 'applicationframehost') {
-      return `uwp_${String(w.title || w.hwnd).slice(0, 24).toLowerCase()}`;
+      return `uwp:${String(w.title || w.hwnd || '').trim().toLowerCase()}`;
     }
     if (rawProc === 'explorer') return 'proc:explorer';
     if (w.path) return `path:${String(w.path).toLowerCase()}`;
@@ -837,8 +850,11 @@
           title: w.title || w.proc || 'App',
           path: w.path || '',
           aumid: w.aumid || '',
+          relaunchCmd: w.relaunchCmd || '',
+          relaunchIcon: w.relaunchIcon || '',
           className: w.className || '',
-          icon: w.icon || null,
+          icon: isValidRenderedIconUrl(w.icon) ? w.icon : null,
+          iconRev: Number(w.iconRev || 0),
           windows: [],
           count: 0,
           isActive: false
@@ -846,9 +862,14 @@
       }
 
       const grp = groups.get(key);
-      if (w.icon && !grp.icon) grp.icon = w.icon;
+      const wRev = Number(w.iconRev || 0);
+      if (isValidRenderedIconUrl(w.icon) && (!isValidRenderedIconUrl(grp.icon) || wRev > (grp.iconRev || 0))) {
+        grp.icon = w.icon;
+        grp.iconRev = wRev;
+      }
       if (w.path && !grp.path) grp.path = w.path;
       if (w.aumid && !grp.aumid) grp.aumid = w.aumid;
+      if (w.relaunchCmd && !grp.relaunchCmd) grp.relaunchCmd = w.relaunchCmd;
       grp.windows.push(w);
       grp.count++;
       const isWinActive = currentFrontHwnd ? (String(w.hwnd) === String(currentFrontHwnd)) : Boolean(w.isActive);
@@ -863,7 +884,10 @@
   function matchPinToGroup(app, windowGroups, claimedGroupKeys) {
     const actionStr = (app.action || app.id || '').toLowerCase();
     const actionFile = actionStr.split(/[\\/]/).pop() || actionStr;
-    const actionBase = actionFile.replace('.exe', '');
+    const actionBase = actionFile.replace(/\.exe$/, '');
+    const resolvedStr = (app.resolvedTarget || '').toLowerCase();
+    const resolvedFile = resolvedStr.split(/[\\/]/).pop() || '';
+    const resolvedBase = resolvedFile.replace(/\.exe$/, '');
     const titleStr = (app.title || '').toLowerCase();
 
     for (const [key, grp] of windowGroups.entries()) {
@@ -876,20 +900,22 @@
 
       if (app.aumid && aumidStr && app.aumid.toLowerCase() === aumidStr) return [key, grp];
       if (actionStr.includes('!') && aumidStr && actionStr.includes(aumidStr)) return [key, grp];
+      if (resolvedStr && pathStr && resolvedStr === pathStr) return [key, grp];
+      if (actionStr && pathStr && actionStr === pathStr) return [key, grp];
 
       const isGenericBrowserPin = actionStr === 'browser' || actionStr.startsWith('http://') || actionStr.startsWith('https://');
-      const isChromePin = actionBase === 'chrome' || actionBase.includes('googlechrome');
-      const isEdgePin = actionBase === 'msedge' || actionBase === 'microsoftedge';
-      const isFirefoxPin = actionBase === 'firefox';
+      const isChromePin = actionBase === 'chrome' || resolvedBase === 'chrome' || actionBase.includes('googlechrome');
+      const isEdgePin = actionBase === 'msedge' || resolvedBase === 'msedge' || actionBase === 'microsoftedge';
+      const isFirefoxPin = actionBase === 'firefox' || resolvedBase === 'firefox';
       const isBrowserProc = ['chrome', 'msedge', 'firefox', 'brave', 'opera', 'vivaldi'].includes(procName);
 
       const isCalcPin = actionStr === 'calc:' || actionBase === 'calc' || actionBase === 'calculator' || actionBase === 'calculatorapp';
       const isCalcProc = procName === 'calc' || procName === 'calculatorapp' || aumidStr.includes('windowscalculator') || (isAppFrame && winTitle === 'calculator');
-      const isExplorerPin = actionBase === 'explorer' || app.id === 'explorer';
+      const isExplorerPin = actionBase === 'explorer' || resolvedBase === 'explorer' || app.id === 'explorer';
       const isExplorerProc = procName === 'explorer';
-      const isTerminalPin = actionBase === 'wt' || actionBase === 'windowsterminal' || actionBase === 'terminal' || app.id === 'terminal';
+      const isTerminalPin = actionBase === 'wt' || resolvedBase === 'wt' || actionBase === 'windowsterminal' || actionBase === 'terminal' || app.id === 'terminal';
       const isTerminalProc = procName === 'windowsterminal' || procName === 'wt' || aumidStr.includes('windowsterminal');
-      const isNotepadPin = actionBase === 'notepad' || app.id === 'notepad';
+      const isNotepadPin = actionBase === 'notepad' || resolvedBase === 'notepad' || app.id === 'notepad';
       const isNotepadProc = procName === 'notepad' || aumidStr.includes('windowsnotepad');
       const isUwpPin = actionStr.startsWith('shell:appsfolder') || actionStr.startsWith('ms-') || actionStr.includes('!');
 
@@ -899,8 +925,14 @@
         (isFirefoxPin && procName === 'firefox') ||
         (isGenericBrowserPin && isBrowserProc);
 
-      const matchedExactPath = Boolean(actionFile && actionFile.endsWith('.exe') && pathStr.endsWith('\\' + actionFile));
-      const matchedExactProc = Boolean(actionBase && actionBase.length >= 2 && procName === actionBase);
+      const matchedExactPath = Boolean(
+        (actionFile && actionFile.endsWith('.exe') && pathStr.endsWith('\\' + actionFile)) ||
+        (resolvedFile && resolvedFile.endsWith('.exe') && pathStr.endsWith('\\' + resolvedFile))
+      );
+      const matchedExactProc = Boolean(
+        (actionBase && actionBase.length >= 2 && procName === actionBase) ||
+        (resolvedBase && resolvedBase.length >= 2 && procName === resolvedBase)
+      );
       const matchedUwpFrame = Boolean(isAppFrame && isUwpPin && titleStr && winTitle.includes(titleStr));
 
       if (
@@ -1127,7 +1159,7 @@
       const windows = await window.taskbar?.getWindows?.();
       if (revision !== windowActionRevision || !Array.isArray(windows)) return;
       rawWindowsList = windows;
-      if (!IS_POPUP_ROLE) renderAppStrip(true);
+      if (!IS_POPUP_ROLE) renderAppStrip(false);
     }).catch(err => console.warn('[Taskbar UI] Window refresh failed:', err));
   }
 
@@ -1154,11 +1186,11 @@
   }
 
   function computeStripSig(pinnedList, windowGroups) {
-    const pSig = pinnedList.map(a => `${a.id}|${a.action}|${a.iconData ? a.iconData.length : 0}|${activeSettings?.customIcons?.[a.action || a.id] || ''}`).join(';');
+    const pSig = pinnedList.map(a => `${a.id}|${a.action}|${a.resolvedTarget || ''}|${a.aumid || ''}|${getIconFingerprint(a.iconData, a.icon)}|${activeSettings?.customIcons?.[a.action || a.id] || activeSettings?.customIcons?.[a.icon] || ''}`).join(';');
     const wSig = [];
     for (const [k, g] of windowGroups.entries()) {
       const wins = g.windows.map(w => `${w.hwnd}:${w.isMin ? 1 : 0}${w.isMax ? 1 : 0}${w.isActive ? 1 : 0}${w.isHung ? 1 : 0}:${w.title || ''}`).join(',');
-      wSig.push(`${k}=${wins}:${g.icon ? g.icon.length : 0}`);
+      wSig.push(`${k}=${wins}:${getIconFingerprint(g.icon)}:${g.iconRev || 0}`);
     }
     return `${activeTheme}|${activeSettings?.combineMode || 'always'}|${activeSettings?.virtualDesktopFilter || 'current'}|${activeSettings?.multiDisplayFilter || 'all'}|${currentDisplayInfo?.id ?? ''}:${currentDisplayInfo?.isPrimary ? 1 : 0}|${activeSettings?.showPinnedApps !== false}|${activeSettings?.showRunningApps !== false}|${currentFrontHwnd}|${pSig}||${wSig.join(';')}`;
   }
@@ -1302,7 +1334,7 @@
               action,
               aumid,
               proc: prevGrp.proc || '',
-              iconData: (prevGrp.icon && prevGrp.icon.length < 32768) ? prevGrp.icon : null
+              iconData: (isValidRenderedIconUrl(prevGrp.icon) && prevGrp.icon.length < 65536) ? prevGrp.icon : null
             });
             macRecentApps = filtered.slice(0, MAX_MAC_RECENT_APPS);
             changed = true;
@@ -1344,7 +1376,7 @@
           return true;
         }).slice(0, 3);
 
-        const recSig = visibleRecents.map(r => `${r.key}|${r.action}|${r.iconData ? r.iconData.length : 0}`).join(';');
+        const recSig = visibleRecents.map(r => `${r.key}|${r.action}|${getIconFingerprint(r.iconData)}`).join(';');
         if (recSig !== lastRecentRenderSig) {
           lastRecentRenderSig = recSig;
           recentAppsEl.innerHTML = '';
@@ -1476,8 +1508,14 @@
       const isActive = isRunning && matchedGroup ? matchedGroup.isActive : false;
       const isAllMin = Boolean(isRunning && matchedGroup && matchedGroup.windows.length > 0 && matchedGroup.windows.every(w => w.isMin));
       const isHung = Boolean(isRunning && matchedGroup && matchedGroup.windows.some(w => w.isHung));
-      const effectiveIcon = (matchedGroup && matchedGroup.icon) || (globalMatch && globalMatch[1]?.icon) || app.iconData || null;
-      const anchorKey = 'pin:' + String(app.id || app.title || (matchedGroup && (matchedGroup.key || matchedGroup.proc)) || '').toLowerCase();
+      const effectiveIcon = (app.iconSource === 'custom' && isValidRenderedIconUrl(app.iconData))
+        ? app.iconData
+        : ((isValidRenderedIconUrl(matchedGroup?.icon) && matchedGroup.icon) ||
+          (isValidRenderedIconUrl(globalMatch?.[1]?.icon) && globalMatch[1].icon) ||
+          app.iconData ||
+          null);
+      const customPinIconKey = activeSettings?.customIcons?.[app.action || app.id] || activeSettings?.customIcons?.[app.icon] || '';
+      const anchorKey = 'pin:' + String(app.id || app.action || app.title || pinIdx).toLowerCase();
       specs.push({
         kind: 'pin',
         pinIdx,
@@ -1491,7 +1529,7 @@
         isAllMin,
         isHung,
         effectiveIcon,
-        iconSig: `${app.icon || ''}:${effectiveIcon ? effectiveIcon.length : 0}`,
+        iconFp: getIconFingerprint(effectiveIcon, customPinIconKey ? `cust:${customPinIconKey}` : (app.icon || 'generic')),
         anchorKey,
         pinnedList
       });
@@ -1505,6 +1543,7 @@
       const primaryWin = grp.windows[0];
       const isAllMin = grp.windows.length > 0 && grp.windows.every(w => w.isMin);
       const isHung = grp.windows.some(w => w.isHung);
+      const customGrpIconKey = activeSettings?.customIcons?.[grp.proc] || '';
       const anchorKey = 'grp:' + String(grp.key || grp.proc || primaryWin?.hwnd || primaryWin?.title || '').toLowerCase();
       specs.push({
         kind: 'grp',
@@ -1515,12 +1554,19 @@
         isActive,
         isAllMin,
         isHung,
-        iconSig: `grp:${grp.icon ? grp.icon.length : 0}`,
+        iconFp: getIconFingerprint(grp.icon, customGrpIconKey ? `cust:${customGrpIconKey}` : 'generic'),
         anchorKey
       });
     });
 
-    const structSig = `${activeTheme}|${activeSettings?.combineMode || 'always'}|${activeSettings?.virtualDesktopFilter || 'current'}|${activeSettings?.multiDisplayFilter || 'all'}|${currentDisplayInfo?.id ?? ''}:${activeSettings?.showHoverPreviews === false ? 0 : 1}|${specs.map(s => `${s.kind}:${s.anchorKey}:${s.iconSig}`).join(';')}`;
+    const getLaunchTargetForSpec = (st) => {
+      if (!st) return '';
+      if (st.kind === 'pin') return st.app.action || st.app.id || '';
+      if (st.grp?.aumid) return `shell:AppsFolder\\${st.grp.aumid}`;
+      return st.grp?.path || st.grp?.relaunchCmd || st.grp?.proc || '';
+    };
+
+    const orderSig = `${activeTheme}|${activeSettings?.combineMode || 'always'}|${activeSettings?.virtualDesktopFilter || 'current'}|${activeSettings?.multiDisplayFilter || 'all'}|${currentDisplayInfo?.id ?? ''}:${activeSettings?.showHoverPreviews === false ? 0 : 1}|${specs.map(s => `${s.kind}:${s.anchorKey}`).join(';')}`;
 
     const syncButtonState = (btn, s) => {
       btn._tbState = s;
@@ -1538,6 +1584,17 @@
         else delete btn.dataset.tooltip;
       }
 
+      if (btn._renderedIconFp !== s.iconFp) {
+        const iconWrap = btn.querySelector('.tb-app-icon');
+        const nextHtml = s.kind === 'pin'
+          ? renderIconHtml(s.app.action || s.app.id, s.app.icon, s.effectiveIcon, label)
+          : renderIconHtml(s.grp.proc, null, s.grp.icon, label);
+        if (iconWrap) {
+          iconWrap.innerHTML = nextHtml;
+        }
+        btn._renderedIconFp = s.iconFp;
+      }
+
       let badge = btn.querySelector('.tb-app-badge');
       if (s.count > 1) {
         if (!badge) {
@@ -1552,24 +1609,10 @@
       }
     };
 
-    if (!forceRender && structSig === lastStructuralSig && pinnedAppsEl.children.length === specs.length) {
-      for (let i = 0; i < specs.length; i++) {
-        syncButtonState(pinnedAppsEl.children[i], specs[i]);
-      }
-      renderMacDockExtras(windowGroups, claimedGroupKeys, pinnedList);
-      return;
-    }
-
-    lastStructuralSig = structSig;
-    pinnedAppsEl.innerHTML = '';
-
-    for (const spec of specs) {
+    const createTaskbarAppButton = (spec) => {
       const btn = document.createElement('button');
       btn.dataset.anchorKey = spec.anchorKey;
-      const iconMarkup = spec.kind === 'pin'
-        ? renderIconHtml(spec.app.action || spec.app.id, spec.app.icon, spec.effectiveIcon)
-        : renderIconHtml(spec.grp.proc, null, spec.grp.icon);
-      btn.innerHTML = `<div class="tb-app-visual"><div class="tb-app-icon">${iconMarkup}</div></div><div class="tb-app-indicator"></div>`;
+      btn.innerHTML = `<div class="tb-app-visual"><div class="tb-app-icon"></div></div><div class="tb-app-indicator"></div>`;
       syncButtonState(btn, spec);
 
       btn.addEventListener('click', (e) => {
@@ -1580,7 +1623,7 @@
         hideHoverPreview();
         if (st.kind === 'pin') {
           if (e.shiftKey) {
-            window.taskbar?.launchApp?.(st.app.action || st.app.id, { displayId: currentDisplayInfo?.id, newInstance: true });
+            window.taskbar?.launchApp?.(getLaunchTargetForSpec(st), { displayId: currentDisplayInfo?.id, newInstance: true });
             return;
           }
           if (st.isRunning && st.matchedGroup) {
@@ -1594,11 +1637,11 @@
             // Avoid accidental duplicate launches while monitor bounds are resolving
             activateTaskbarWindow(st.globalGroup.windows[0], st.globalGroup.isActive);
           } else {
-            window.taskbar?.launchApp?.(st.app.action || st.app.id, { displayId: currentDisplayInfo?.id });
+            window.taskbar?.launchApp?.(getLaunchTargetForSpec(st), { displayId: currentDisplayInfo?.id });
           }
         } else {
           if (e.shiftKey) {
-            window.taskbar?.launchApp?.(st.grp.path || st.grp.proc, { displayId: currentDisplayInfo?.id, newInstance: true });
+            window.taskbar?.launchApp?.(getLaunchTargetForSpec(st), { displayId: currentDisplayInfo?.id, newInstance: true });
             return;
           }
           if (st.count === 1) {
@@ -1617,7 +1660,7 @@
           const st = btn._tbState;
           if (!st) return;
           window.taskbar?.launchApp?.(
-            st.kind === 'pin' ? (st.app.action || st.app.id) : (st.grp.path || st.grp.proc),
+            getLaunchTargetForSpec(st),
             { displayId: currentDisplayInfo?.id, newInstance: true }
           );
         }
@@ -1642,9 +1685,13 @@
           const delayMs = alreadyShowing ? Math.min(55, baseDelay) : baseDelay;
           hoverDebounceTimer = setTimeout(() => {
             hoverDebounceTimer = null;
+            if (!btn.isConnected || !btn.matches(':hover')) {
+              if (!isMouseOverPreview && !barRemotePopupHovered) hoverState = 'HIDDEN';
+              return;
+            }
             const cur = btn._tbState;
             const curGrp = cur?.kind === 'pin' ? (cur.isRunning ? cur.matchedGroup : null) : cur?.grp;
-            if (curGrp) showHoverPreview(btn, curGrp, st.anchorKey);
+            if (curGrp) showHoverPreview(btn, curGrp, cur.anchorKey);
           }, delayMs);
         } else if (st.kind === 'pin') {
           showQuickTooltip(btn, st.app.title || st.app.id || 'App');
@@ -1721,7 +1768,7 @@
             title: st.primaryWin?.title || st.grp.proc,
             hwnd: st.primaryWin?.hwnd,
             allHwnds: st.grp.windows.map(w => w.hwnd),
-            action: st.grp.path || st.grp.proc,
+            action: getLaunchTargetForSpec(st),
             aumid: st.primaryWin?.aumid || st.grp.aumid || '',
             appId: null,
             isPinned: false,
@@ -1762,7 +1809,48 @@
         });
       }
 
-      pinnedAppsEl.appendChild(btn);
+      return btn;
+    };
+
+    if (!forceRender && orderSig === lastStructuralSig && pinnedAppsEl.children.length === specs.length) {
+      for (let i = 0; i < specs.length; i++) {
+        syncButtonState(pinnedAppsEl.children[i], specs[i]);
+      }
+      renderMacDockExtras(windowGroups, claimedGroupKeys, pinnedList);
+      return;
+    }
+
+    lastStructuralSig = orderSig;
+    if (forceRender) {
+      pinnedAppsEl.innerHTML = '';
+      for (const spec of specs) {
+        pinnedAppsEl.appendChild(createTaskbarAppButton(spec));
+      }
+    } else {
+      const existingByAnchor = new Map();
+      for (const child of Array.from(pinnedAppsEl.children)) {
+        const ak = child.dataset?.anchorKey;
+        if (ak && !existingByAnchor.has(ak)) existingByAnchor.set(ak, child);
+        else child.remove();
+      }
+      let cursor = pinnedAppsEl.firstElementChild;
+      for (const spec of specs) {
+        let btn = existingByAnchor.get(spec.anchorKey);
+        if (btn) {
+          existingByAnchor.delete(spec.anchorKey);
+          syncButtonState(btn, spec);
+        } else {
+          btn = createTaskbarAppButton(spec);
+        }
+        if (btn !== cursor) {
+          pinnedAppsEl.insertBefore(btn, cursor);
+        } else {
+          cursor = cursor.nextElementSibling;
+        }
+      }
+      for (const staleBtn of existingByAnchor.values()) {
+        staleBtn.remove();
+      }
     }
 
     renderMacDockExtras(windowGroups, claimedGroupKeys, pinnedList);
@@ -2348,6 +2436,7 @@
     }
     const apply = results => {
       if (generation !== dwmSyncGeneration || command !== popupCommand ||
+          hoverState === 'CLOSING' || hoverState === 'HIDDEN' ||
           hoverPreview.classList.contains('hidden') || hoverPreview.classList.contains('is-closing')) return;
       for (const slot of targets) {
         const live = Array.isArray(results) && results.some(r => r.available && String(r.hwnd) === String(slot.hwnd));
@@ -2357,7 +2446,7 @@
         slot.ph?.classList.toggle('hidden', live || !!hasSnapshot);
         if (!live && !hasSnapshot && slot.el.dataset.capture !== String(hoverThumbGen)) {
           slot.el.dataset.capture = String(hoverThumbGen);
-          populateLiveThumb(slot.hwnd, slot.img, slot.ph, false, slot.el);
+          populateLiveThumb(slot.hwnd, slot.img, slot.ph, false, slot.el, hoverThumbGen);
         }
       }
     };
@@ -2379,7 +2468,7 @@
         }
       }
       if (!resolvedAnchor || !resolvedAnchor.isConnected) {
-        hoverState = 'IDLE';
+        hoverState = 'HIDDEN';
         return;
       }
       const ownerKey = anchorKey || grp.key || grp.proc || 'hover-preview';
@@ -2396,13 +2485,31 @@
       const winsCount = isCompactList ? Math.min(totalWins, 16) : Math.min(totalWins, 8);
       const previewWidth = isCompactList ? 314 : (winsCount > 1 ? Math.min(860, winsCount * 214 + 24) : 292);
       const previewHeight = isCompactList ? 384 : (winsCount === 1 ? 216 : 204);
-      hoverState = 'VISIBLE';
+      hoverState = 'REQUESTED';
       requestRemotePopup('hover-preview', resolvedAnchor, {
         ownerKey,
         width: previewWidth,
         height: previewHeight,
         align: 'center',
         payload: { grp, anchorKey }
+      }).then((res) => {
+        if (res?.ok && barRemotePopupState.open && barRemotePopupState.kind === 'hover-preview' && barRemotePopupState.ownerKey === ownerKey) {
+          hoverState = 'VISIBLE';
+        } else if (!barRemotePopupState.open || barRemotePopupState.kind !== 'hover-preview') {
+          hoverState = 'HIDDEN';
+          if (lastHoverOwnerKey === ownerKey) {
+            lastHoverOwnerKey = '';
+            lastHoverSignature = '';
+          }
+        }
+      }).catch(() => {
+        if (!barRemotePopupState.open) {
+          hoverState = 'HIDDEN';
+          if (lastHoverOwnerKey === ownerKey) {
+            lastHoverOwnerKey = '';
+            lastHoverSignature = '';
+          }
+        }
       });
       return;
     }
@@ -2600,15 +2707,23 @@
 
   function scheduleHideHoverPreview() {
     if (hoverDismissTimer) clearTimeout(hoverDismissTimer);
+    if (!IS_POPUP_ROLE && (!barRemotePopupState.open || barRemotePopupState.kind !== 'hover-preview')) {
+      hoverState = 'HIDDEN';
+      return;
+    }
     hoverState = 'CLOSING';
     hoverDismissTimer = setTimeout(() => {
       hoverDismissTimer = null;
-      if (!isMouseOverPreview && !barRemotePopupHovered) {
+      const stillHovered = IS_POPUP_ROLE
+        ? isMouseOverPreview
+        : (barRemotePopupHovered && barRemotePopupState.open && barRemotePopupState.kind === 'hover-preview') ||
+          Boolean(pinnedAppsEl?.matches?.(':hover'));
+      if (!stillHovered) {
         hideHoverPreview();
       } else {
         hoverState = 'INTERACTING';
       }
-    }, 220);
+    }, 180);
   }
 
   if (hoverPreview) {
@@ -2990,10 +3105,10 @@
     promotedTrayEl.innerHTML = '';
     const limit = activeSettings?.promotedTrayLimit !== undefined ? Math.max(0, Math.min(8, Number(activeSettings.promotedTrayLimit))) : 0;
     if (limit === 0 || !Array.isArray(rawTrayList) || rawTrayList.length === 0) return;
-    // Surface up to N most useful tray apps inline (promoted first, then real PNG items)
+    // Surface up to N most useful tray apps inline (promoted first, then valid PNG/image items)
     const ranked = [...rawTrayList].sort((a, b) => {
-      const aScore = (a.isPromoted ? 2 : 0) + ((a.icon && a.icon.length >= 220) ? 1 : 0);
-      const bScore = (b.isPromoted ? 2 : 0) + ((b.icon && b.icon.length >= 220) ? 1 : 0);
+      const aScore = (a.isPromoted ? 2 : 0) + (isValidRenderedIconUrl(a.icon) ? 1 : 0);
+      const bScore = (b.isPromoted ? 2 : 0) + (isValidRenderedIconUrl(b.icon) ? 1 : 0);
       return bScore - aScore;
     }).slice(0, limit);
 
@@ -3002,9 +3117,9 @@
       btn.className = 'tb-promoted-tray-btn';
       const displayLabel = (trayItem.title || trayItem.name || 'Tray App').trim();
       btn.title = displayLabel;
-      const hasRealIcon = trayItem.icon && trayItem.icon.startsWith('data:image') && trayItem.icon.length >= 220;
+      const hasRealIcon = isValidRenderedIconUrl(trayItem.icon);
       btn.innerHTML = hasRealIcon
-        ? `<img src="${trayItem.icon}" alt="${displayLabel}">`
+        ? `<img src="${escHtml(trayItem.icon)}" alt="${escHtml(displayLabel)}">`
         : `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="3"/></svg>`;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -3088,9 +3203,9 @@
       itemBtn.title = displayLabel;
       itemBtn.setAttribute('aria-label', displayLabel);
 
-      const hasRealIcon = trayItem.icon && trayItem.icon.startsWith('data:image') && trayItem.icon.length >= 220;
+      const hasRealIcon = isValidRenderedIconUrl(trayItem.icon);
       const iconHtml = hasRealIcon
-        ? `<img src="${trayItem.icon}" alt="${displayLabel}">`
+        ? `<img src="${escHtml(trayItem.icon)}" alt="${escHtml(displayLabel)}">`
         : `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="3"/></svg>`;
       itemBtn.innerHTML = iconHtml;
 
@@ -3696,13 +3811,15 @@
         if (currentContextItem.isPinned) {
           window.taskbar?.unpinApp?.(currentContextItem.appId || currentContextItem.action);
         } else {
+          const validPinIcon = isValidRenderedIconUrl(currentContextItem.iconData);
           window.taskbar?.pinApp?.({
             id: currentContextItem.action?.replace(/[^a-zA-Z0-9]/g, '_') || `pin-${Date.now()}`,
             title: currentContextItem.title,
             action: currentContextItem.action,
             aumid: currentContextItem.aumid || '',
             icon: 'generic',
-            iconData: currentContextItem.iconData || null
+            iconData: validPinIcon ? currentContextItem.iconData : null,
+            ...(validPinIcon ? { iconSource: 'native' } : {})
           });
         }
       }
@@ -4277,7 +4394,7 @@
   }
 
   function getNotifAppIcon(appName = '', iconData = '') {
-    if (iconData && typeof iconData === 'string' && iconData.startsWith('data:image') && iconData.length >= 160) {
+    if (isValidRenderedIconUrl(iconData)) {
       return `<img class="tb-nc-app-img" src="${escHtml(iconData)}" alt="${escHtml(appName || 'App')}">`;
     }
     const low = String(appName || '').toLowerCase();
@@ -7671,13 +7788,7 @@
     window.taskbar?.onPopupStateChanged?.((st) => {
       const mySurface = IS_MAC_DOCK_ROLE ? 'mac-dock' : 'bar';
       if (st?.anchorSurface && st.anchorSurface !== mySurface) {
-        if (!st?.open && !st?.force) return;
-        if (st?.open) {
-          // Shared display popup window was opened by the sibling surface: clear local open state cleanly without touching bar notch state
-          barRemotePopupHovered = false;
-          barRemotePopupState = { open: false, kind: '', ownerKey: '', subView: '', popupId: null, clientReqId: '' };
-          return;
-        }
+        return;
       }
       const incomingPid = st?.popupId ?? st?.closedPopupId ?? null;
       const incomingClientReqId = String(st?.clientReqId || '');
@@ -7724,6 +7835,11 @@
       if (btnAppOverflow) {
         btnAppOverflow.setAttribute('aria-expanded', (barRemotePopupState.open && barRemotePopupState.kind === 'app-overflow') ? 'true' : 'false');
       }
+      if (barRemotePopupState.open && barRemotePopupState.kind === 'hover-preview' &&
+          typeof st?.popupHovered === 'boolean' && !st.popupHovered &&
+          !pinnedAppsEl?.matches?.(':hover')) {
+        scheduleHideHoverPreview();
+      }
       if (!barRemotePopupState.open && hoverState !== 'HIDDEN') {
         barRemotePopupHovered = false;
         hoverState = 'HIDDEN';
@@ -7744,8 +7860,46 @@
   if (window.taskbar?.onWindowsUpdated) {
     window.taskbar.onWindowsUpdated((windows) => {
       rawWindowsList = Array.isArray(windows) ? windows : [];
-      if (!IS_POPUP_ROLE) trackClosedWindowsForRecentApps(rawWindowsList);
-      renderAppStrip();
+      if (!IS_POPUP_ROLE) {
+        trackClosedWindowsForRecentApps(rawWindowsList);
+        renderAppStrip();
+      } else {
+        const findFreshIcon = (grp) => {
+          if (!grp) return '';
+          const hwSet = new Set((grp.windows || []).map(w => String(w?.hwnd || '')).filter(Boolean));
+          for (const w of rawWindowsList) {
+            if (!w || !isValidRenderedIconUrl(w.icon)) continue;
+            if ((w.hwnd && hwSet.has(String(w.hwnd))) || (grp.key && resolveCanonicalIdentityKey(w) === grp.key)) {
+              return w.icon;
+            }
+          }
+          return '';
+        };
+        if (hoverPreview && !hoverPreview.classList.contains('hidden') && activeHoverGroup) {
+          const fresh = findFreshIcon(activeHoverGroup);
+          if (fresh && getIconFingerprint(fresh) !== getIconFingerprint(activeHoverGroup.icon)) {
+            activeHoverGroup.icon = fresh;
+            const html = renderIconHtml(activeHoverGroup.proc, null, fresh, activeHoverGroup.title);
+            hoverPreview.querySelectorAll('.tb-hover-icon, .tb-hover-thumb-badge').forEach((el) => {
+              el.innerHTML = html;
+            });
+          }
+        }
+        if (windowFlyout && !windowFlyout.classList.contains('hidden') && activeFlyoutGroup) {
+          const fresh = findFreshIcon(activeFlyoutGroup);
+          if (fresh && getIconFingerprint(fresh) !== getIconFingerprint(activeFlyoutGroup.icon)) {
+            activeFlyoutGroup.icon = fresh;
+            if (flyoutAppIcon) flyoutAppIcon.innerHTML = renderIconHtml(activeFlyoutGroup.proc, null, fresh, activeFlyoutGroup.title);
+          }
+        }
+      }
+    });
+  }
+  if (window.taskbar?.onSearchIndexUpdated) {
+    window.taskbar.onSearchIndexUpdated(() => {
+      if (searchFlyout && !searchFlyout.classList.contains('hidden')) {
+        runIntegratedSearchQuery();
+      }
     });
   }
   if (window.taskbar?.onRecycleBinUpdated) {

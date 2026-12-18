@@ -314,5 +314,10 @@ contextBridge.exposeInMainWorld('taskbar', {
 
   // Integrated Taskbar Search
   searchQuery: (payload) => ipcRenderer.invoke('taskbar:search-query', payload),
-  openSearchResult: (item) => ipcRenderer.invoke('taskbar:open-search-result', item)
+  openSearchResult: (item) => ipcRenderer.invoke('taskbar:open-search-result', item),
+  onSearchIndexUpdated: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('taskbar:search-index-updated', handler);
+    return () => ipcRenderer.removeListener('taskbar:search-index-updated', handler);
+  }
 });

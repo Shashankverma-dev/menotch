@@ -2056,7 +2056,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const res = await window.notch.pickCustomTaskbarIcon();
         if (res && !res.canceled && res.iconData) {
           const copy = [...apps];
-          copy[idx] = { ...copy[idx], iconData: res.iconData };
+          copy[idx] = { ...copy[idx], iconData: res.iconData, iconSource: 'custom' };
           commitApps(copy);
         }
       });
@@ -2064,6 +2064,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         const copy = [...apps];
         const cleaned = { ...copy[idx] };
         delete cleaned.iconData;
+        delete cleaned.iconSource;
         copy[idx] = cleaned;
         commitApps(copy);
       });
@@ -2098,9 +2099,12 @@ document.addEventListener('DOMContentLoaded', async () => {
         apps.push({
           id: cleanId,
           title: res.title || 'Custom App',
-          icon: res.title || cleanId,
+          icon: 'generic',
           action: res.path,
-          iconData: res.iconData || ''
+          iconData: res.iconData || '',
+          ...(res.iconData ? { iconSource: res.iconSource || 'native' } : {}),
+          ...(res.resolvedTarget ? { resolvedTarget: res.resolvedTarget } : {}),
+          ...(res.aumid ? { aumid: res.aumid } : {})
         });
         saveSettings();
         renderPinnedManagerList();

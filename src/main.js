@@ -2145,29 +2145,44 @@ app.whenReady().then(() => {
   calendarManager = new CalendarManager(userData);
   worldClockManager = new WorldClockManager();
   const appIconCache = new Map();
+  const appIconFailUntil = new Map();
   const getAppIcon = async (exePath) => {
     if (!exePath || typeof exePath !== 'string') return null;
     const key = exePath.trim().toLowerCase();
     if (!key) return null;
     if (appIconCache.has(key)) {
       const cached = appIconCache.get(key);
-      return cached || null;
+      if (cached) return cached;
+      appIconCache.delete(key);
     }
+    const retryAt = appIconFailUntil.get(key) || 0;
+    if (retryAt && Date.now() < retryAt) return null;
     try {
-      const icon = await app.getFileIcon(exePath, { size: 'normal' });
-      const dataUrl = icon ? icon.toDataURL() : '';
-      if (appIconCache.size >= 256) {
-        const oldestKey = appIconCache.keys().next().value;
-        appIconCache.delete(oldestKey);
+      let dataUrl = '';
+      if (taskbarManager && typeof taskbarManager._resolveIconDataUrl === 'function') {
+        dataUrl = await taskbarManager._resolveIconDataUrl(exePath, 64);
       }
-      appIconCache.set(key, dataUrl || '');
-      return dataUrl || null;
+      if (!dataUrl) {
+        const icon = await app.getFileIcon(exePath, { size: 'normal' });
+        const rawUrl = icon && !icon.isEmpty() ? icon.toDataURL() : '';
+        const isValid = taskbarManager?._isValidIconDataUrl
+          ? taskbarManager._isValidIconDataUrl(rawUrl)
+          : Boolean(rawUrl && rawUrl.startsWith('data:image/') && rawUrl.length >= 24);
+        if (isValid) dataUrl = rawUrl;
+      }
+      if (dataUrl) {
+        appIconFailUntil.delete(key);
+        if (appIconCache.size >= 256) {
+          const oldestKey = appIconCache.keys().next().value;
+          appIconCache.delete(oldestKey);
+        }
+        appIconCache.set(key, dataUrl);
+        return dataUrl;
+      }
+      appIconFailUntil.set(key, Date.now() + 5000);
+      return null;
     } catch (err) {
-      if (appIconCache.size >= 256) {
-        const oldestKey = appIconCache.keys().next().value;
-        appIconCache.delete(oldestKey);
-      }
-      appIconCache.set(key, '');
+      appIconFailUntil.set(key, Date.now() + 5000);
       return null;
     }
   };
@@ -3069,7 +3084,7 @@ app.whenReady().then(() => {
         title: 'Choose Application or Shortcut to Pin',
         buttonLabel: 'Pin App',
         filters: [
-          { name: 'Applications & Shortcuts', extensions: ['exe', 'lnk', 'bat', 'cmd'] },
+          { name: 'Applications & Shortcuts', extensions: ['exe', 'lnk', 'url', 'bat', 'cmd'] },
           { name: 'All Files', extensions: ['*'] }
         ],
         properties: ['openFile']
@@ -3079,16 +3094,44 @@ app.whenReady().then(() => {
       }
       const chosenPath = result.filePaths[0];
       const baseTitle = path.basename(chosenPath, path.extname(chosenPath)).replace(/[-_]+/g, ' ').trim();
+      let resolvedTarget = '';
+      let aumid = '';
+      try {
+        const scInfo = taskbarManager?._readShortcutInfo?.(chosenPath);
+        if (scInfo) {
+          resolvedTarget = scInfo.target || '';
+          aumid = scInfo.aumid || '';
+        } else if (chosenPath.toLowerCase().endsWith('.lnk') && typeof shell.readShortcutLink === 'function') {
+          const sc = shell.readShortcutLink(chosenPath);
+          resolvedTarget = String(sc?.target || '').trim();
+          aumid = String(sc?.appUserModelId || '').trim();
+        }
+      } catch (_) {}
       let iconData = '';
       try {
-        const iconImg = await app.getFileIcon(chosenPath, { size: 'large' });
-        if (iconImg && !iconImg.isEmpty()) {
-          iconData = iconImg.toDataURL();
+        if (taskbarManager && typeof taskbarManager._resolveIconDataUrl === 'function') {
+          iconData = (await taskbarManager._resolveIconDataUrl(chosenPath, 96)) || '';
+        }
+        if (!iconData) {
+          const iconImg = await app.getFileIcon(chosenPath, { size: 'large' });
+          if (iconImg && !iconImg.isEmpty()) {
+            const candidate = iconImg.toDataURL();
+            const ok = taskbarManager?._isValidIconDataUrl ? taskbarManager._isValidIconDataUrl(candidate) : Boolean(candidate && candidate.length >= 24);
+            if (ok) iconData = candidate;
+          }
         }
       } catch (err) {
         console.warn('[MeNotch] custom app icon extraction failed:', err?.message || err);
       }
-      return { canceled: false, path: chosenPath, title: baseTitle || 'Custom App', iconData };
+      return {
+        canceled: false,
+        path: chosenPath,
+        title: baseTitle || 'Custom App',
+        iconData,
+        iconSource: iconData ? 'native' : '',
+        ...(resolvedTarget ? { resolvedTarget } : {}),
+        ...(aumid ? { aumid } : {})
+      };
     } catch (e) {
       return { canceled: true, error: e.message };
     }
@@ -3111,11 +3154,17 @@ app.whenReady().then(() => {
       let iconData = '';
       if (chosenPath.toLowerCase().endsWith('.svg')) {
         const svgRaw = fs.readFileSync(chosenPath, 'utf8');
-        iconData = `data:image/svg+xml;base64,${Buffer.from(svgRaw, 'utf8').toString('base64')}`;
+        if (/<svg[\s>]/i.test(svgRaw)) {
+          iconData = `data:image/svg+xml;base64,${Buffer.from(svgRaw, 'utf8').toString('base64')}`;
+        }
       } else {
         const img = nativeImage.createFromPath(chosenPath);
         if (img && !img.isEmpty()) {
-          iconData = img.resize({ width: 64, height: 64 }).toDataURL();
+          const sz = img.getSize();
+          const outImg = (sz.width > 128 || sz.height > 128)
+            ? img.resize(sz.width >= sz.height ? { width: 128 } : { height: 128 })
+            : img;
+          iconData = outImg.toDataURL();
         }
       }
       if (!iconData) return { canceled: true };

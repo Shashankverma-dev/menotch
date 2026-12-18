@@ -171,8 +171,38 @@ namespace TwoCode {
     [DllImport("user32.dll", SetLastError = true)] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
     [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
     [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint PrivateExtractIcons(string szFileName, int nIconIndex, int cxIcon, int cyIcon, IntPtr[] phicon, uint[] piconid, uint nIcons, uint flags);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconExW(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)] public static extern int SHLoadIndirectString(string pszSource, System.Text.StringBuilder pszOutBuf, uint cchOutBuf, IntPtr ppvReserved);
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr hIcon);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct ICONINFO {
+      [MarshalAs(UnmanagedType.Bool)] public bool fIcon;
+      public int xHotspot;
+      public int yHotspot;
+      public IntPtr hbmMask;
+      public IntPtr hbmColor;
+    }
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool GetIconInfo(IntPtr hIcon, out ICONINFO piconinfo);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon, int cxWidth, int cyWidth, int istepIfAniCur, IntPtr hbrFlickerFreeDraw, uint diFlags);
+    [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] public static extern bool DeleteDC(IntPtr hdc);
+    [StructLayout(LayoutKind.Sequential)]
+    public struct BITMAPINFOHEADER {
+      public uint biSize;
+      public int biWidth;
+      public int biHeight;
+      public ushort biPlanes;
+      public ushort biBitCount;
+      public uint biCompression;
+      public uint biSizeImage;
+      public int biXPelsPerMeter;
+      public int biYPelsPerMeter;
+      public uint biClrUsed;
+      public uint biClrImportant;
+    }
+    [DllImport("gdi32.dll")] public static extern int GetDIBits(IntPtr hdc, IntPtr hbm, uint start, uint cLines, [Out] byte[] lpvBits, ref BITMAPINFOHEADER lpbi, uint usage);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr FindWindow(string cls, string win);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr childAfter, string cls, string win);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -255,46 +285,145 @@ namespace TwoCode {
       return true;
     }
 
-    public static string GetWindowAumid(IntPtr hWnd, uint pid) {
+    public sealed class WindowIdentityInfo {
+      public string Aumid = "";
+      public string RelaunchIcon = "";
+      public string RelaunchCmd = "";
+      public string RelaunchName = "";
+      public uint EffectivePid = 0;
+      public string EffectivePath = "";
+    }
+
+    public static string ResolveIndirectString(string raw) {
+      if (string.IsNullOrWhiteSpace(raw)) return "";
+      string t = raw.Trim();
+      if (!t.StartsWith("@")) return t;
+      try {
+        var sb = new System.Text.StringBuilder(1024);
+        if (SHLoadIndirectString(t, sb, (uint)sb.Capacity, IntPtr.Zero) == 0) {
+          string resolved = sb.ToString().Trim();
+          if (!string.IsNullOrEmpty(resolved)) return resolved;
+        }
+      } catch {}
+      return t;
+    }
+
+    private static string TryReadStoreString(IPropertyStore store, uint propId) {
+      try {
+        PROPERTYKEY pk = new PROPERTYKEY();
+        pk.fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
+        pk.pid = propId;
+        PROPVARIANT pv = new PROPVARIANT();
+        if (store.GetValue(ref pk, out pv) == 0) {
+          try {
+            if (pv.vt == 31 && pv.pszVal != IntPtr.Zero) {
+              string val = Marshal.PtrToStringUni(pv.pszVal);
+              if (!string.IsNullOrEmpty(val)) return val.Trim();
+            }
+          } finally {
+            PropVariantClear(ref pv);
+          }
+        }
+      } catch {}
+      return "";
+    }
+
+    private static string QueryProcAumid(uint pid) {
+      if (pid == 0) return "";
+      IntPtr hProc = OpenProcess(0x1000, false, pid);
+      if (hProc == IntPtr.Zero) return "";
+      try {
+        uint len = 260;
+        var sb = new System.Text.StringBuilder((int)len);
+        if (GetApplicationUserModelId(hProc, ref len, sb) == 0) {
+          return sb.ToString().Trim();
+        }
+      } catch {}
+      finally { CloseHandle(hProc); }
+      return "";
+    }
+
+    public static WindowIdentityInfo GetWindowIdentity(IntPtr hWnd, uint pid, string clsName = "") {
+      var info = new WindowIdentityInfo { EffectivePid = pid };
       try {
         Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99");
         IPropertyStore store = null;
         if (SHGetPropertyStoreForWindow(hWnd, ref iid, out store) == 0 && store != null) {
           try {
-            PROPERTYKEY pk = new PROPERTYKEY();
-            pk.fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3");
-            pk.pid = 5;
-            PROPVARIANT pv = new PROPVARIANT();
-            if (store.GetValue(ref pk, out pv) == 0) {
-              try {
-                if (pv.vt == 31 && pv.pszVal != IntPtr.Zero) {
-                  string val = Marshal.PtrToStringUni(pv.pszVal);
-                  if (!string.IsNullOrEmpty(val)) return val.Trim();
-                }
-              } finally {
-                PropVariantClear(ref pv);
-              }
+            info.Aumid = TryReadStoreString(store, 5);        // PKEY_AppUserModel_ID
+            info.RelaunchCmd = TryReadStoreString(store, 2);  // PKEY_AppUserModel_RelaunchCommand
+            info.RelaunchIcon = TryReadStoreString(store, 3); // PKEY_AppUserModel_RelaunchIconResource
+            string rawName = TryReadStoreString(store, 4);    // PKEY_AppUserModel_RelaunchDisplayNameResource
+            if (!string.IsNullOrEmpty(rawName)) {
+              info.RelaunchName = ResolveIndirectString(rawName);
             }
           } finally {
             Marshal.ReleaseComObject(store);
           }
         }
       } catch {}
+
+      if (string.IsNullOrEmpty(info.Aumid) && pid != 0) {
+        info.Aumid = QueryProcAumid(pid);
+      }
       if (pid != 0) {
-        IntPtr hProc = OpenProcess(0x1000, false, pid);
-        if (hProc != IntPtr.Zero) {
-          try {
-            uint len = 260;
-            var sb = new System.Text.StringBuilder((int)len);
-            if (GetApplicationUserModelId(hProc, ref len, sb) == 0) {
-              string val = sb.ToString().Trim();
-              if (!string.IsNullOrEmpty(val)) return val;
+        info.EffectivePath = GetProcessPath(pid);
+      }
+
+      string pLow = (info.EffectivePath ?? "").ToLowerInvariant();
+      bool isFrameHost = string.Equals(clsName, "ApplicationFrameWindow", StringComparison.OrdinalIgnoreCase) ||
+                         pLow.EndsWith("\\applicationframehost.exe");
+      if (isFrameHost || string.IsNullOrEmpty(info.Aumid)) {
+        uint corePid = 0;
+        string corePath = "";
+        string coreAumid = "";
+        uint fallbackChildPid = 0;
+        string fallbackChildPath = "";
+        string fallbackChildAumid = "";
+        try {
+          EnumChildWindows(hWnd, (child, lp) => {
+            uint cpid = 0;
+            GetWindowThreadProcessId(child, out cpid);
+            if (cpid == 0 || cpid == pid) return true;
+            string cp = GetProcessPath(cpid);
+            string cpLow = (cp ?? "").ToLowerInvariant();
+            if (cpLow.EndsWith("\\applicationframehost.exe") || cpLow.EndsWith("\\runtimebroker.exe")) return true;
+
+            var cClsSb = new System.Text.StringBuilder(64);
+            GetClassName(child, cClsSb, 64);
+            string cCls = cClsSb.ToString();
+            string cAumid = QueryProcAumid(cpid);
+            if (cCls == "Windows.UI.Core.CoreWindow" || !string.IsNullOrEmpty(cAumid)) {
+              corePid = cpid;
+              corePath = cp ?? "";
+              coreAumid = cAumid;
+              return false;
             }
-          } catch {}
-          finally { CloseHandle(hProc); }
+            if (fallbackChildPid == 0 && !string.IsNullOrEmpty(cp)) {
+              fallbackChildPid = cpid;
+              fallbackChildPath = cp;
+              fallbackChildAumid = cAumid;
+            }
+            return true;
+          }, IntPtr.Zero);
+        } catch {}
+
+        uint chosenPid = corePid != 0 ? corePid : fallbackChildPid;
+        string chosenPath = !string.IsNullOrEmpty(corePath) ? corePath : fallbackChildPath;
+        string chosenAumid = !string.IsNullOrEmpty(coreAumid) ? coreAumid : fallbackChildAumid;
+        if (isFrameHost && chosenPid != 0) {
+          info.EffectivePid = chosenPid;
+          if (!string.IsNullOrEmpty(chosenPath)) info.EffectivePath = chosenPath;
+        }
+        if (string.IsNullOrEmpty(info.Aumid) && !string.IsNullOrEmpty(chosenAumid)) {
+          info.Aumid = chosenAumid;
         }
       }
-      return "";
+      return info;
+    }
+
+    public static string GetWindowAumid(IntPtr hWnd, uint pid) {
+      return GetWindowIdentity(hWnd, pid, "").Aumid;
     }
 
     [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr hDesktop);
@@ -347,6 +476,9 @@ namespace TwoCode {
     [DllImport("user32.dll")] static extern bool TranslateMessage(ref MSG lpMsg);
     [DllImport("user32.dll")] static extern IntPtr DispatchMessageW(ref MSG lpMsg);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string lpModuleName);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode)] static extern int RegOpenKeyExW(IntPtr hKey, string lpSubKey, uint ulOptions, int samDesired, out IntPtr phkResult);
+    [DllImport("advapi32.dll")] static extern int RegNotifyChangeKeyValue(IntPtr hKey, bool bWatchSubtree, uint dwNotifyFilter, IntPtr hEvent, bool fAsynchronous);
+    [DllImport("advapi32.dll")] static extern int RegCloseKey(IntPtr hKey);
 
     [StructLayout(LayoutKind.Sequential)]
     public struct MOUSEINPUT {
@@ -432,6 +564,8 @@ namespace TwoCode {
     }
 
     private static volatile bool _winEventDirty = false;
+    private static volatile bool _pkgCatalogDirty = false;
+    private static Thread _pkgWatchThread = null;
     private static volatile bool _appBarDirty = false;
     private static volatile bool _abFullscreenActive = false;
     private static volatile bool _abRegistered = false;
@@ -461,9 +595,16 @@ namespace TwoCode {
     private static WndProcDelegate _wndProcRef = null;
     private static readonly IntPtr[] _slotHwnds = new IntPtr[4];
     private static readonly IntPtr[] _slotThumbs = new IntPtr[4];
+    private static readonly IntPtr[] _slotSrcHwnds = new IntPtr[4];
+    private static readonly string[] _slotPosSigs = new string[4];
     private static DwmSlotRequest[] _pendingDwmReqs = new DwmSlotRequest[0];
     private static DwmSlotResult[] _lastDwmResults = new DwmSlotResult[0];
+    private static long _dwmLatestGen = 0;
+    private static long _dwmPendingGen = 0;
+    private static long _dwmLastResultGen = 0;
+    private static IntPtr _dwmOwnerHwnd = IntPtr.Zero;
     private static readonly ManualResetEventSlim _dwmSyncDone = new ManualResetEventSlim(true);
+    private static readonly ManualResetEventSlim _dwmClearDone = new ManualResetEventSlim(true);
     private static readonly object _dwmLock = new object();
     private static readonly object _abLock = new object();
     private static readonly List<AppBarSlot> _appBarSlots = new List<AppBarSlot>();
@@ -496,11 +637,11 @@ namespace TwoCode {
         return IntPtr.Zero;
       }
       if (msg == 0x8001) { // WM_APP_SYNC_DWM
-        ApplyDwmSyncOnPumpThread();
+        ApplyDwmSyncOnPumpThread((long)wParam);
         return IntPtr.Zero;
       }
       if (msg == 0x8002) { // WM_APP_CLEAR_DWM
-        ClearDwmOnPumpThread();
+        ClearDwmOnPumpThread((long)wParam);
         return IntPtr.Zero;
       }
       if (msg == 0x8003) { // WM_APP_AB_NOTIFY (ABN_FULLSCREENAPP)
@@ -574,6 +715,13 @@ namespace TwoCode {
       }
       uint pid = 0;
       GetWindowThreadProcessId(hwnd, out pid);
+      IntPtr ownerChk = Interlocked.CompareExchange(ref _dwmOwnerHwnd, IntPtr.Zero, IntPtr.Zero);
+      if (ownerChk != IntPtr.Zero && (!IsWindow(ownerChk) || !IsWindowVisible(ownerChk))) {
+        if (Interlocked.Exchange(ref _dwmOwnerHwnd, IntPtr.Zero) != IntPtr.Zero && _pumpHwnd != IntPtr.Zero) {
+          long cGen = Interlocked.Increment(ref _dwmLatestGen);
+          PostMessage(_pumpHwnd, 0x8002, new IntPtr(unchecked((int)cGen)), IntPtr.Zero);
+        }
+      }
       if (ParentPid > 0 && pid == (uint)ParentPid) return;
 
       if (ev == 0x000A) { // EVENT_SYSTEM_MOVESIZESTART
@@ -623,50 +771,112 @@ namespace TwoCode {
       }
     }
 
-    private static void ApplyDwmSyncOnPumpThread() {
-      DwmSlotRequest[] reqs;
-      lock (_dwmLock) { reqs = _pendingDwmReqs ?? new DwmSlotRequest[0]; }
-      var results = new List<DwmSlotResult>(reqs.Length);
-      IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
-      if (hDef != IntPtr.Zero) { try { SetThreadDesktop(hDef); } catch {} }
-
+    private static void ClearAllDwmSlotsInternal() {
       for (int i = 0; i < 4; i++) {
         if (_slotThumbs[i] != IntPtr.Zero) {
           try { DwmUnregisterThumbnail(_slotThumbs[i]); } catch {}
           _slotThumbs[i] = IntPtr.Zero;
         }
+        _slotSrcHwnds[i] = IntPtr.Zero;
+        _slotPosSigs[i] = null;
+        if (_slotHwnds[i] != IntPtr.Zero) {
+          try { ShowWindow(_slotHwnds[i], 0); } catch {}
+        }
+      }
+    }
+
+    private static void ApplyDwmSyncOnPumpThread(long postedGen) {
+      DwmSlotRequest[] reqs;
+      long reqGen;
+      IntPtr ownerHwnd;
+      lock (_dwmLock) {
+        reqs = _pendingDwmReqs ?? new DwmSlotRequest[0];
+        reqGen = _dwmPendingGen;
+        ownerHwnd = _dwmOwnerHwnd;
+      }
+      long liveGen = Interlocked.Read(ref _dwmLatestGen);
+      if (reqGen != liveGen || (postedGen > 0 && reqGen != postedGen) ||
+          (ownerHwnd != IntPtr.Zero && (!IsWindow(ownerHwnd) || !IsWindowVisible(ownerHwnd)))) {
+        ClearAllDwmSlotsInternal();
+        lock (_dwmLock) {
+          _lastDwmResults = new DwmSlotResult[0];
+          _dwmLastResultGen = 0;
+        }
+        _dwmSyncDone.Set();
+        return;
+      }
+      var results = new List<DwmSlotResult>(reqs.Length);
+      IntPtr hDef = OpenDesktop("Default", 0, false, 0x01FF);
+      if (hDef != IntPtr.Zero) { try { SetThreadDesktop(hDef); } catch {} }
+
+      for (int i = 0; i < 4; i++) {
+        if (Interlocked.Read(ref _dwmLatestGen) != reqGen ||
+            (ownerHwnd != IntPtr.Zero && (!IsWindow(ownerHwnd) || !IsWindowVisible(ownerHwnd)))) {
+          ClearAllDwmSlotsInternal();
+          lock (_dwmLock) {
+            _lastDwmResults = new DwmSlotResult[0];
+            _dwmLastResultGen = 0;
+          }
+          if (hDef != IntPtr.Zero) { try { CloseDesktop(hDef); } catch {} }
+          _dwmSyncDone.Set();
+          return;
+        }
         if (i >= reqs.Length || reqs[i] == null || _slotHwnds[i] == IntPtr.Zero) {
+          if (_slotThumbs[i] != IntPtr.Zero) {
+            try { DwmUnregisterThumbnail(_slotThumbs[i]); } catch {}
+            _slotThumbs[i] = IntPtr.Zero;
+          }
+          _slotSrcHwnds[i] = IntPtr.Zero;
+          _slotPosSigs[i] = null;
           if (_slotHwnds[i] != IntPtr.Zero) ShowWindow(_slotHwnds[i], 0);
           continue;
         }
         DwmSlotRequest req = reqs[i];
         IntPtr src = new IntPtr(req.Hwnd);
         if (src == IntPtr.Zero || !IsWindow(src)) {
+          if (_slotThumbs[i] != IntPtr.Zero) { try { DwmUnregisterThumbnail(_slotThumbs[i]); } catch {} _slotThumbs[i] = IntPtr.Zero; }
+          _slotSrcHwnds[i] = IntPtr.Zero;
+          _slotPosSigs[i] = null;
           ShowWindow(_slotHwnds[i], 0);
           results.Add(new DwmSlotResult { Hwnd = req.Hwnd, Available = false, Reason = "invalid" });
           continue;
         }
         if (IsIconic(src)) {
+          if (_slotThumbs[i] != IntPtr.Zero) { try { DwmUnregisterThumbnail(_slotThumbs[i]); } catch {} _slotThumbs[i] = IntPtr.Zero; }
+          _slotSrcHwnds[i] = IntPtr.Zero;
+          _slotPosSigs[i] = null;
           ShowWindow(_slotHwnds[i], 0);
           results.Add(new DwmSlotResult { Hwnd = req.Hwnd, Available = false, Reason = "minimized" });
           continue;
         }
-        IntPtr thumbId = IntPtr.Zero;
-        int hr = DwmRegisterThumbnail(_slotHwnds[i], src, out thumbId);
-        if (hr != 0 || thumbId == IntPtr.Zero) {
-          ShowWindow(_slotHwnds[i], 0);
-          results.Add(new DwmSlotResult { Hwnd = req.Hwnd, Available = false, Reason = "protected" });
-          continue;
+        IntPtr thumbId = (_slotSrcHwnds[i] == src && _slotThumbs[i] != IntPtr.Zero) ? _slotThumbs[i] : IntPtr.Zero;
+        if (thumbId == IntPtr.Zero) {
+          if (_slotThumbs[i] != IntPtr.Zero) {
+            try { DwmUnregisterThumbnail(_slotThumbs[i]); } catch {}
+            _slotThumbs[i] = IntPtr.Zero;
+          }
+          int hr = DwmRegisterThumbnail(_slotHwnds[i], src, out thumbId);
+          if (hr != 0 || thumbId == IntPtr.Zero) {
+            _slotSrcHwnds[i] = IntPtr.Zero;
+            _slotPosSigs[i] = null;
+            ShowWindow(_slotHwnds[i], 0);
+            results.Add(new DwmSlotResult { Hwnd = req.Hwnd, Available = false, Reason = "protected" });
+            continue;
+          }
         }
         PSIZE srcSz = new PSIZE();
         int hrSz = DwmQueryThumbnailSourceSize(thumbId, out srcSz);
         if (hrSz != 0 || srcSz.cx <= 0 || srcSz.cy <= 0) {
           try { DwmUnregisterThumbnail(thumbId); } catch {}
+          _slotThumbs[i] = IntPtr.Zero;
+          _slotSrcHwnds[i] = IntPtr.Zero;
+          _slotPosSigs[i] = null;
           ShowWindow(_slotHwnds[i], 0);
           results.Add(new DwmSlotResult { Hwnd = req.Hwnd, Available = false, Reason = "unavailable" });
           continue;
         }
         _slotThumbs[i] = thumbId;
+        _slotSrcHwnds[i] = src;
         int sw = Math.Max(4, req.W);
         int sh = Math.Max(4, req.H);
         double scale = Math.Min((double)sw / srcSz.cx, (double)sh / srcSz.cy);
@@ -674,40 +884,56 @@ namespace TwoCode {
         int dh = Math.Max(1, (int)Math.Round(srcSz.cy * scale));
         int dx = (sw - dw) / 2;
         int dy = (sh - dh) / 2;
-        SetWindowPos(_slotHwnds[i], new IntPtr(-1), req.X, req.Y, sw, sh, 0x0010 | 0x0004); // SWP_NOACTIVATE | SWP_NOZORDER (keep hidden until thumbnail bound)
         int rad = Math.Max(0, req.Radius);
-        IntPtr rgn = (rad > 0)
-          ? CreateRoundRectRgn(dx, dy, dx + dw + 1, dy + dh + 1, rad * 2, rad * 2)
-          : CreateRectRgn(dx, dy, dx + dw + 1, dy + dh + 1);
-        if (rgn != IntPtr.Zero) {
-          if (SetWindowRgn(_slotHwnds[i], rgn, false) == 0) DeleteObject(rgn);
+        string posSig = req.X + "|" + req.Y + "|" + sw + "|" + sh + "|" + dw + "|" + dh + "|" + rad;
+        if (_slotPosSigs[i] != posSig) {
+          SetWindowPos(_slotHwnds[i], new IntPtr(-1), req.X, req.Y, sw, sh, 0x0010 | 0x0004);
+          IntPtr rgn = (rad > 0)
+            ? CreateRoundRectRgn(dx, dy, dx + dw + 1, dy + dh + 1, rad * 2, rad * 2)
+            : CreateRectRgn(dx, dy, dx + dw + 1, dy + dh + 1);
+          if (rgn != IntPtr.Zero) {
+            if (SetWindowRgn(_slotHwnds[i], rgn, false) == 0) DeleteObject(rgn);
+          }
+          DWM_THUMBNAIL_PROPERTIES props = new DWM_THUMBNAIL_PROPERTIES();
+          props.dwFlags = 0x1 | 0x4 | 0x8 | 0x10;
+          props.rcDestination = new RECT { L = dx, T = dy, R = dx + dw, B = dy + dh };
+          props.opacity = 255;
+          props.fVisible = true;
+          props.fSourceClientAreaOnly = false;
+          DwmUpdateThumbnailProperties(thumbId, ref props);
+          _slotPosSigs[i] = posSig;
         }
-        DWM_THUMBNAIL_PROPERTIES props = new DWM_THUMBNAIL_PROPERTIES();
-        props.dwFlags = 0x1 | 0x4 | 0x8 | 0x10;
-        props.rcDestination = new RECT { L = dx, T = dy, R = dx + dw, B = dy + dh };
-        props.opacity = 255;
-        props.fVisible = true;
-        props.fSourceClientAreaOnly = false;
-        DwmUpdateThumbnailProperties(thumbId, ref props);
+        if (Interlocked.Read(ref _dwmLatestGen) != reqGen ||
+            (ownerHwnd != IntPtr.Zero && (!IsWindow(ownerHwnd) || !IsWindowVisible(ownerHwnd)))) {
+          ClearAllDwmSlotsInternal();
+          lock (_dwmLock) {
+            _lastDwmResults = new DwmSlotResult[0];
+            _dwmLastResultGen = 0;
+          }
+          if (hDef != IntPtr.Zero) { try { CloseDesktop(hDef); } catch {} }
+          _dwmSyncDone.Set();
+          return;
+        }
         SetWindowPos(_slotHwnds[i], new IntPtr(-1), req.X, req.Y, sw, sh, 0x0001 | 0x0002 | 0x0010 | 0x0040); // SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_SHOWWINDOW
         results.Add(new DwmSlotResult { Hwnd = req.Hwnd, Available = true, Reason = "ok", SrcW = srcSz.cx, SrcH = srcSz.cy });
       }
-      lock (_dwmLock) { _lastDwmResults = results.ToArray(); }
+      if (hDef != IntPtr.Zero) { try { CloseDesktop(hDef); } catch {} }
+      lock (_dwmLock) {
+        _lastDwmResults = results.ToArray();
+        _dwmLastResultGen = reqGen;
+      }
       _dwmSyncDone.Set();
     }
 
-    private static void ClearDwmOnPumpThread() {
-      for (int i = 0; i < 4; i++) {
-        if (_slotThumbs[i] != IntPtr.Zero) {
-          try { DwmUnregisterThumbnail(_slotThumbs[i]); } catch {}
-          _slotThumbs[i] = IntPtr.Zero;
-        }
-        if (_slotHwnds[i] != IntPtr.Zero) {
-          try { ShowWindow(_slotHwnds[i], 0); } catch {}
+    private static void ClearDwmOnPumpThread(long clearGen) {
+      if (clearGen <= 0 || Interlocked.Read(ref _dwmLatestGen) >= clearGen) {
+        ClearAllDwmSlotsInternal();
+        lock (_dwmLock) {
+          _lastDwmResults = new DwmSlotResult[0];
+          _dwmLastResultGen = 0;
         }
       }
-      lock (_dwmLock) { _lastDwmResults = new DwmSlotResult[0]; }
-      _dwmSyncDone.Set();
+      _dwmClearDone.Set();
     }
 
     public static void StartEventPump() {
@@ -761,6 +987,49 @@ namespace TwoCode {
       _pumpThread.SetApartmentState(ApartmentState.STA);
       _pumpThread.IsBackground = true;
       _pumpThread.Start();
+      StartPkgRegistryWatch();
+    }
+
+    private static void StartPkgRegistryWatch() {
+      if (_pkgWatchThread != null) return;
+      _pkgWatchThread = new Thread(() => {
+        IntPtr hKey = IntPtr.Zero;
+        AutoResetEvent ev = null;
+        try {
+          IntPtr hkcu = new IntPtr(unchecked((int)0x80000001));
+          string subKey = @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
+          if (RegOpenKeyExW(hkcu, subKey, 0, 0x0010 /* KEY_NOTIFY */, out hKey) != 0 || hKey == IntPtr.Zero) return;
+          ev = new AutoResetEvent(false);
+          while (!_shutdownRestored) {
+            IntPtr hWait = ev.SafeWaitHandle.DangerousGetHandle();
+            int rc = RegNotifyChangeKeyValue(hKey, true, 0x0001u | 0x0004u /* NAME | LAST_SET */, hWait, true);
+            if (rc != 0) break;
+            while (!_shutdownRestored) {
+              if (ev.WaitOne(1500)) {
+                _pkgCatalogDirty = true;
+                lock (_wakeLock) {
+                  if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) {
+                    _wakeTcs.TrySetResult(true);
+                  }
+                }
+                break;
+              }
+            }
+          }
+        } catch {}
+        finally {
+          if (ev != null) { try { ev.Dispose(); } catch {} }
+          if (hKey != IntPtr.Zero) { try { RegCloseKey(hKey); } catch {} }
+        }
+      });
+      _pkgWatchThread.IsBackground = true;
+      _pkgWatchThread.Start();
+    }
+
+    public static bool ConsumePkgCatalogDirty() {
+      if (!_pkgCatalogDirty) return false;
+      _pkgCatalogDirty = false;
+      return true;
     }
 
     // ABN_FULLSCREENAPP is sent directly by Explorer to our AppBar pump. It
@@ -1282,20 +1551,40 @@ namespace TwoCode {
       return true;
     }
 
-    public static DwmSlotResult[] SyncDwmPreviews(DwmSlotRequest[] reqs) {
+    public static DwmSlotResult[] SyncDwmPreviews(DwmSlotRequest[] reqs, long reqGen = 0, IntPtr ownerHwnd = default(IntPtr)) {
       if (_pumpHwnd == IntPtr.Zero) return new DwmSlotResult[0];
-      lock (_dwmLock) { _pendingDwmReqs = reqs ?? new DwmSlotRequest[0]; }
+      long nextGen = reqGen > 0 ? reqGen : Interlocked.Increment(ref _dwmLatestGen);
+      lock (_dwmLock) {
+        if (nextGen < Interlocked.Read(ref _dwmLatestGen)) return new DwmSlotResult[0];
+        Interlocked.Exchange(ref _dwmLatestGen, nextGen);
+        _pendingDwmReqs = reqs ?? new DwmSlotRequest[0];
+        _dwmPendingGen = nextGen;
+        _dwmOwnerHwnd = ownerHwnd;
+      }
       _dwmSyncDone.Reset();
-      PostMessage(_pumpHwnd, 0x8001, IntPtr.Zero, IntPtr.Zero);
-      _dwmSyncDone.Wait(220);
-      lock (_dwmLock) { return _lastDwmResults ?? new DwmSlotResult[0]; }
+      PostMessage(_pumpHwnd, 0x8001, new IntPtr(unchecked((int)nextGen)), IntPtr.Zero);
+      bool finished = _dwmSyncDone.Wait(260);
+      lock (_dwmLock) {
+        if (!finished || _dwmLastResultGen != nextGen || Interlocked.Read(ref _dwmLatestGen) != nextGen) {
+          return new DwmSlotResult[0];
+        }
+        return _lastDwmResults ?? new DwmSlotResult[0];
+      }
     }
 
-    public static void ClearDwmPreviews() {
+    public static void ClearDwmPreviews(long clearGen = 0) {
       if (_pumpHwnd == IntPtr.Zero) return;
-      _dwmSyncDone.Reset();
-      PostMessage(_pumpHwnd, 0x8002, IntPtr.Zero, IntPtr.Zero);
-      _dwmSyncDone.Wait(150);
+      long nextGen = clearGen > 0 ? clearGen : Interlocked.Increment(ref _dwmLatestGen);
+      lock (_dwmLock) {
+        if (nextGen >= Interlocked.Read(ref _dwmLatestGen)) {
+          Interlocked.Exchange(ref _dwmLatestGen, nextGen);
+        }
+        _pendingDwmReqs = new DwmSlotRequest[0];
+        _dwmOwnerHwnd = IntPtr.Zero;
+      }
+      _dwmClearDone.Reset();
+      PostMessage(_pumpHwnd, 0x8002, new IntPtr(unchecked((int)nextGen)), IntPtr.Zero);
+      _dwmClearDone.Wait(180);
     }
 
     public static bool QueryRecycleBin(out long itemCount, out long totalBytes, out int hr) {
@@ -1844,6 +2133,11 @@ namespace TwoCode {
       RunOnDefaultDesktop(() => {
         EnumWindows((hWnd, lParam) => {
           if (!IsWindowVisible(hWnd) || !IsZoomed(hWnd)) return true;
+          uint ownPid = 0;
+          GetWindowThreadProcessId(hWnd, out ownPid);
+          if (ParentPid > 0 && ownPid == (uint)ParentPid) return true;
+          int cloaked = 0;
+          try { if (DwmGetWindowAttribute(hWnd, 14, out cloaked, 4) == 0 && cloaked != 0) return true; } catch {}
           var clsSb = new System.Text.StringBuilder(64);
           if (GetClassName(hWnd, clsSb, 64) > 0) {
             string cls = clsSb.ToString();
@@ -1854,7 +2148,19 @@ namespace TwoCode {
           string title = sb.ToString();
           if (string.IsNullOrWhiteSpace(title) || title == "Program Manager" || title == "Windows Input Experience" || title == "MeNotch") return true;
 
-          // Gentle non-client frame recalculation without stealing focus or restoring/minimizing
+          // Only nudge maximized windows whose current rect actually intrudes past monitor work area bounds (avoids shifting already-placed windows).
+          IntPtr hMon = MonitorFromWindow(hWnd, 2);
+          if (hMon != IntPtr.Zero) {
+            INFO mi = new INFO();
+            mi.Size = Marshal.SizeOf(typeof(INFO));
+            RECT rc;
+            if (GetMonitorInfo(hMon, ref mi) && GetWindowRect(hWnd, out rc)) {
+              if (rc.T >= (mi.Work.T - 14) && rc.B <= (mi.Work.B + 14) &&
+                  rc.L >= (mi.Work.L - 14) && rc.R <= (mi.Work.R + 14)) {
+                return true;
+              }
+            }
+          }
           SetWindowPos(hWnd, IntPtr.Zero, 0, 0, 0, 0, 0x0037);
           return true;
         }, IntPtr.Zero);
@@ -1865,13 +2171,43 @@ namespace TwoCode {
       public string DataUrl;
       public long CachedTicks;
     }
+    private sealed class IconMissEntry {
+      public int FailCount;
+      public long NextRetryTicks;
+    }
     private static readonly Dictionary<string, CachedIconEntry> iconCache = new Dictionary<string, CachedIconEntry>(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> iconCacheLru = new LinkedList<string>();
+    private static readonly Dictionary<string, IconMissEntry> iconMissCache = new Dictionary<string, IconMissEntry>(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, long> _fileStampCache = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
 
     public static void ClearIconCache() {
+      ClearIconCache(null);
+    }
+
+    public static void ClearIconCache(string matchSubstring) {
       lock (iconCache) {
-        iconCache.Clear();
-        iconCacheLru.Clear();
+        if (string.IsNullOrWhiteSpace(matchSubstring)) {
+          iconCache.Clear();
+          iconCacheLru.Clear();
+          iconMissCache.Clear();
+          _fileStampCache.Clear();
+        } else {
+          string needle = matchSubstring.Trim();
+          var rmKeys = new List<string>();
+          foreach (var k in iconCache.Keys) {
+            if (k.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) rmKeys.Add(k);
+          }
+          foreach (var k in rmKeys) {
+            iconCache.Remove(k);
+            iconCacheLru.Remove(k);
+          }
+          var rmMiss = new List<string>();
+          foreach (var k in iconMissCache.Keys) {
+            if (k.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) rmMiss.Add(k);
+          }
+          foreach (var k in rmMiss) iconMissCache.Remove(k);
+          _fileStampCache.Clear();
+        }
       }
     }
 
@@ -2128,60 +2464,366 @@ namespace TwoCode {
       return (IntPtr.Size == 8) ? GetClassLongPtr64(hWnd, nIndex) : GetClassLong32(hWnd, nIndex);
     }
 
+    private sealed class StaWorkItem {
+      public Func<string> Work;
+      public string Result = "";
+      public readonly ManualResetEventSlim Done = new ManualResetEventSlim(false);
+    }
+    private static readonly object _staQueueLock = new object();
+    private static readonly Queue<StaWorkItem> _staQueue = new Queue<StaWorkItem>();
+    private static readonly AutoResetEvent _staSignal = new AutoResetEvent(false);
+    private static Thread _staShellThread = null;
+
+    private static string RunOnShellSta(Func<string> work, int timeoutMs = 550) {
+      if (work == null) return "";
+      if (Thread.CurrentThread.GetApartmentState() == ApartmentState.STA) {
+        try { return work() ?? ""; } catch { return ""; }
+      }
+      lock (_staQueueLock) {
+        if (_staShellThread == null || !_staShellThread.IsAlive) {
+          _staShellThread = new Thread(() => {
+            while (true) {
+              StaWorkItem item = null;
+              lock (_staQueueLock) {
+                if (_staQueue.Count > 0) item = _staQueue.Dequeue();
+              }
+              if (item == null) {
+                _staSignal.WaitOne(2000);
+                continue;
+              }
+              try {
+                item.Result = item.Work() ?? "";
+              } catch {
+                item.Result = "";
+              } finally {
+                try { item.Done.Set(); } catch {}
+              }
+            }
+          });
+          _staShellThread.SetApartmentState(ApartmentState.STA);
+          _staShellThread.IsBackground = true;
+          _staShellThread.Start();
+        }
+        if (_staQueue.Count >= 24) return "";
+      }
+      var req = new StaWorkItem { Work = work };
+      lock (_staQueueLock) {
+        _staQueue.Enqueue(req);
+        _staSignal.Set();
+      }
+      if (!req.Done.Wait(Math.Max(150, timeoutMs))) return "";
+      return req.Result ?? "";
+    }
+
+    private static bool IsMeaningfulBitmap(Bitmap bmp) {
+      if (bmp == null || bmp.Width < 8 || bmp.Height < 8) return false;
+      int w = bmp.Width;
+      int h = bmp.Height;
+      int stepX = Math.Max(1, w / 16);
+      int stepY = Math.Max(1, h / 16);
+      int visible = 0;
+      int minA = 255, maxA = 0;
+      int minLum = 255, maxLum = 0;
+      int maxChroma = 0;
+      for (int y = 0; y < h; y += stepY) {
+        for (int x = 0; x < w; x += stepX) {
+          Color c = bmp.GetPixel(x, y);
+          if (c.A < minA) minA = c.A;
+          if (c.A > maxA) maxA = c.A;
+          if (c.A > 10) {
+            visible++;
+            int lum = (c.R * 299 + c.G * 587 + c.B * 114) / 1000;
+            if (lum < minLum) minLum = lum;
+            if (lum > maxLum) maxLum = lum;
+            int chroma = Math.Max(c.R, Math.Max(c.G, c.B)) - Math.Min(c.R, Math.Min(c.G, c.B));
+            if (chroma > maxChroma) maxChroma = chroma;
+          }
+        }
+      }
+      if (visible == 0) return false;
+      bool hasAlphaShape = (maxA - minA) >= 24;
+      bool hasColorVariance = (maxLum - minLum) >= 8 || maxChroma >= 12;
+      return hasAlphaShape || hasColorVariance;
+    }
+
+    private static string EncodeScaledBitmapToPngBase64(Bitmap srcBmp, int targetSize) {
+      if (srcBmp == null || srcBmp.Width < 4 || srcBmp.Height < 4) return "";
+      int clamped = Math.Max(32, Math.Min(128, targetSize));
+      using (Bitmap outBmp = new Bitmap(clamped, clamped, PixelFormat.Format32bppArgb)) {
+        using (Graphics g = Graphics.FromImage(outBmp)) {
+          g.Clear(Color.Transparent);
+          g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceOver;
+          g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
+          g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+          g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
+          g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+          float scale = Math.Min((float)clamped / srcBmp.Width, (float)clamped / srcBmp.Height);
+          float dw = Math.Max(1f, srcBmp.Width * scale);
+          float dh = Math.Max(1f, srcBmp.Height * scale);
+          float dx = (clamped - dw) * 0.5f;
+          float dy = (clamped - dh) * 0.5f;
+          g.DrawImage(srcBmp, new RectangleF(dx, dy, dw, dh));
+        }
+        if (!IsMeaningfulBitmap(outBmp)) return "";
+        using (MemoryStream ms = new MemoryStream()) {
+          outBmp.Save(ms, ImageFormat.Png);
+          byte[] bytes = ms.ToArray();
+          if (bytes == null || bytes.Length < 48) return "";
+          return "data:image/png;base64," + Convert.ToBase64String(bytes);
+        }
+      }
+    }
+
+    private static Bitmap HBitmapToManagedBitmap(IntPtr hBitmap, bool premultiplied) {
+      if (hBitmap == IntPtr.Zero) return null;
+      BITMAP bm = new BITMAP();
+      if (GetObject(hBitmap, Marshal.SizeOf(typeof(BITMAP)), out bm) <= 0 || bm.bmWidth <= 0 || bm.bmHeight <= 0) {
+        return null;
+      }
+      int w = bm.bmWidth;
+      int h = bm.bmHeight;
+      IntPtr hdc = CreateCompatibleDC(IntPtr.Zero);
+      if (hdc == IntPtr.Zero) return null;
+      try {
+        BITMAPINFOHEADER bi = new BITMAPINFOHEADER();
+        bi.biSize = (uint)Marshal.SizeOf(typeof(BITMAPINFOHEADER));
+        bi.biWidth = w;
+        bi.biHeight = -h; // Top-down DIB guarantees upright orientation
+        bi.biPlanes = 1;
+        bi.biBitCount = 32;
+        bi.biCompression = 0; // BI_RGB
+        byte[] pixels = new byte[w * h * 4];
+        int scanLines = GetDIBits(hdc, hBitmap, 0, (uint)h, pixels, ref bi, 0);
+        if (scanLines <= 0) {
+          return Image.FromHbitmap(hBitmap);
+        }
+        bool anyAlpha = false;
+        bool anyRgb = false;
+        for (int i = 0; i + 3 < pixels.Length; i += 4) {
+          if (pixels[i + 3] > 0) anyAlpha = true;
+          if ((pixels[i] | pixels[i + 1] | pixels[i + 2]) != 0) anyRgb = true;
+          if (anyAlpha && anyRgb) break;
+        }
+        if (!anyAlpha && anyRgb && bm.bmBitsPixel == 32) {
+          for (int i = 0; i + 3 < pixels.Length; i += 4) pixels[i + 3] = 255;
+        } else if (!anyAlpha && !anyRgb) {
+          return null;
+        }
+        PixelFormat fmt = (anyAlpha && premultiplied) ? PixelFormat.Format32bppPArgb : PixelFormat.Format32bppArgb;
+        Bitmap dst = new Bitmap(w, h, fmt);
+        var bd = dst.LockBits(new Rectangle(0, 0, w, h), ImageLockMode.WriteOnly, fmt);
+        try {
+          int copyStride = w * 4;
+          if (bd.Stride == copyStride) {
+            Marshal.Copy(pixels, 0, bd.Scan0, pixels.Length);
+          } else {
+            for (int y = 0; y < h; y++) {
+              Marshal.Copy(pixels, y * copyStride, new IntPtr(bd.Scan0.ToInt64() + (long)y * bd.Stride), copyStride);
+            }
+          }
+        } finally {
+          dst.UnlockBits(bd);
+        }
+        return dst;
+      } catch {
+        try { return Image.FromHbitmap(hBitmap); } catch { return null; }
+      } finally {
+        DeleteDC(hdc);
+      }
+    }
+
+    private static string HIconToPngBase64(IntPtr hIcon, int targetSize) {
+      if (hIcon == IntPtr.Zero) return "";
+      int clamped = Math.Max(32, Math.Min(128, targetSize));
+      ICONINFO ii;
+      bool gotInfo = false;
+      try {
+        gotInfo = GetIconInfo(hIcon, out ii);
+        if (gotInfo) {
+          try {
+            if (ii.hbmColor != IntPtr.Zero) {
+              BITMAP cbm = new BITMAP();
+              if (GetObject(ii.hbmColor, Marshal.SizeOf(typeof(BITMAP)), out cbm) > 0 && cbm.bmBitsPixel == 32) {
+                using (Bitmap alphaBmp = HBitmapToManagedBitmap(ii.hbmColor, false)) {
+                  if (alphaBmp != null) {
+                    bool hasRealAlpha = false;
+                    int stepX = Math.Max(1, alphaBmp.Width / 8);
+                    int stepY = Math.Max(1, alphaBmp.Height / 8);
+                    for (int y = 0; y < alphaBmp.Height && !hasRealAlpha; y += stepY) {
+                      for (int x = 0; x < alphaBmp.Width; x += stepX) {
+                        byte a = alphaBmp.GetPixel(x, y).A;
+                        if (a > 0 && a < 255) { hasRealAlpha = true; break; }
+                      }
+                    }
+                    if (hasRealAlpha) {
+                      string encoded = EncodeScaledBitmapToPngBase64(alphaBmp, clamped);
+                      if (!string.IsNullOrEmpty(encoded)) return encoded;
+                    }
+                  }
+                }
+              }
+            }
+          } finally {
+            if (ii.hbmColor != IntPtr.Zero) { try { DeleteObject(ii.hbmColor); } catch {} }
+            if (ii.hbmMask != IntPtr.Zero) { try { DeleteObject(ii.hbmMask); } catch {} }
+          }
+        }
+        using (Bitmap bmp = new Bitmap(clamped, clamped, PixelFormat.Format32bppArgb)) {
+          using (Graphics g = Graphics.FromImage(bmp)) {
+            g.Clear(Color.Transparent);
+            IntPtr hdc = g.GetHdc();
+            try {
+              DrawIconEx(hdc, 0, 0, hIcon, clamped, clamped, 0, IntPtr.Zero, 0x0003);
+            } finally {
+              g.ReleaseHdc(hdc);
+            }
+          }
+          if (!IsMeaningfulBitmap(bmp)) return "";
+          using (MemoryStream ms = new MemoryStream()) {
+            bmp.Save(ms, ImageFormat.Png);
+            byte[] arr = ms.ToArray();
+            if (arr == null || arr.Length < 48) return "";
+            return "data:image/png;base64," + Convert.ToBase64String(arr);
+          }
+        }
+      } catch {}
+      return "";
+    }
+
+    private static string ExtractIconFromFileIndex(string filePath, int iconIndex, int sizePx) {
+      if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return "";
+      int clamped = Math.Max(32, Math.Min(128, sizePx));
+      IntPtr owned = IntPtr.Zero;
+      try {
+        IntPtr[] hIcons = new IntPtr[1];
+        uint[] ids = new uint[1];
+        uint extracted = PrivateExtractIcons(filePath, iconIndex, clamped, clamped, hIcons, ids, 1, 0);
+        if (extracted > 0 && hIcons[0] != IntPtr.Zero) {
+          owned = hIcons[0];
+          string res = HIconToPngBase64(owned, clamped);
+          if (!string.IsNullOrEmpty(res)) return res;
+        }
+      } catch {}
+      finally {
+        if (owned != IntPtr.Zero) { try { DestroyIcon(owned); } catch {} }
+      }
+      IntPtr[] largeArr = new IntPtr[1];
+      IntPtr[] smallArr = new IntPtr[1];
+      try {
+        uint cnt = ExtractIconExW(filePath, iconIndex, largeArr, smallArr, 1);
+        if (cnt > 0) {
+          IntPtr pick = largeArr[0] != IntPtr.Zero ? largeArr[0] : smallArr[0];
+          if (pick != IntPtr.Zero) {
+            string res = HIconToPngBase64(pick, clamped);
+            if (!string.IsNullOrEmpty(res)) return res;
+          }
+        }
+      } catch {}
+      finally {
+        if (largeArr[0] != IntPtr.Zero) { try { DestroyIcon(largeArr[0]); } catch {} }
+        if (smallArr[0] != IntPtr.Zero) { try { DestroyIcon(smallArr[0]); } catch {} }
+      }
+      return "";
+    }
+
+    public static string ExtractIconFromResourceSpec(string resourceSpec, int sizePx = 96) {
+      if (string.IsNullOrWhiteSpace(resourceSpec)) return "";
+      int clamped = Math.Max(32, Math.Min(128, sizePx));
+      try {
+        string raw = resourceSpec.Trim();
+        if (raw.StartsWith("@")) {
+          if (raw.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) || raw.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) {
+            raw = raw.Substring(1).Trim();
+          } else {
+            string maybeComma = raw.Substring(1).Trim();
+            raw = maybeComma;
+          }
+        }
+        int iconIndex = 0;
+        string filePart = raw;
+        int lastComma = raw.LastIndexOf(',');
+        if (lastComma > 1) {
+          int parsedIdx;
+          if (int.TryParse(raw.Substring(lastComma + 1).Trim(), out parsedIdx)) {
+            iconIndex = parsedIdx;
+            filePart = raw.Substring(0, lastComma).Trim();
+          }
+        }
+        filePart = filePart.Trim().Trim('"');
+        filePart = Environment.ExpandEnvironmentVariables(filePart);
+        if (!File.Exists(filePart)) return "";
+        string ext = Path.GetExtension(filePart).ToLowerInvariant();
+        if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".bmp") {
+          using (Bitmap bmp = new Bitmap(filePart)) {
+            return EncodeScaledBitmapToPngBase64(bmp, clamped);
+          }
+        }
+        if (ext == ".ico") {
+          string byExtract = ExtractIconFromFileIndex(filePart, iconIndex, clamped);
+          if (!string.IsNullOrEmpty(byExtract)) return byExtract;
+          try {
+            using (Icon ico = new Icon(filePart, new Size(clamped, clamped))) {
+              string fromIco = HIconToPngBase64(ico.Handle, clamped);
+              if (!string.IsNullOrEmpty(fromIco)) return fromIco;
+            }
+          } catch {}
+        }
+        string pe = ExtractIconFromFileIndex(filePart, iconIndex, clamped);
+        if (!string.IsNullOrEmpty(pe)) return pe;
+        return GetShellItemIconBase64(filePart, clamped);
+      } catch {}
+      return "";
+    }
+
     public static string GetShellItemIconBase64(string parsingName, int sizePx = 96) {
       if (string.IsNullOrWhiteSpace(parsingName)) return "";
-      string result = "";
       int clamped = Math.Max(32, Math.Min(128, sizePx));
-      Thread t = new Thread(() => {
+      string trimmed = parsingName.Trim();
+      if (trimmed.StartsWith("@") || (trimmed.LastIndexOf(',') > 1 && !File.Exists(trimmed) && !trimmed.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))) {
+        string resIcon = ExtractIconFromResourceSpec(trimmed, clamped);
+        if (!string.IsNullOrEmpty(resIcon)) return resIcon;
+      }
+      if (!trimmed.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith(".url", StringComparison.OrdinalIgnoreCase) && File.Exists(trimmed)) {
+        try {
+          string iconFile = "";
+          string iconIdx = "0";
+          foreach (string line in File.ReadAllLines(trimmed)) {
+            string l = line.Trim();
+            if (l.StartsWith("IconFile=", StringComparison.OrdinalIgnoreCase)) iconFile = l.Substring(9).Trim();
+            else if (l.StartsWith("IconIndex=", StringComparison.OrdinalIgnoreCase)) iconIdx = l.Substring(10).Trim();
+          }
+          if (!string.IsNullOrEmpty(iconFile)) {
+            string resSpec = iconIdx != "0" ? (iconFile + "," + iconIdx) : iconFile;
+            string urlIcon = ExtractIconFromResourceSpec(resSpec, clamped);
+            if (!string.IsNullOrEmpty(urlIcon)) return urlIcon;
+          }
+        } catch {}
+      }
+      if (!trimmed.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) && trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) && !trimmed.ToLowerInvariant().Contains("\\windowsapps\\") && File.Exists(trimmed)) {
+        string directExe = ExtractIconFromFileIndex(trimmed, 0, clamped);
+        if (!string.IsNullOrEmpty(directExe)) return directExe;
+      }
+      return RunOnShellSta(() => {
         IntPtr hBitmap = IntPtr.Zero;
         IShellItemImageFactory factory = null;
         try {
           Guid iid = new Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b");
-          int hr = SHCreateItemFromParsingName(parsingName, IntPtr.Zero, ref iid, out factory);
+          int hr = SHCreateItemFromParsingName(trimmed, IntPtr.Zero, ref iid, out factory);
           if (hr == 0 && factory != null) {
             SIZE sz = new SIZE { cx = clamped, cy = clamped };
             // SIIGBF_ICONONLY (0x04) | SIIGBF_BIGGERSIZEOK (0x01)
             hr = factory.GetImage(sz, 0x05, out hBitmap);
             if (hr != 0 || hBitmap == IntPtr.Zero) {
+              hr = factory.GetImage(sz, 0x04, out hBitmap);
+            }
+            if (hr != 0 || hBitmap == IntPtr.Zero) {
               hr = factory.GetImage(sz, 0x01, out hBitmap);
             }
             if (hr == 0 && hBitmap != IntPtr.Zero) {
-              BITMAP bm = new BITMAP();
-              Bitmap srcBmp = null;
-              bool ownsSrc = false;
-              try {
-                if (GetObject(hBitmap, Marshal.SizeOf(typeof(BITMAP)), out bm) > 0 && bm.bmWidth > 0 && bm.bmHeight > 0 && bm.bmBitsPixel == 32 && bm.bmBits != IntPtr.Zero) {
-                  using (Bitmap dib = new Bitmap(bm.bmWidth, bm.bmHeight, bm.bmWidthBytes, PixelFormat.Format32bppPArgb, bm.bmBits)) {
-                    srcBmp = new Bitmap(bm.bmWidth, bm.bmHeight, PixelFormat.Format32bppPArgb);
-                    ownsSrc = true;
-                    using (Graphics gCopy = Graphics.FromImage(srcBmp)) {
-                      gCopy.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
-                      gCopy.DrawImageUnscaled(dib, 0, 0);
-                    }
-                  }
+              using (Bitmap srcBmp = HBitmapToManagedBitmap(hBitmap, true)) {
+                if (srcBmp != null) {
+                  return EncodeScaledBitmapToPngBase64(srcBmp, clamped);
                 }
-              } catch {}
-              if (srcBmp == null) {
-                srcBmp = Image.FromHbitmap(hBitmap);
-                ownsSrc = true;
-              }
-              try {
-                using (Bitmap outBmp = new Bitmap(clamped, clamped, PixelFormat.Format32bppArgb)) {
-                  using (Graphics g = Graphics.FromImage(outBmp)) {
-                    g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
-                    g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                    g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
-                    g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                    g.DrawImage(srcBmp, new Rectangle(0, 0, clamped, clamped));
-                  }
-                  using (MemoryStream ms = new MemoryStream()) {
-                    outBmp.Save(ms, ImageFormat.Png);
-                    string b64 = Convert.ToBase64String(ms.ToArray());
-                    if (b64.Length >= 420) result = "data:image/png;base64," + b64;
-                  }
-                }
-              } finally {
-                if (ownsSrc && srcBmp != null) srcBmp.Dispose();
               }
             }
           }
@@ -2190,111 +2832,88 @@ namespace TwoCode {
           if (hBitmap != IntPtr.Zero) { try { DeleteObject(hBitmap); } catch {} }
           if (factory != null) { try { Marshal.ReleaseComObject(factory); } catch {} }
         }
-      });
-      try {
-        t.SetApartmentState(ApartmentState.STA);
-        t.IsBackground = true;
-        t.Start();
-        t.Join(450);
-      } catch {}
-      return result;
+        return "";
+      }, 650);
     }
 
-    public static string GetWindowIconBase64(IntPtr hWnd, string exePath, string aumid = "") {
-      if (hWnd == IntPtr.Zero) return "";
-      IntPtr hIcon = IntPtr.Zero;
-      IntPtr ownedIcon = IntPtr.Zero;
+    public static string GetWindowIconBase64(IntPtr hWnd, string exePath, string aumid = "", string relaunchIcon = "", int sizePx = 96) {
+      int clamped = Math.Max(32, Math.Min(128, sizePx));
+      string exeLow = (exePath ?? "").ToLowerInvariant();
+      bool isFrameOrBroker = exeLow.EndsWith("\\applicationframehost.exe") || exeLow.EndsWith("\\runtimebroker.exe");
+      bool isSharedHost = exeLow.EndsWith("\\electron.exe") || exeLow.EndsWith("\\python.exe") || exeLow.EndsWith("\\pythonw.exe") ||
+                          exeLow.EndsWith("\\py.exe") || exeLow.EndsWith("\\javaw.exe") || exeLow.EndsWith("\\java.exe") ||
+                          exeLow.EndsWith("\\node.exe") || exeLow.EndsWith("\\cmd.exe") || exeLow.EndsWith("\\powershell.exe") ||
+                          exeLow.EndsWith("\\pwsh.exe") || exeLow.EndsWith("\\wscript.exe") || exeLow.EndsWith("\\cscript.exe");
+      bool isBrowserHost = exeLow.EndsWith("\\chrome.exe") || exeLow.EndsWith("\\msedge.exe") || exeLow.EndsWith("\\brave.exe") ||
+                           exeLow.EndsWith("\\opera.exe") || exeLow.EndsWith("\\vivaldi.exe") || exeLow.EndsWith("\\firefox.exe");
+      bool hasSpecificPwaIdentity = !string.IsNullOrEmpty(relaunchIcon) ||
+                                    (isBrowserHost && !string.IsNullOrEmpty(aumid) && (aumid.Contains("!") || aumid.IndexOf("_crx_", StringComparison.OrdinalIgnoreCase) >= 0 || aumid.IndexOf("App", StringComparison.OrdinalIgnoreCase) >= 0));
       try {
-        // 0. For packaged Store/UWP apps (WindowsApps or AUMID), resolve authentic native asset via IShellItemImageFactory
-        if (!string.IsNullOrEmpty(aumid) && (!string.IsNullOrEmpty(exePath) && exePath.ToLowerInvariant().Contains("\\windowsapps\\") || aumid.Contains("!"))) {
+        // 0. Explicit PWA / multi-profile relaunch icon resource (PKEY_AppUserModel_RelaunchIconResource)
+        if (!string.IsNullOrEmpty(relaunchIcon)) {
+          string ri = ExtractIconFromResourceSpec(relaunchIcon, clamped);
+          if (!string.IsNullOrEmpty(ri)) return ri;
+        }
+
+        // 1. Packaged Store/UWP or Shell AppsFolder AUMID via IShellItemImageFactory
+        if (!string.IsNullOrEmpty(aumid) && (aumid.Contains("!") || exeLow.Contains("\\windowsapps\\") || isFrameOrBroker || hasSpecificPwaIdentity)) {
           string aumidName = aumid.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ? aumid : ("shell:AppsFolder\\" + aumid);
-          string shellB64 = GetShellItemIconBase64(aumidName, 96);
+          string shellB64 = GetShellItemIconBase64(aumidName, clamped);
           if (!string.IsNullOrEmpty(shellB64)) return shellB64;
         }
 
-        // 1. Prefer crisp 64x64 private icon resource extraction for desktop Win32 executables (non-WindowsApps stubs)
-        if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath) && !exePath.ToLowerInvariant().Contains("\\windowsapps\\")) {
-          try {
-            IntPtr[] hIcons = new IntPtr[1];
-            uint[] ids = new uint[1];
-            uint extracted = PrivateExtractIcons(exePath, 0, 64, 64, hIcons, ids, 1, 0);
-            if (extracted > 0 && hIcons[0] != IntPtr.Zero) {
-              ownedIcon = hIcons[0];
-              hIcon = hIcons[0];
-            }
-          } catch {}
+        // 2. For Win32 executables (excluding generic host frames/stubs unless no window icon exists): crisp PE icon resource first
+        if (!isFrameOrBroker && !isSharedHost && !hasSpecificPwaIdentity && !string.IsNullOrEmpty(exePath) && File.Exists(exePath) && !exeLow.Contains("\\windowsapps\\")) {
+          string pe = ExtractIconFromFileIndex(exePath, 0, clamped);
+          if (!string.IsNullOrEmpty(pe)) return pe;
         }
 
-        // 2. WM_GETICON (BIG = 1, SMALL2 = 2, SMALL = 0)
-        if (hIcon == IntPtr.Zero) {
+        // 3. Window's own live HICON (WM_GETICON -> GetClassLongPtr)
+        if (hWnd != IntPtr.Zero && IsWindow(hWnd)) {
+          IntPtr hIcon = IntPtr.Zero;
           IntPtr res = IntPtr.Zero;
-          SendMessageTimeout(hWnd, 0x007F, (IntPtr)1, IntPtr.Zero, 2, 20, out res);
+          SendMessageTimeout(hWnd, 0x007F, (IntPtr)1, IntPtr.Zero, 2, 25, out res); // ICON_BIG
           if (res != IntPtr.Zero) hIcon = res;
-
           if (hIcon == IntPtr.Zero) {
-            SendMessageTimeout(hWnd, 0x007F, (IntPtr)2, IntPtr.Zero, 2, 20, out res);
+            SendMessageTimeout(hWnd, 0x007F, (IntPtr)2, IntPtr.Zero, 2, 25, out res); // ICON_SMALL2
             if (res != IntPtr.Zero) hIcon = res;
           }
           if (hIcon == IntPtr.Zero) {
-            SendMessageTimeout(hWnd, 0x007F, IntPtr.Zero, IntPtr.Zero, 2, 20, out res);
+            SendMessageTimeout(hWnd, 0x007F, IntPtr.Zero, IntPtr.Zero, 2, 25, out res); // ICON_SMALL
             if (res != IntPtr.Zero) hIcon = res;
           }
-        }
-
-        // 3. Class Long Icon (GCLP_HICON = -14, GCLP_HICONSM = -34)
-        if (hIcon == IntPtr.Zero) {
-          hIcon = GetClassLongPtr(hWnd, -14);
-        }
-        if (hIcon == IntPtr.Zero) {
-          hIcon = GetClassLongPtr(hWnd, -34);
-        }
-
-        // 4. If HICON found, convert to high-DPI 64x64 PNG
-        if (hIcon != IntPtr.Zero) {
-          using (Icon ico = Icon.FromHandle(hIcon)) {
-            using (Bitmap bmp = new Bitmap(64, 64, PixelFormat.Format32bppArgb)) {
-              using (Graphics g = Graphics.FromImage(bmp)) {
-                g.CompositingQuality = System.Drawing.Drawing2D.CompositingQuality.HighQuality;
-                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
-                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.HighQuality;
-                g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
-                g.DrawIcon(ico, new Rectangle(0, 0, 64, 64));
-              }
-              using (MemoryStream ms = new MemoryStream()) {
-                bmp.Save(ms, ImageFormat.Png);
-                string b64 = Convert.ToBase64String(ms.ToArray());
-                if (b64.Length >= 420) {
-                  return "data:image/png;base64," + b64;
-                }
-              }
-            }
+          if (hIcon == IntPtr.Zero) hIcon = GetClassLongPtr(hWnd, -14); // GCLP_HICON
+          if (hIcon == IntPtr.Zero) hIcon = GetClassLongPtr(hWnd, -34); // GCLP_HICONSM
+          if (hIcon != IntPtr.Zero) {
+            string hIcoStr = HIconToPngBase64(hIcon, clamped);
+            if (!string.IsNullOrEmpty(hIcoStr)) return hIcoStr;
           }
         }
 
-        // 5. Fallback to IShellItemImageFactory for files/shortcuts or ExtractAssociatedIcon
-        if (!string.IsNullOrEmpty(exePath) && File.Exists(exePath)) {
-          string shellFileB64 = GetShellItemIconBase64(exePath, 64);
+        // 4. Shell / associated icon for files, portable exes, Steam shortcuts, custom-drive apps
+        if (!isFrameOrBroker && !string.IsNullOrEmpty(exePath) && File.Exists(exePath)) {
+          if (isSharedHost && !isBrowserHost) {
+            // Only fall back to shared runtime binary icon when window exposed no HICON
+            string peHost = ExtractIconFromFileIndex(exePath, 0, clamped);
+            if (!string.IsNullOrEmpty(peHost)) return peHost;
+          }
+          string shellFileB64 = GetShellItemIconBase64(exePath, clamped);
           if (!string.IsNullOrEmpty(shellFileB64)) return shellFileB64;
           using (Icon ico = Icon.ExtractAssociatedIcon(exePath)) {
             if (ico != null) {
-              using (Bitmap bmp = ico.ToBitmap()) {
-                using (MemoryStream ms = new MemoryStream()) {
-                  bmp.Save(ms, ImageFormat.Png);
-                  string b64 = Convert.ToBase64String(ms.ToArray());
-                  if (b64.Length >= 420) {
-                    return "data:image/png;base64," + b64;
-                  }
-                }
-              }
+              string assocStr = HIconToPngBase64(ico.Handle, clamped);
+              if (!string.IsNullOrEmpty(assocStr)) return assocStr;
             }
           }
         }
-      } catch {}
-      finally {
-        if (ownedIcon != IntPtr.Zero) {
-          try { DestroyIcon(ownedIcon); } catch {}
+
+        // 5. Final shell:AppsFolder attempt for any registered AUMID
+        if (!string.IsNullOrEmpty(aumid)) {
+          string aumidName = aumid.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ? aumid : ("shell:AppsFolder\\" + aumid);
+          string lastShell = GetShellItemIconBase64(aumidName, clamped);
+          if (!string.IsNullOrEmpty(lastShell)) return lastShell;
         }
-      }
+      } catch {}
       return "";
     }
 
@@ -2305,6 +2924,9 @@ namespace TwoCode {
       public string ProcessName;
       public string Path;
       public string Aumid;
+      public string RelaunchIcon;
+      public string RelaunchCmd;
+      public string RelaunchName;
       public string ClassName;
       public uint Pid;
       public bool OnCurrentDesktop;
@@ -2329,6 +2951,11 @@ namespace TwoCode {
       public string Title;
       public string ClassName;
       public string Aumid;
+      public string RelaunchIcon;
+      public string RelaunchCmd;
+      public string RelaunchName;
+      public string HostedPath;
+      public uint EffectivePid;
       public bool OnCurrentDesktop;
       public uint Pid;
       public bool IsMin;
@@ -2342,6 +2969,23 @@ namespace TwoCode {
       public int Bottom;
     }
 
+    private static long GetFileStampCached(string filePath) {
+      if (string.IsNullOrEmpty(filePath)) return 0;
+      lock (iconCache) {
+        long cached;
+        if (_fileStampCache.TryGetValue(filePath, out cached)) return cached;
+      }
+      long stamp = 0;
+      try {
+        if (File.Exists(filePath)) stamp = File.GetLastWriteTimeUtc(filePath).Ticks;
+      } catch {}
+      lock (iconCache) {
+        if (_fileStampCache.Count > 300) _fileStampCache.Clear();
+        _fileStampCache[filePath] = stamp;
+      }
+      return stamp;
+    }
+
     public static List<TaskbarWinItem> GetTaskbarWindows() {
       var snaps = new List<RawWinSnap>();
       var seenHwnds = new HashSet<long>();
@@ -2349,7 +2993,6 @@ namespace TwoCode {
       Thread th = new Thread(() => {
         if (hDefault != IntPtr.Zero) SetThreadDesktop(hDefault);
         try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch {}
-        IntPtr fg = GetForegroundWindow();
         EnumWindows((hWnd, lParam) => {
           try {
             if (!IsTaskbarWindow(hWnd)) return true;
@@ -2363,8 +3006,10 @@ namespace TwoCode {
 
             var sbC = new System.Text.StringBuilder(128);
             GetClassName(hWnd, sbC, 128);
+            string clsName = sbC.ToString();
             uint pid = 0;
             GetWindowThreadProcessId(hWnd, out pid);
+            WindowIdentityInfo wid = GetWindowIdentity(hWnd, pid, clsName);
             bool isMinNow = IsIconic(hWnd);
             RECT windowRect = new RECT();
             bool hasWindowRect = false;
@@ -2387,8 +3032,13 @@ namespace TwoCode {
             snaps.Add(new RawWinSnap {
               HwndPtr = hWnd,
               Title = winTitle,
-              ClassName = sbC.ToString(),
-              Aumid = GetWindowAumid(hWnd, pid),
+              ClassName = clsName,
+              Aumid = wid.Aumid ?? "",
+              RelaunchIcon = wid.RelaunchIcon ?? "",
+              RelaunchCmd = wid.RelaunchCmd ?? "",
+              RelaunchName = wid.RelaunchName ?? "",
+              HostedPath = wid.EffectivePath ?? "",
+              EffectivePid = wid.EffectivePid != 0 ? wid.EffectivePid : pid,
               OnCurrentDesktop = IsWindowOnCurrentDesktop(hWnd),
               Pid = pid,
               IsMin = isMinNow,
@@ -2417,56 +3067,78 @@ namespace TwoCode {
         snapCopy = new List<RawWinSnap>(snaps);
       }
 
+      var budgetSw = System.Diagnostics.Stopwatch.StartNew();
       var list = new List<TaskbarWinItem>(snapCopy.Count);
       foreach (var s in snapCopy) {
-        string path = "";
+        string path = !string.IsNullOrEmpty(s.HostedPath) ? s.HostedPath : "";
         string proc = "";
-        if (s.Pid != 0) {
-          try {
-            path = GetProcessPath(s.Pid);
-            if (!string.IsNullOrEmpty(path)) {
-              proc = System.IO.Path.GetFileNameWithoutExtension(path);
-            }
-          } catch {}
-          if (string.IsNullOrEmpty(proc)) {
-            try {
-              proc = System.Diagnostics.Process.GetProcessById((int)s.Pid).ProcessName;
-            } catch {}
-          }
+        uint idPid = s.EffectivePid != 0 ? s.EffectivePid : s.Pid;
+        if (string.IsNullOrEmpty(path) && idPid != 0) {
+          try { path = GetProcessPath(idPid); } catch {}
+        }
+        if (!string.IsNullOrEmpty(path)) {
+          try { proc = System.IO.Path.GetFileNameWithoutExtension(path); } catch {}
+        }
+        if (string.IsNullOrEmpty(proc) && idPid != 0) {
+          try { proc = System.Diagnostics.Process.GetProcessById((int)idPid).ProcessName; } catch {}
         }
 
-        string iconKey = !string.IsNullOrEmpty(s.Aumid) ? s.Aumid : (!string.IsNullOrEmpty(path) ? path : (!string.IsNullOrEmpty(proc) ? proc : s.Title));
+        string stamp = (!string.IsNullOrEmpty(path) && !path.ToLowerInvariant().Contains("\\windowsapps\\"))
+          ? GetFileStampCached(path).ToString() : "0";
+        string iconKey = !string.IsNullOrEmpty(s.RelaunchIcon)
+          ? ("rel|" + (s.Aumid ?? "") + "|" + s.RelaunchIcon)
+          : (!string.IsNullOrEmpty(s.Aumid)
+              ? ("aumid|" + s.Aumid + "|" + stamp)
+              : (!string.IsNullOrEmpty(path)
+                  ? ("path|" + path + "|" + stamp)
+                  : (!string.IsNullOrEmpty(proc) ? ("proc|" + proc + "|h:" + s.HwndPtr.ToInt64()) : ("title|" + s.Title))));
         string iconData = "";
         try {
           CachedIconEntry cachedEntry = null;
           bool found = false;
+          bool inMissCooldown = false;
           long nowTicks = DateTime.UtcNow.Ticks;
-          long ttlTicks = TimeSpan.FromMinutes(5).Ticks;
+          long ttlTicks = TimeSpan.FromMinutes(15).Ticks;
           if (!string.IsNullOrEmpty(iconKey)) {
             lock (iconCache) {
-              if (iconCache.TryGetValue(iconKey, out cachedEntry) && (nowTicks - cachedEntry.CachedTicks) < ttlTicks) {
+              if (iconCache.TryGetValue(iconKey, out cachedEntry) && !string.IsNullOrEmpty(cachedEntry.DataUrl) && (nowTicks - cachedEntry.CachedTicks) < ttlTicks) {
                 found = true;
                 iconCacheLru.Remove(iconKey);
                 iconCacheLru.AddLast(iconKey);
-              } else if (cachedEntry != null) {
-                iconCache.Remove(iconKey);
-                iconCacheLru.Remove(iconKey);
+              } else {
+                if (cachedEntry != null) {
+                  iconCache.Remove(iconKey);
+                  iconCacheLru.Remove(iconKey);
+                }
+                IconMissEntry miss;
+                if (iconMissCache.TryGetValue(iconKey, out miss) && nowTicks < miss.NextRetryTicks) {
+                  inMissCooldown = true;
+                }
               }
             }
           }
           if (found) {
-            iconData = cachedEntry.DataUrl ?? "";
-          } else {
-            iconData = GetWindowIconBase64(s.HwndPtr, path, s.Aumid);
+            iconData = cachedEntry.DataUrl;
+          } else if (!inMissCooldown && budgetSw.ElapsedMilliseconds < 220) {
+            iconData = GetWindowIconBase64(s.HwndPtr, path, s.Aumid, s.RelaunchIcon, 96);
             if (!string.IsNullOrEmpty(iconKey)) {
               lock (iconCache) {
-                if (iconCache.ContainsKey(iconKey)) iconCacheLru.Remove(iconKey);
-                iconCache[iconKey] = new CachedIconEntry { DataUrl = iconData ?? "", CachedTicks = nowTicks };
-                iconCacheLru.AddLast(iconKey);
-                while (iconCache.Count > 120 && iconCacheLru.First != null) {
-                  string evictKey = iconCacheLru.First.Value;
-                  iconCacheLru.RemoveFirst();
-                  iconCache.Remove(evictKey);
+                if (!string.IsNullOrEmpty(iconData)) {
+                  iconMissCache.Remove(iconKey);
+                  if (iconCache.ContainsKey(iconKey)) iconCacheLru.Remove(iconKey);
+                  iconCache[iconKey] = new CachedIconEntry { DataUrl = iconData, CachedTicks = nowTicks };
+                  iconCacheLru.AddLast(iconKey);
+                  while (iconCache.Count > 180 && iconCacheLru.First != null) {
+                    string evictKey = iconCacheLru.First.Value;
+                    iconCacheLru.RemoveFirst();
+                    iconCache.Remove(evictKey);
+                  }
+                } else {
+                  IconMissEntry prevMiss;
+                  int fails = iconMissCache.TryGetValue(iconKey, out prevMiss) ? (prevMiss.FailCount + 1) : 1;
+                  int backoffSec = fails == 1 ? 2 : (fails == 2 ? 5 : (fails == 3 ? 15 : 45));
+                  if (iconMissCache.Count > 128) iconMissCache.Clear();
+                  iconMissCache[iconKey] = new IconMissEntry { FailCount = fails, NextRetryTicks = nowTicks + TimeSpan.FromSeconds(backoffSec).Ticks };
                 }
               }
             }
@@ -2480,8 +3152,11 @@ namespace TwoCode {
           ProcessName = proc ?? "",
           Path = path ?? "",
           Aumid = s.Aumid ?? "",
+          RelaunchIcon = s.RelaunchIcon ?? "",
+          RelaunchCmd = s.RelaunchCmd ?? "",
+          RelaunchName = s.RelaunchName ?? "",
           ClassName = s.ClassName ?? "",
-          Pid = s.Pid,
+          Pid = idPid,
           OnCurrentDesktop = s.OnCurrentDesktop,
           IsMin = s.IsMin,
           IsMax = s.IsMax,
@@ -3940,7 +4615,7 @@ function CheckFront {
     [void]$script:sbTitle.Clear()
     [void][TwoCode.Front]::GetWindowText($h, $script:sbTitle, 512)
     $title = $script:sbTitle.ToString()
-    if ($title -and ($title.StartsWith('MeNotch Taskbar') -or $title.StartsWith('MeNotch Popup') -or $title -eq 'MeNotch')) { return }
+    if ($title -and ($title.StartsWith('MeNotch Taskbar') -or $title.StartsWith('MeNotch Popup') -or $title.StartsWith('MeNotch macOS Dock') -or $title -eq 'MeNotch')) { return }
     $fpid = [uint32]0; [void][TwoCode.Front]::GetWindowThreadProcessId($h, [ref]$fpid)
 
     if (-not $script:procNames.ContainsKey($fpid)) {
@@ -3988,6 +4663,9 @@ function GetRunningWindows {
           processName      = $w.ProcessName
           path             = $w.Path
           aumid            = $w.Aumid
+          relaunchIcon     = $w.RelaunchIcon
+          relaunchCmd      = $w.RelaunchCmd
+          relaunchName     = $w.RelaunchName
           className        = $w.ClassName
           pid              = $w.Pid
           onCurrentDesktop = [bool]$w.OnCurrentDesktop
@@ -5185,7 +5863,26 @@ while ($true) {
     }
     if ($parts[0] -eq 'get_start_apps') {
       $appItems = @()
-      $seenApps = @{}
+      $seenAppIds = @{}
+      $seenNameMap = @{}
+      try {
+        $sh = New-Object -ComObject Shell.Application
+        $folder = $sh.NameSpace("shell:AppsFolder")
+        if ($folder) {
+          foreach ($it in $folder.Items()) {
+            $nm = [string]$it.Name
+            $aid = [string]$it.Path
+            if (-not $nm -or -not $aid) { continue }
+            $nmTrim = $nm.Trim()
+            if (-not $nmTrim -or $nmTrim -match '^(ms-resource:|@\{)' -or $nmTrim -match '^\{[0-9a-fA-F\-]{8,}\}$') { continue }
+            $idKey = $aid.ToLowerInvariant()
+            if ($seenAppIds.ContainsKey($idKey)) { continue }
+            $seenAppIds[$idKey] = $true
+            $seenNameMap[$nmTrim.ToLowerInvariant()] = $true
+            $appItems += @{ name = $nmTrim; appId = $aid }
+          }
+        }
+      } catch {}
       try {
         if (Get-Command Get-StartApps -ErrorAction SilentlyContinue) {
           foreach ($sa in (Get-StartApps)) {
@@ -5195,32 +5892,13 @@ while ($true) {
             $nmTrim = $nm.Trim()
             if (-not $nmTrim) { continue }
             if ($nmTrim -match '^(ms-resource:|@\{)' -or $nmTrim -match '^\{[0-9a-fA-F\-]{8,}\}$' -or $nmTrim -match 'uninstall') { continue }
-            $k = $nmTrim.ToLowerInvariant()
-            if ($seenApps.ContainsKey($k)) { continue }
-            $seenApps[$k] = $true
+            $idKey = $aid.ToLowerInvariant()
+            if ($seenAppIds.ContainsKey($idKey)) { continue }
+            $seenAppIds[$idKey] = $true
             $appItems += @{ name = $nmTrim; appId = $aid }
           }
         }
       } catch {}
-      if ($appItems.Count -eq 0) {
-        try {
-          $sh = New-Object -ComObject Shell.Application
-          $folder = $sh.NameSpace("shell:AppsFolder")
-          if ($folder) {
-            foreach ($it in $folder.Items()) {
-              $nm = [string]$it.Name
-              $aid = [string]$it.Path
-              if (-not $nm -or -not $aid) { continue }
-              $nmTrim = $nm.Trim()
-              if (-not $nmTrim -or $nmTrim -match '^(ms-resource:|@\{)' -or $nmTrim -match '^\{[0-9a-fA-F\-]{8,}\}$') { continue }
-              $k = $nmTrim.ToLowerInvariant()
-              if ($seenApps.ContainsKey($k)) { continue }
-              $seenApps[$k] = $true
-              $appItems += @{ name = $nmTrim; appId = $aid }
-            }
-          }
-        } catch {}
-      }
       Reply $script:curReqId ($appItems.Count -gt 0) @{ items = $appItems } $(if ($appItems.Count -gt 0) { '' } else { 'start_apps_empty' })
       $pending = $reader.ReadLineAsync(); continue
     }
@@ -5549,7 +6227,12 @@ while ($true) {
     if ($parts[0] -eq 'dwm_preview_sync' -and $parts.Count -ge 2) {
       try {
         $rawJson = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
-        $slots = $rawJson | ConvertFrom-Json
+        $parsed = $rawJson | ConvertFrom-Json
+        $slots = if ($parsed -is [System.Array] -or $null -eq $parsed.slots) { $parsed } else { $parsed.slots }
+        [long]$dwmGen = if ($null -ne $parsed.gen) { [long]$parsed.gen } else { 0 }
+        [int64]$ownerHwndVal = 0
+        if ($null -ne $parsed.ownerHwnd) { [void][int64]::TryParse([string]$parsed.ownerHwnd, [ref]$ownerHwndVal) }
+        $ownerHwndPtr = if ($ownerHwndVal -gt 0) { [IntPtr]$ownerHwndVal } else { [IntPtr]::Zero }
         $reqArr = New-Object 'System.Collections.Generic.List[TwoCode.Front+DwmSlotRequest]'
         foreach ($sl in @($slots)) {
           if ($null -eq $sl) { continue }
@@ -5562,7 +6245,7 @@ while ($true) {
           $r.Radius = if ($null -ne $sl.radius) { [int]$sl.radius } else { 8 }
           $reqArr.Add($r)
         }
-        $resArr = [TwoCode.Front]::SyncDwmPreviews($reqArr.ToArray())
+        $resArr = [TwoCode.Front]::SyncDwmPreviews($reqArr.ToArray(), $dwmGen, $ownerHwndPtr)
         $outList = New-Object System.Collections.Generic.List[hashtable]
         foreach ($resItem in @($resArr)) {
           $outList.Add(@{
@@ -5584,8 +6267,10 @@ while ($true) {
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'dwm_preview_clear') {
-      try { [TwoCode.Front]::ClearDwmPreviews() } catch {}
-      Reply $script:curReqId $true @{ cleared = $true } ''
+      [long]$clrGen = 0
+      if ($parts.Count -ge 2) { [void][long]::TryParse($parts[1], [ref]$clrGen) }
+      try { [TwoCode.Front]::ClearDwmPreviews($clrGen) } catch {}
+      Reply $script:curReqId $true @{ cleared = $true; gen = $clrGen } ''
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'jump_list' -and $parts.Count -ge 3) {
@@ -5862,6 +6547,29 @@ while ($true) {
       Reply $script:curReqId (-not [string]::IsNullOrEmpty($siUrl)) @{ iconData = $siUrl } $(if ([string]::IsNullOrEmpty($siUrl)) { 'icon_not_found' } else { '' })
       $pending = $reader.ReadLineAsync(); continue
     }
+    if ($parts[0] -eq 'window_icon' -and $parts.Count -ge 3) {
+      $wiUrl = ""
+      try {
+        [int64]$wiHwnd = 0
+        [void][int64]::TryParse($parts[1], [ref]$wiHwnd)
+        $wiSz = [int]$parts[2]
+        $meta = if ($parts.Count -ge 4) { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[3])) | ConvertFrom-Json } else { $null }
+        $wiPath = if ($meta -and $meta.path) { [string]$meta.path } else { "" }
+        $wiAumid = if ($meta -and $meta.aumid) { [string]$meta.aumid } else { "" }
+        $wiRel = if ($meta -and $meta.relaunchIcon) { [string]$meta.relaunchIcon } else { "" }
+        $wiUrl = [TwoCode.Front]::GetWindowIconBase64([IntPtr]$wiHwnd, $wiPath, $wiAumid, $wiRel, $wiSz)
+      } catch {}
+      Reply $script:curReqId (-not [string]::IsNullOrEmpty($wiUrl)) @{ iconData = $wiUrl } $(if ([string]::IsNullOrEmpty($wiUrl)) { 'window_icon_not_found' } else { '' })
+      $pending = $reader.ReadLineAsync(); continue
+    }
+    if ($parts[0] -eq 'clear_icon_cache') {
+      try {
+        $needle = if ($parts.Count -ge 2) { [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) } else { $null }
+        [TwoCode.Front]::ClearIconCache($needle)
+      } catch { try { [TwoCode.Front]::ClearIconCache($null) } catch {} }
+      Reply $script:curReqId $true @{ cleared = $true } ''
+      $pending = $reader.ReadLineAsync(); continue
+    }
     if ($parts[0] -eq 'power_get' -or ($parts[0] -eq 'power_set' -and $parts.Count -ge 2)) {
       try {
         $bGuid = "961cc777-2547-4f9d-8174-7d86181b8a7a"
@@ -6010,6 +6718,10 @@ while ($true) {
   }
   if (-not $skipPoll -and -not $isD3DGameNow -and [DateTime]::UtcNow -ge $volAt) { $volAt = [DateTime]::UtcNow.AddMilliseconds(2500); CheckVolume }
   if (-not $skipPoll -and -not $isD3DGameNow -and [DateTime]::UtcNow -ge $notifAt) { $notifAt = [DateTime]::UtcNow.AddMilliseconds(1500); CheckNotif }
+  if ([TwoCode.Front]::ConsumePkgCatalogDirty()) {
+    [TwoCode.Front]::ClearIconCache()
+    Say @{ apps_catalog_changed = @{ reason = 'appmodel_registry_changed' } }
+  }
   if ([DateTime]::UtcNow -ge $gcAt) {
     $gcAt = [DateTime]::UtcNow.AddSeconds(300)
     [TwoCode.Front]::ClearIconCache()

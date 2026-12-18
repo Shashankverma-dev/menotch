@@ -45,6 +45,7 @@ class MediaSessionController extends EventEmitter {
     this.helperReady = false;
     this._pendingRequests = new Map();
     this._reqSeq = 0;
+    this._dwmPreviewGen = 0;
   }
 
   checkGameMode(isD3D = false) {
@@ -454,7 +455,7 @@ class MediaSessionController extends EventEmitter {
       });
   }
   getStartAppsAsync() {
-    return this._sendRequest('get_start_apps', 6500, { items: [] }, 'apps')
+    return this._sendRequest('get_start_apps', 9000, { items: [] }, 'apps')
       .then((res) => (Array.isArray(res?.data?.items) ? res.data.items : []));
   }
   triggerChevron() { this._sendFastRequest(`win_chord ${0x42}`, 2000, { target: 'tray-chevron' }, 'chev').catch(() => {}); }
@@ -746,6 +747,28 @@ class MediaSessionController extends EventEmitter {
     return this._sendRequest(`shell_icon ${b64} ${Math.round(sizePx)}`, 3500, { iconData: '' }, 'sico')
       .then((res) => ({ ok: Boolean(res.ok && res.data?.iconData), iconData: res.data?.iconData || '' }));
   }
+  getWindowIconAsync(hwnd, meta = {}, sizePx = 96) {
+    const hwndStr = String(hwnd || '').trim();
+    if (!/^\d+$/.test(hwndStr) || hwndStr === '0') {
+      return Promise.resolve({ ok: false, iconData: '' });
+    }
+    const payload = {
+      path: String(meta?.path || ''),
+      aumid: String(meta?.aumid || ''),
+      relaunchIcon: String(meta?.relaunchIcon || '')
+    };
+    const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
+    return this._sendRequest(`window_icon ${hwndStr} ${Math.round(sizePx)} ${b64}`, 3500, { iconData: '' }, 'wico')
+      .then((res) => ({ ok: Boolean(res.ok && res.data?.iconData), iconData: res.data?.iconData || '' }));
+  }
+  clearNativeIconCache(matchSubstring = '') {
+    const needle = String(matchSubstring || '').trim();
+    if (needle) {
+      const b64 = Buffer.from(needle, 'utf8').toString('base64');
+      return this._sendRequest(`clear_icon_cache ${b64}`, 1500, { cleared: false }, 'cic');
+    }
+    return this._sendRequest('clear_icon_cache', 1500, { cleared: false }, 'cic');
+  }
   getNightLightStatus() {
     return this._sendRequest('nl_get', 1500, { success: false, active: false }, 'nl_g')
       .then((res) => res.data || { success: false, active: false });
@@ -912,18 +935,24 @@ class MediaSessionController extends EventEmitter {
   openWidgetsAsync() { return this._sendFastRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg'); }
   showDesktop() { this.toggleShowDesktop(); }
 
-  syncDwmPreviews(slots) {
+  syncDwmPreviews(slots, opts = {}) {
     if (!Array.isArray(slots) || slots.length === 0) {
       this.clearDwmPreviews();
       return Promise.resolve([]);
     }
-    const b64 = Buffer.from(JSON.stringify(slots), 'utf8').toString('base64');
+    const gen = ++this._dwmPreviewGen;
+    const ownerHwnd = opts?.ownerHwnd ? String(opts.ownerHwnd) : '0';
+    const b64 = Buffer.from(JSON.stringify({ gen, ownerHwnd, slots }), 'utf8').toString('base64');
     return this._sendRequest(`dwm_preview_sync ${b64}`, 650, [], 'dwm')
-      .then((res) => (Array.isArray(res?.data) ? res.data : []));
+      .then((res) => {
+        if (gen !== this._dwmPreviewGen) return [];
+        return Array.isArray(res?.data) ? res.data : [];
+      });
   }
 
   clearDwmPreviews() {
-    this.sendCommand('dwm_preview_clear');
+    const gen = ++this._dwmPreviewGen;
+    this.sendCommand(`dwm_preview_clear ${gen}`);
   }
 
   getAppJumpList(exe, title) {
@@ -1016,6 +1045,11 @@ class MediaSessionController extends EventEmitter {
 
       if (data.window_action_result) {
         this.emit('window-action-result', data.window_action_result);
+        return;
+      }
+
+      if (data.apps_catalog_changed) {
+        this.emit('apps-catalog-changed', data.apps_catalog_changed);
         return;
       }
 

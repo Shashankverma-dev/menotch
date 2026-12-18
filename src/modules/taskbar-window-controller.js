@@ -99,10 +99,14 @@ class TaskbarWindowController {
     this.lastZOrderByDisplay.delete(`${displayId}:bar`);
     this.lastZOrderByDisplay.delete(`${displayId}:mac-dock`);
     this.lastZOrderByDisplay.delete(`${displayId}:popup`);
+    this.lastZOrderByDisplay.delete(`${displayId}:popup:bar`);
+    this.lastZOrderByDisplay.delete(`${displayId}:popup:mac-dock`);
     this.transitionGenByDisplay.delete(displayId);
     this.transitionGenByDisplay.delete(`${displayId}:bar`);
     this.transitionGenByDisplay.delete(`${displayId}:mac-dock`);
     this.transitionGenByDisplay.delete(`${displayId}:popup`);
+    this.transitionGenByDisplay.delete(`${displayId}:popup:bar`);
+    this.transitionGenByDisplay.delete(`${displayId}:popup:mac-dock`);
   }
 
   isMacTahoeDock(tbCfg = {}) {

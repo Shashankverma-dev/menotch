@@ -16184,9 +16184,6 @@ void main() {
         cancelled = true;
       };
     }, [resolved.backdropSrc, resolved.backdropKey, resolved.performanceMode]);
-    if (!resolved.enabled) {
-      return null;
-    }
     const scrimBoost = resolveNotchScrimBoost(resolved, role);
     const optical = buildStaticBackingStyle(
       scrimBoost > 0 ? { ...resolved, tintOpacity: Math.max(resolved.tintOpacity, scrimBoost) } : resolved,
@@ -16233,6 +16230,9 @@ void main() {
       resolved.earY,
       scrimBoost
     ]);
+    if (!resolved.enabled) {
+      return null;
+    }
     const appliedRadius = resolved.topFlush ? "0px" : `${resolved.cornerRadius}px`;
     const useCssBlur = backend !== "webgl2" && role !== "popup";
     const backingEl = /* @__PURE__ */ (0, import_jsx_runtime.jsx)(

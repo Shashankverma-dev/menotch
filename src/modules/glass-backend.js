@@ -41,6 +41,8 @@ class GlassBackend {
         requestedSignature: '',
         inFlightPromise: null,
         pendingDesiredMaterial: null,
+        activePopupId: null,
+        cancelledPopupId: null,
         backend: 'css-fallback',
         lastError: '',
         appliedCornerPreference: 0,
@@ -157,7 +159,7 @@ class GlassBackend {
 
   cancelPendingForHwnd(hwnd, expectedPopupId = null) {
     if (!hwnd) return;
-    const rec = this.hwndState.get(hwnd);
+    const rec = this.windowStates?.get?.(String(hwnd));
     if (!rec) return;
     if (rec.pendingDesiredMaterial) {
       const pendingPid = rec.pendingDesiredMaterial.meta?.popupId ?? null;
@@ -265,8 +267,11 @@ class GlassBackend {
 
       if (!enable) {
         rec.requestedSignature = 'off';
-        if (rec.sig === 'off' && rec.backend === 'css-fallback') {
+        const neverEnabledNative = rec.backend === 'css-fallback' && rec.appliedMaterial === 'none' && (!rec.sig || rec.sig === 'off');
+        if (neverEnabledNative) {
+          rec.sig = 'off';
           rec.state = 'FALLBACK_ACTIVE';
+          rec.lastError = '';
           this._notifyRenderer(targetWin, {
             active: false,
             state: 'FALLBACK_ACTIVE',
