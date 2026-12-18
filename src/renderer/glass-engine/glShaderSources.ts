@@ -27,9 +27,6 @@ out vec4 fragColor;
 
 void main() {
   vec2 uv = v_uv;
-  vec3 c1 = u_isLightBg == 1 ? vec3(0.88, 0.95, 0.99) : vec3(0.035, 0.051, 0.102);
-  vec3 c2 = u_isLightBg == 1 ? vec3(0.73, 0.90, 0.99) : vec3(0.090, 0.145, 0.329);
-  vec3 col = mix(c1, c2, clamp(uv.x * 0.65 + uv.y * 0.45, 0.0, 1.0));
 
   // Vibrant Apple Tahoe-inspired studio gradient + high-contrast optical test bars
   // to reveal genuine Snell edge bending, R/G/B dispersion & Fresnel rim (Preview only)
@@ -508,9 +505,9 @@ void main() {
     baseColor = mix(baseColor, vec4(LCH_TO_SRGB(fresnelLCH), 1.0), clamp(fresnelFactor * u_refFresnelFactor * 0.7 * normLen, 0.0, 1.0));
 
     vec3 glareLCH = SRGB_TO_LCH(mix(baseColor.rgb, u_tint.rgb, u_tint.a * 0.35));
-    glareLCH.x = clamp(glareLCH.x + 150.0 * glareAngleFactor * glareGeoFactor, 0.0, 120.0);
-    glareLCH.y += 28.0 * glareAngleFactor * glareGeoFactor;
-    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * normLen, 0.0, 1.0);
+    glareLCH.x = clamp(glareLCH.x + 85.0 * glareAngleFactor * glareGeoFactor, 0.0, 100.0);
+    glareLCH.y = min(glareLCH.y + 18.0 * glareAngleFactor * glareGeoFactor, 26.0);
+    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * normLen * 0.78, 0.0, 0.78);
     baseColor = mix(baseColor, vec4(LCH_TO_SRGB(glareLCH), 1.0), glareWeight);
 
     baseColor.rgb *= 1.0 - darkEdgeOpacity;
@@ -548,27 +545,29 @@ void main() {
     }
 
     // LCH Fresnel Reflection Halo
-    float fresnelWeight = clamp(fresnelFactor * u_refFresnelFactor * 0.68 * normLen * topMask, 0.0, 0.62);
+    float fresnelCap = u_isLight == 1 ? 0.42 : 0.34;
+    float fresnelWeight = clamp(fresnelFactor * u_refFresnelFactor * 0.52 * normLen * topMask, 0.0, fresnelCap);
     vec3 fresnelLCH = SRGB_TO_LCH(mix(vec3(0.96, 0.98, 1.0), glassTint, 0.25));
-    fresnelLCH.x = clamp(fresnelLCH.x + 22.0 * fresnelFactor * u_refFresnelFactor, 0.0, 100.0);
+    fresnelLCH.x = clamp(fresnelLCH.x + 18.0 * fresnelFactor * u_refFresnelFactor, 0.0, 100.0);
     vec3 fresnelCol = u_isLight == 1 ? vec3(1.0) : LCH_TO_SRGB(fresnelLCH);
 
     // Opposing Diagonal LCH Solar Specular Glare
-    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * 0.72 * normLen * topMask, 0.0, 0.76);
+    float glareCap = u_isLight == 1 ? 0.48 : 0.38;
+    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * 0.50 * normLen * topMask, 0.0, glareCap);
     vec3 glareLCH = SRGB_TO_LCH(mix(glassTint, vec3(0.94, 0.97, 1.0), 0.72));
-    glareLCH.x = clamp(glareLCH.x + 120.0 * glareAngleFactor * glareGeoFactor, 0.0, 100.0);
-    glareLCH.y = min(glareLCH.y + 14.0 * glareAngleFactor * glareGeoFactor, 26.0);
+    glareLCH.x = clamp(glareLCH.x + 76.0 * glareAngleFactor * glareGeoFactor, 0.0, 100.0);
+    glareLCH.y = min(glareLCH.y + 12.0 * glareAngleFactor * glareGeoFactor, 22.0);
     vec3 glareCol = u_isLight == 1 ? vec3(1.0) : LCH_TO_SRGB(glareLCH);
 
     // Composite crystal body -> caustic meniscus -> LCH Fresnel -> LCH Glare -> 1px refractive dark bevel
     vec3 col = glassTint + vec3(topSheen);
-    col = mix(col, meniscusCol, caustic * (u_isLight == 1 ? 0.34 : 0.42));
+    col = mix(col, meniscusCol, caustic * (u_isLight == 1 ? 0.28 : 0.30));
     col = mix(col, fresnelCol, fresnelWeight);
     col = mix(col, glareCol, glareWeight);
-    col *= (1.0 - darkEdgeOpacity * (u_isLight == 1 ? 0.24 : 0.48) * topMask);
+    col *= (1.0 - darkEdgeOpacity * (u_isLight == 1 ? 0.22 : 0.44) * topMask);
 
-    float rimAlphaBoost = fresnelWeight * 0.44 + glareWeight * 0.50 + caustic * 0.22 + darkEdgeOpacity * 0.28 * topMask;
-    float outAlpha = clamp(max(interiorAlpha, interiorAlpha + rimAlphaBoost * (1.0 - interiorAlpha * 0.65)), 0.0, 0.94);
+    float rimAlphaBoost = fresnelWeight * 0.28 + glareWeight * 0.32 + caustic * 0.16 + darkEdgeOpacity * 0.24 * topMask;
+    float outAlpha = clamp(max(interiorAlpha, interiorAlpha + rimAlphaBoost * (1.0 - interiorAlpha * 0.65)), 0.0, 0.92);
     float finalAlpha = outAlpha * shapeCov;
     fragColor = vec4(col * finalAlpha, finalAlpha);
   }

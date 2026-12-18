@@ -53,12 +53,28 @@ class AIMonitorHub {
       req.on('error', (err) => console.warn('[AIMonitorHub] req error:', err.message));
       res.on('error', (err) => console.warn('[AIMonitorHub] res error:', err.message));
 
-      // Restrict CORS: Allow loopback callers (CLI, local scripts, local tools, browser webviews)
-      const origin = req.headers.origin || 'http://127.0.0.1';
-      if (origin.includes('127.0.0.1') || origin.includes('localhost') || origin === 'null' || !req.headers.origin) {
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-        res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-twocode-token, x-agent-token');
+      // Strict loopback CORS & Host validation (rejects attacker domains like 127.0.0.1.evil.com and null origins)
+      const hostHdr = String(req.headers.host || '').split(':')[0].toLowerCase();
+      if (hostHdr && hostHdr !== '127.0.0.1' && hostHdr !== 'localhost') {
+        res.writeHead(403, { 'Content-Type': 'text/plain' });
+        res.end('Forbidden Host');
+        return;
+      }
+      const reqOrigin = req.headers.origin;
+      if (reqOrigin) {
+        let allowedOrigin = false;
+        try {
+          const parsedOrigin = new URL(reqOrigin);
+          allowedOrigin = parsedOrigin.hostname === '127.0.0.1' || parsedOrigin.hostname === 'localhost';
+        } catch {
+          allowedOrigin = false;
+        }
+        if (allowedOrigin) {
+          res.setHeader('Access-Control-Allow-Origin', reqOrigin);
+          res.setHeader('Vary', 'Origin');
+          res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+          res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, x-twocode-token, x-agent-token');
+        }
       }
 
       if (req.method === 'OPTIONS') {
@@ -67,7 +83,14 @@ class AIMonitorHub {
         return;
       }
 
-      const urlObj = new URL(req.url, 'http://127.0.0.1:' + this.port);
+      let urlObj;
+      try {
+        urlObj = new URL(req.url, 'http://127.0.0.1:' + this.port);
+      } catch {
+        res.writeHead(400, { 'Content-Type': 'text/plain' });
+        res.end('Bad Request');
+        return;
+      }
       const pathname = urlObj.pathname.toLowerCase();
 
       // 1. Universal AI & CLI Hook endpoint (Claude Code, Antigravity, Codex, Aider, Gemini)
@@ -264,7 +287,7 @@ class AIMonitorHub {
 
     // 3. Permission / Approval Request
     if (rawType === 'permissionrequest' || rawType === 'permission' || rawType === 'approval' || rawType === 'confirm' || rawType === 'ask_user') {
-      const requestId = 'req_' + Date.now();
+      const requestId = 'req_' + Date.now() + '_' + (++this._reqCounter || (this._reqCounter = 1));
       this.activeSession.state = 'question';
       if (agent && agent !== 'Claude Code') this.activeSession.agent = agent;
       this.activeSession.permissionRequest = {
@@ -276,8 +299,10 @@ class AIMonitorHub {
       };
       if (res) {
         this.waitingResponses.set(requestId, res);
-        req.on('close', () => {
-          this.waitingResponses.delete(requestId);
+        res.on('close', () => {
+          if (this.waitingResponses.get(requestId) === res) {
+            this.waitingResponses.delete(requestId);
+          }
         });
       }
       this.notify();
@@ -349,8 +374,12 @@ class AIMonitorHub {
         }
       };
 
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(payload));
+      if (!res.writableEnded && !res.destroyed) {
+        try {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(payload));
+        } catch {}
+      }
 
       this.activeSession.state = isAllow ? 'running' : 'ready';
       this.activeSession.permissionRequest = null;

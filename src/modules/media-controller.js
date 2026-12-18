@@ -3,6 +3,7 @@
 // =============================================================================
 const { spawn } = require('child_process');
 const path = require('path');
+const { StringDecoder } = require('string_decoder');
 const { EventEmitter } = require('events');
 
 class MediaSessionController extends EventEmitter {
@@ -30,9 +31,9 @@ class MediaSessionController extends EventEmitter {
     this.currentVolume = { level: 50, muted: false };
     this.audioDevices = { defaultId: '', devices: [] };
     this.activeNotifications = [];
-    this.currentNet = { wifi: { on: true, hasAdapter: true, ssid: '', bars: 4 }, bt: { on: true, devices: [] }, airplaneOn: false, internetLevel: 'None' };
-    this.currentBrightness = 100;
-    this.currentBrightnessInfo = { supported: true, level: 100 };
+    this.currentNet = { wifi: { on: false, hasAdapter: false, ssid: '', bars: 0, unknown: true }, bt: { on: false, hasAdapter: false, devices: [], unknown: true }, airplaneOn: false, internetLevel: 'Unknown' };
+    this.currentBrightness = null;
+    this.currentBrightnessInfo = { supported: false, level: null, unknown: true };
     this.osTransparency = true;
     this.isFullScreen = false;
     this.isInteractiveMove = false;
@@ -174,8 +175,9 @@ class MediaSessionController extends EventEmitter {
 
       this.child.stdin.on('error', () => { });
 
+      const stdoutDecoder = new StringDecoder('utf8');
       this.child.stdout.on('data', chunk => {
-        this.buffer += chunk.toString('utf8');
+        this.buffer += stdoutDecoder.write(chunk);
         let newlineIndex;
         while ((newlineIndex = this.buffer.indexOf('\n')) !== -1) {
           const line = this.buffer.slice(0, newlineIndex).trim();
@@ -184,7 +186,7 @@ class MediaSessionController extends EventEmitter {
             this.handleMessage(line);
           }
         }
-        if (this.buffer.length > 256000) {
+        if (this.buffer.length > 6 * 1024 * 1024) {
           this.buffer = '';
         }
       });
@@ -243,15 +245,16 @@ class MediaSessionController extends EventEmitter {
         if (msg) console.warn('[MediaController FastWorker stderr]', msg.slice(0, 300));
       });
       fw.stdin.on('error', () => {});
+      const fastDecoder = new StringDecoder('utf8');
       fw.stdout.on('data', chunk => {
-        this.fastBuffer += chunk.toString('utf8');
+        this.fastBuffer += fastDecoder.write(chunk);
         let nl;
         while ((nl = this.fastBuffer.indexOf('\n')) !== -1) {
           const line = this.fastBuffer.slice(0, nl).trim();
           this.fastBuffer = this.fastBuffer.slice(nl + 1);
           if (line) this._handleFastMessage(line);
         }
-        if (this.fastBuffer.length > 128000) this.fastBuffer = '';
+        if (this.fastBuffer.length > 256000) this.fastBuffer = '';
       });
       const failFast = (reason) => {
         if (this.fastWorker === fw) this.fastWorker = null;
@@ -328,7 +331,11 @@ class MediaSessionController extends EventEmitter {
         const fbData = typeof fallback === 'function' ? fallback() : fallback;
         return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'fast_queue_saturated', timedOut: false });
       }
-      const reqId = this._nextReqId(prefix);
+      if (this._pendingRequests.size >= 96) {
+      const fbData = typeof fallback === 'function' ? fallback() : fallback;
+      return { ok: false, data: fbData, reason: 'request_queue_full', timedOut: false };
+    }
+    const reqId = this._nextReqId(prefix);
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           const entry = this._fastPendingRequests.get(reqId);
@@ -455,6 +462,10 @@ class MediaSessionController extends EventEmitter {
         const fbData = typeof fallback === 'function' ? fallback() : fallback;
         return { ok: false, data: fbData, reason: 'helper_not_ready', timedOut: false };
       }
+    }
+    if (this._pendingRequests.size >= 96) {
+      const fbData = typeof fallback === 'function' ? fallback() : fallback;
+      return { ok: false, data: fbData, reason: 'request_queue_full', timedOut: false };
     }
     const reqId = this._nextReqId(prefix);
     return new Promise((resolve) => {
@@ -1045,9 +1056,11 @@ class MediaSessionController extends EventEmitter {
     if (!force && this._lastNotifsQueryTime && (now - this._lastNotifsQueryTime < 45000) && this.activeNotifications) {
       return Promise.resolve(this.activeNotifications);
     }
-    this._lastNotifsQueryTime = now;
     return this._sendRequest('notifs_get', 1200, () => ({ count: this.activeNotifications?.length || 0 }), 'notifs')
-      .then(() => this.activeNotifications || []);
+      .then((res) => {
+        if (res?.ok) this._lastNotifsQueryTime = Date.now();
+        return this.activeNotifications || [];
+      });
   }
   clearAllNotifications() {
     this.activeNotifications = [];
@@ -1133,7 +1146,9 @@ class MediaSessionController extends EventEmitter {
       }
 
       if (data.native_taskbar_shown) {
-        this.emit('native-taskbar-shown');
+        this.emit('native-taskbar-shown', {
+          primary: data.primary !== false
+        });
         return;
       }
 
@@ -1260,20 +1275,20 @@ class MediaSessionController extends EventEmitter {
         return;
       }
 
-      // 0. Active Notifications list
+      // 0. Active Notifications list (authoritative live snapshot from Windows)
       if (data.notifications_list) {
         const freshList = Array.isArray(data.notifications_list) ? data.notifications_list : [];
-        const existingMap = new Map();
-        freshList.forEach(n => {
-          if (n && n.id) existingMap.set(String(n.id), n);
-        });
-        (this.activeNotifications || []).forEach(n => {
-          if (n && n.id && !existingMap.has(String(n.id))) {
-            freshList.unshift(n);
-            existingMap.set(String(n.id), n);
-          }
-        });
-        this.activeNotifications = freshList;
+        const seenIds = new Set();
+        const deduped = [];
+        for (const n of freshList) {
+          if (!n || n.id === undefined || n.id === null) continue;
+          const sid = String(n.id);
+          if (seenIds.has(sid)) continue;
+          seenIds.add(sid);
+          deduped.push(n);
+          if (deduped.length >= 50) break;
+        }
+        this.activeNotifications = deduped;
         this.emit('notifications-list', this.activeNotifications);
         return;
       }
@@ -1375,6 +1390,20 @@ class MediaSessionController extends EventEmitter {
       }
 
       // 4. Media playback status
+      if (data.active === false && data.title === undefined) {
+        this.currentMedia = {
+          active: false,
+          title: '',
+          artist: '',
+          album: '',
+          playing: false,
+          duration: 0,
+          position: 0,
+          art: null
+        };
+        this.emit('media-changed', this.currentMedia);
+        return;
+      }
       if (data.title !== undefined) {
         let artUrl = null;
         if (data.art) {
@@ -1382,6 +1411,11 @@ class MediaSessionController extends EventEmitter {
           const type = buf[0] === 0x89 ? 'image/png' : buf[0] === 0xff ? 'image/jpeg' : 'image/png';
           artUrl = `data:${type};base64,${data.art}`;
         }
+        const sameTrack = Boolean(
+          this.currentMedia.title &&
+          this.currentMedia.title === (data.title || '') &&
+          this.currentMedia.artist === (data.artist || '')
+        );
 
         this.currentMedia = {
           active: Boolean(data.playing || data.title),
@@ -1392,7 +1426,7 @@ class MediaSessionController extends EventEmitter {
           duration: Number(data.duration || 0),
           position: Number(data.position || 0),
           app: data.app || 'Music',
-          art: artUrl || this.currentMedia.art
+          art: artUrl || (sameTrack ? this.currentMedia.art : null)
         };
 
         this.emit('media-changed', this.currentMedia);
@@ -1409,11 +1443,11 @@ class MediaSessionController extends EventEmitter {
   }
 
   stop() {
+    try { if (this.helperReady) this.setRawMouseWatch(false, 0, '0'); } catch {}
     this.isStopping = true;
     this.helperReady = false;
     this.fastWorkerReady = false;
     this._resolveHelperReadyWaiters(false);
-    try { this.setRawMouseWatch(false, 0, '0'); } catch {}
     this._failAllPendingRequests('controller_stopped');
     for (const [reqId, entry] of this._fastPendingRequests.entries()) {
       try { if (entry.timer) clearTimeout(entry.timer); } catch {}

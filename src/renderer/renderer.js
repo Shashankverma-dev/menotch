@@ -2620,13 +2620,39 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    if (e.defaultPrevented) return;
+    if (typeof notchSpotlightModal !== 'undefined' && notchSpotlightModal && !notchSpotlightModal.classList.contains('hidden')) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeSpotlight();
+      return;
+    }
     if (!notchNoteModal?.classList.contains('hidden')) {
       e.preventDefault();
+      e.stopPropagation();
       closeNoteModal();
       return;
     }
-    if (notchContainer?.classList.contains('is-expanded') || document.body?.classList.contains('is-expanded')) {
+    if (typeof isShelfSelectMode !== 'undefined' && isShelfSelectMode) {
+      const activeTab = document.querySelector('.tab-panel.active');
+      if (activeTab && activeTab.id === 'tab-shelf') {
+        e.preventDefault();
+        e.stopPropagation();
+        isShelfSelectMode = false;
+        selectedShelfFileIds.clear();
+        renderShelf();
+        return;
+      }
+    }
+    if (typeof currentNotchMode !== 'undefined' && currentNotchMode === 'notification') {
       e.preventDefault();
+      e.stopPropagation();
+      dismissNotificationNow();
+      return;
+    }
+    if (notchContainer?.classList.contains('expanded') || document.body?.classList.contains('is-expanded') || isExpanded) {
+      e.preventDefault();
+      e.stopPropagation();
       window.notch?.collapse?.();
     }
   });
@@ -2962,8 +2988,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         lastMeasuredW = targetBounds.w;
         lastMeasuredH = targetBounds.h;
         updateNotchContour(false, targetBounds.w, targetBounds.h);
-        if (window.notch?.sendExpandedDimensions) {
-          window.notch.sendExpandedDimensions(targetBounds.w, targetBounds.h);
+        if (window.notch?.setExpandedDimensions) {
+          window.notch.setExpandedDimensions(targetBounds.w, targetBounds.h);
         }
         syncSettledGlassGeometry(true, targetBounds.w, targetBounds.h);
       }
@@ -3669,7 +3695,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       // Update Resting Center Stage for Robot Companion
       if (centerStage) {
-        restingPetCenterController = null;
+        if (restingPetCenterController) {
+          try { restingPetCenterController.destroy(); } catch {}
+          restingPetCenterController = null;
+        }
         centerStage.innerHTML = `
           <div class="resting-robot-wrapper" id="restingRobotWrapper" title="Robot Companion (Click to wave)">
             <img id="restingRobotImg" class="resting-robot-img" src="../assets/pet/${pet.isSleeping ? 'vayli_sleeping.png' : 'vayli_idle.png'}" alt="Robot Companion" />
@@ -3970,6 +3999,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         targetEyeX = 0; targetEyeY = 0;
         targetPetX = 0; targetPetY = 0;
         if (notchGlassHandle && activeSettings?.customTaskbar?.enabled) {
+          lastNotchGlassSig = '';
           notchGlassHandle.update({ enabled: false, paused: true });
         }
       } else {
@@ -5800,11 +5830,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         stagedShelfFiles.forEach(f => selectedShelfFileIds.add(String(f.id)));
         renderShelf();
       }
-    } else if (e.key === 'Escape' && isShelfSelectMode) {
-      e.preventDefault();
-      isShelfSelectMode = false;
-      selectedShelfFileIds.clear();
-      renderShelf();
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && isShelfSelectMode && selectedShelfFileIds.size > 0) {
       e.preventDefault();
       await deleteSelectedShelfItems();
@@ -9619,6 +9644,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           try { ctx.close(); } catch (e) { }
         }, 1100);
       } catch (err) {
+        try { if (typeof ctx !== 'undefined' && ctx && ctx.state !== 'closed') ctx.close(); } catch (e) { }
         btnTestSpeaker.textContent = 'Test';
         btnTestSpeaker.classList.remove('testing');
       }
@@ -9672,19 +9698,27 @@ document.addEventListener('DOMContentLoaded', async () => {
             try { await playbackAudio.setSinkId(audioOutputSelect.value); } catch (e) { }
           }
 
+          let urlRevoked = false;
+          const revokeOnce = () => {
+            if (urlRevoked) return;
+            urlRevoked = true;
+            try { URL.revokeObjectURL(audioUrl); } catch {}
+          };
+
           playbackAudio.onended = () => {
             btnTestMic.textContent = 'Crystal clear ✓';
             btnTestMic.classList.remove('testing');
+            revokeOnce();
             setTimeout(() => {
               btnTestMic.textContent = 'Test';
               isMicLoopbackTesting = false;
-              URL.revokeObjectURL(audioUrl);
             }, 1800);
           };
 
           playbackAudio.onerror = () => {
             btnTestMic.textContent = 'OK ✓';
             btnTestMic.classList.remove('testing');
+            revokeOnce();
             setTimeout(() => {
               btnTestMic.textContent = 'Test';
               isMicLoopbackTesting = false;
@@ -9696,6 +9730,7 @@ document.addEventListener('DOMContentLoaded', async () => {
           } catch (playErr) {
             btnTestMic.textContent = 'Mic OK ✓';
             btnTestMic.classList.remove('testing');
+            revokeOnce();
             setTimeout(() => {
               btnTestMic.textContent = 'Test';
               isMicLoopbackTesting = false;
@@ -10722,22 +10757,14 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   if (window.notch?.onNotificationsCleared) {
     window.notch.onNotificationsCleared(() => {
+      if (typeof readNotifIds !== 'undefined' && readNotifIds?.clear) {
+        readNotifIds.clear();
+      }
       if (typeof renderNotificationsList === 'function') {
         renderNotificationsList([]);
       }
     });
   }
-
-  // Global escape key to dismiss active notification or collapse expanded panel
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (currentNotchMode === 'notification') {
-        dismissNotificationNow();
-      } else if (isExpanded) {
-        window.notch?.collapse?.();
-      }
-    }
-  });
 
   // Dynamic Island click-to-dismiss & hover-pause
   const pillSlotNotification = document.getElementById('pillSlotNotification');
@@ -11302,7 +11329,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
       updateMusicUI();
 
-      if (media.positionMs) {
+      if (Number.isFinite(media.positionMs)) {
         activeSongPositionMs = media.positionMs;
         updateLyricsLine(activeSongPositionMs);
       }
@@ -12049,9 +12076,6 @@ document.addEventListener('DOMContentLoaded', async () => {
       } else {
         closeSpotlight();
       }
-    } else if (e.key === 'Escape' && !notchSpotlightModal?.classList.contains('hidden')) {
-      e.preventDefault();
-      closeSpotlight();
     }
   });
 
@@ -12097,21 +12121,113 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function tryEvaluateMath(expr) {
-    if (!expr || expr.length < 2) return null;
-    const clean = expr.trim().replace(/×/g, '*').replace(/÷/g, '/');
-    if (!/^[0-9\.\s\+\-\*\/\(\)\^\%sqrtcossinabs]+$/i.test(clean)) return null;
-    try {
-      const sanitized = clean.replace(/sqrt\(/gi, 'Math.sqrt(')
-        .replace(/cos\(/gi, 'Math.cos(')
-        .replace(/sin\(/gi, 'Math.sin(')
-        .replace(/abs\(/gi, 'Math.abs(')
-        .replace(/\^/g, '**');
-      const res = Function(`"use strict"; return (${sanitized})`)();
-      if (typeof res === 'number' && !isNaN(res) && isFinite(res)) {
-        return Number.isInteger(res) ? res.toString() : res.toFixed(4).replace(/\.?0+$/, '');
+    if (!expr || expr.length < 2 || expr.length > 120) return null;
+    const raw = expr.trim().replace(/×/g, '*').replace(/÷/g, '/');
+    const tokens = [];
+    let i = 0;
+    while (i < raw.length) {
+      const ch = raw[i];
+      if (/\s/.test(ch)) { i++; continue; }
+      if (/[0-9.]/.test(ch)) {
+        let numStr = '';
+        let dots = 0;
+        while (i < raw.length && /[0-9.]/.test(raw[i])) {
+          if (raw[i] === '.') dots++;
+          if (dots > 1) return null;
+          numStr += raw[i++];
+        }
+        const n = Number(numStr);
+        if (!Number.isFinite(n)) return null;
+        tokens.push({ t: 'num', v: n });
+        continue;
       }
-    } catch { }
-    return null;
+      if (/[a-zA-Z]/.test(ch)) {
+        let id = '';
+        while (i < raw.length && /[a-zA-Z]/.test(raw[i])) id += raw[i++];
+        const fn = id.toLowerCase();
+        if (!['sqrt', 'sin', 'cos', 'abs'].includes(fn)) return null;
+        tokens.push({ t: 'fn', v: fn });
+        continue;
+      }
+      if ('+-*/^%()'.includes(ch)) {
+        tokens.push({ t: 'op', v: ch });
+        i++;
+        continue;
+      }
+      return null;
+    }
+    if (tokens.length === 0) return null;
+    let pos = 0;
+    const peek = () => tokens[pos] || null;
+    const consume = () => tokens[pos++];
+    function parseExpr() {
+      let left = parseTerm();
+      while (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+        const op = consume().v;
+        const right = parseTerm();
+        left = op === '+' ? left + right : left - right;
+      }
+      return left;
+    }
+    function parseTerm() {
+      let left = parsePower();
+      while (peek() && peek().t === 'op' && (peek().v === '*' || peek().v === '/' || peek().v === '%')) {
+        const op = consume().v;
+        const right = parsePower();
+        if ((op === '/' || op === '%') && right === 0) return NaN;
+        left = op === '*' ? left * right : (op === '/' ? left / right : left % right);
+      }
+      return left;
+    }
+    function parsePower() {
+      let base = parseUnary();
+      if (peek() && peek().t === 'op' && peek().v === '^') {
+        consume();
+        const exp = parsePower();
+        base = Math.pow(base, exp);
+      }
+      return base;
+    }
+    function parseUnary() {
+      if (peek() && peek().t === 'op' && (peek().v === '+' || peek().v === '-')) {
+        const op = consume().v;
+        const v = parseUnary();
+        return op === '-' ? -v : v;
+      }
+      return parsePrimary();
+    }
+    function parsePrimary() {
+      const tk = peek();
+      if (!tk) return NaN;
+      if (tk.t === 'num') { consume(); return tk.v; }
+      if (tk.t === 'fn') {
+        consume();
+        const open = consume();
+        if (!open || open.t !== 'op' || open.v !== '(') return NaN;
+        const arg = parseExpr();
+        const close = consume();
+        if (!close || close.t !== 'op' || close.v !== ')') return NaN;
+        if (tk.v === 'sqrt') return arg < 0 ? NaN : Math.sqrt(arg);
+        if (tk.v === 'sin') return Math.sin(arg);
+        if (tk.v === 'cos') return Math.cos(arg);
+        if (tk.v === 'abs') return Math.abs(arg);
+      }
+      if (tk.t === 'op' && tk.v === '(') {
+        consume();
+        const val = parseExpr();
+        const close = consume();
+        if (!close || close.t !== 'op' || close.v !== ')') return NaN;
+        return val;
+      }
+      return NaN;
+    }
+    try {
+      const res = parseExpr();
+      if (pos !== tokens.length || typeof res !== 'number' || !Number.isFinite(res)) return null;
+      return Number.isInteger(res) ? res.toString() : res.toFixed(4).replace(/\.?0+$/, '');
+    } catch {
+      return null;
+    }
   }
 
   function searchClipboardItems(q) {
@@ -12273,10 +12389,10 @@ document.addEventListener('DOMContentLoaded', async () => {
           </svg>
         </div>
         <div class="spotlight-item-content">
-          <span class="spotlight-item-title">${item.title}</span>
-          <span class="spotlight-item-subtitle">${item.subtitle}</span>
+          <span class="spotlight-item-title">${escapeHtml(item.title || '')}</span>
+          <span class="spotlight-item-subtitle">${escapeHtml(item.subtitle || '')}</span>
         </div>
-        <span class="spotlight-item-badge badge-${item.badge}">${item.badge}</span>
+        <span class="spotlight-item-badge badge-${escapeHtml(item.badge || 'tab')}">${escapeHtml(item.badge || '')}</span>
       </div>
     `).join('');
 

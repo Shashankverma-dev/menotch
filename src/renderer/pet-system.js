@@ -406,12 +406,12 @@
       this.container.innerHTML = `
         <div class="notch-animated-pet size-${this.options.size}" data-state="${this.currentState}">
           <svg class="pet-svg-stage" viewBox="0 0 100 48" shape-rendering="geometricPrecision">
-            <g class="pet-content-root" id="petContentRoot"></g>
+            <g class="pet-content-root"></g>
           </svg>
         </div>
       `;
       this.rootEl = this.container.querySelector('.notch-animated-pet');
-      this.contentRoot = this.container.querySelector('#petContentRoot');
+      this.contentRoot = this.container.querySelector('.pet-content-root');
     }
 
     applyAppearance(cfg) {
@@ -420,9 +420,11 @@
 
       const color = this.config.eyeColor || '#FFFFFF';
       const glowOn = this.config.glowEnabled !== false;
-      const intensity = Math.max(0, Math.min(100, Number(this.config.glowIntensity) || 60));
+      const rawGlow = Number(this.config.glowIntensity);
+      const intensity = Math.max(0, Math.min(100, Number.isFinite(rawGlow) ? rawGlow : 60));
       const radius = glowOn ? Math.round((intensity / 100) * 10) : 0;
-      const brightness = Math.max(50, Math.min(150, Number(this.config.brightness) || 100)) / 100;
+      const rawBri = Number(this.config.brightness);
+      const brightness = Math.max(50, Math.min(150, Number.isFinite(rawBri) ? rawBri : 100)) / 100;
       
       const speedMap = { slow: '1.4s', normal: '0.8s', fast: '0.45s' };
       const animSpeed = speedMap[this.config.animationSpeed] || '0.8s';
@@ -496,12 +498,16 @@
           eye.style.transform = 'scaleY(0.08)';
           eye.style.transition = 'transform 0.12s ease-in';
         });
-        setTimeout(() => {
+        if (this.blinkStepTimer) clearTimeout(this.blinkStepTimer);
+        if (this.blinkEndTimer) clearTimeout(this.blinkEndTimer);
+        this.blinkStepTimer = setTimeout(() => {
+          this.blinkStepTimer = null;
           eyes.forEach(eye => {
             eye.style.transform = 'scaleY(1)';
             eye.style.transition = 'transform 0.16s ease-out';
           });
-          setTimeout(() => {
+          this.blinkEndTimer = setTimeout(() => {
+            this.blinkEndTimer = null;
             this.isBlinking = false;
           }, 180);
         }, 120);
@@ -541,8 +547,12 @@
     }
 
     destroy() {
-      if (this.blinkTimer) clearTimeout(this.blinkTimer);
-      if (this.revertTimer) clearTimeout(this.revertTimer);
+      if (this.blinkTimer) { clearTimeout(this.blinkTimer); this.blinkTimer = null; }
+      if (this.blinkStepTimer) { clearTimeout(this.blinkStepTimer); this.blinkStepTimer = null; }
+      if (this.blinkEndTimer) { clearTimeout(this.blinkEndTimer); this.blinkEndTimer = null; }
+      if (this.revertTimer) { clearTimeout(this.revertTimer); this.revertTimer = null; }
+      this.isBlinking = false;
+      this.cachedGazeLayer = null;
       if (this.onMouseMove) {
         window.removeEventListener('mousemove', this.onMouseMove);
         this.onMouseMove = null;

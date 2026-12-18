@@ -369,7 +369,7 @@ function normalizeLiquidGlassSurface(raw, fallback, isNotch = false) {
 
 function normalizeSettings(raw, currentBase = null) {
   const defs = currentBase ? { ...createDefaultSettings(), ...currentBase } : createDefaultSettings();
-  const src = (raw && typeof raw === 'object') ? raw : {};
+  const src = (raw && typeof raw === 'object') ? { ...raw } : {};
 
   if (src.petAppearance?.companionType === 'cat') {
     src.petAppearance = { ...src.petAppearance, companionType: 'vayli' };

@@ -39,8 +39,7 @@ export function probeWebGL2Capability(): GlassCapabilityReport {
       powerPreference: 'low-power',
     });
     if (!gl) {
-      cachedCap = { webgl2Supported: false, reason: 'WebGL2 context unavailable' };
-      return cachedCap;
+      return { webgl2Supported: false, reason: 'WebGL2 context unavailable' };
     }
     cachedCap = { webgl2Supported: true };
     try {
@@ -50,8 +49,7 @@ export function probeWebGL2Capability(): GlassCapabilityReport {
     }
     return cachedCap;
   } catch (e) {
-    cachedCap = { webgl2Supported: false, reason: e instanceof Error ? e.message : 'Probe error' };
-    return cachedCap;
+    return { webgl2Supported: false, reason: e instanceof Error ? e.message : 'Probe error' };
   }
 }
 
@@ -218,17 +216,26 @@ export class LiquidGlassWebGLRenderer {
     }
   }
 
+  private lastBgSource: TexImageSource | null = null;
+
   private ensureBackdropPrograms(): boolean {
     if (!this.gl) return false;
-    if (this.bgProg && this.hBlurProg && this.vBlurProg) return true;
-    try {
-      this.bgProg = createProgram(this.gl, VERTEX_SHADER, PREVIEW_BG_FRAGMENT_SHADER);
-      this.hBlurProg = createProgram(this.gl, VERTEX_SHADER, HBLUR_FRAGMENT_SHADER);
-      this.vBlurProg = createProgram(this.gl, VERTEX_SHADER, VBLUR_FRAGMENT_SHADER);
-      return true;
-    } catch {
-      return false;
+    if (!this.hBlurProg || !this.vBlurProg) {
+      try {
+        if (!this.hBlurProg) this.hBlurProg = createProgram(this.gl, VERTEX_SHADER, HBLUR_FRAGMENT_SHADER);
+        if (!this.vBlurProg) this.vBlurProg = createProgram(this.gl, VERTEX_SHADER, VBLUR_FRAGMENT_SHADER);
+      } catch {
+        return false;
+      }
     }
+    if (!this.bgProg) {
+      try {
+        this.bgProg = createProgram(this.gl, VERTEX_SHADER, PREVIEW_BG_FRAGMENT_SHADER);
+      } catch {
+        this.bgProg = null;
+      }
+    }
+    return Boolean(this.hBlurProg && this.vBlurProg);
   }
 
   private ensureFbo(cur: FboTarget | null, w: number, h: number): FboTarget | null {
@@ -241,7 +248,11 @@ export class LiquidGlassWebGLRenderer {
     }
     const tex = gl.createTexture();
     const fbo = gl.createFramebuffer();
-    if (!tex || !fbo) return null;
+    if (!tex || !fbo) {
+      if (tex) gl.deleteTexture(tex);
+      if (fbo) gl.deleteFramebuffer(fbo);
+      return null;
+    }
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -297,8 +308,9 @@ export class LiquidGlassWebGLRenderer {
 
         let srcTex: WebGLTexture | null = hasExternal ? this.externalBgTex : (this.bgFbo?.tex ?? null);
         if (this.hFbo && this.vFbo && (hasExternal || this.bgFbo)) {
-          if (bgKey !== this.lastBgKey) {
-            this.lastBgKey = bgKey;
+          const srcChanged = hasExternal && this.lastBgSource !== params.backdropSource;
+          if (bgKey !== this.lastBgKey || srcChanged) {
+            let uploadedOk = false;
             gl.disable(gl.BLEND);
             gl.viewport(0, 0, pxW, pxH);
 
@@ -316,8 +328,10 @@ export class LiquidGlassWebGLRenderer {
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
                 gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                uploadedOk = true;
               }
             } else if (this.bgFbo && this.bgProg) {
+              uploadedOk = true;
               // Pass 1: Studio optical preview backdrop (Settings preview card only)
               gl.bindFramebuffer(gl.FRAMEBUFFER, this.bgFbo.fbo);
               gl.useProgram(this.bgProg.program);
@@ -349,6 +363,10 @@ export class LiquidGlassWebGLRenderer {
               gl.uniform1i(this.hBlurProg.uniforms.get('u_blurRadius') ?? null, blurR);
               gl.uniform1fv(this.hBlurProg.uniforms.get('u_blurWeights') ?? null, weights);
               gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+              if (uploadedOk) {
+                this.lastBgKey = bgKey;
+                this.lastBgSource = hasExternal ? (params.backdropSource ?? null) : null;
+              }
             }
           }
           if (srcTex) {

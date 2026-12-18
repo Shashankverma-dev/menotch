@@ -39,7 +39,8 @@ class NotchPixelResourceManager {
     this._allPids.add(process.pid);
 
     // Initial check of priority across all processes
-    setTimeout(() => {
+    this._startupPriorityTimer = setTimeout(() => {
+      this._startupPriorityTimer = null;
       this.disableEfficiencyModeAll();
     }, 3500);
 
@@ -253,6 +254,10 @@ class NotchPixelResourceManager {
   }
 
   destroy() {
+    if (this._startupPriorityTimer) {
+      clearTimeout(this._startupPriorityTimer);
+      this._startupPriorityTimer = null;
+    }
     if (this._watchdogInterval) {
       clearInterval(this._watchdogInterval);
       this._watchdogInterval = null;

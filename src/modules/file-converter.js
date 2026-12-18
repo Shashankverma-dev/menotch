@@ -51,7 +51,8 @@ class FileConverter {
     const targetExt = allowedFormats.includes(rawFormat) ? rawFormat : 'png';
 
     if (targetExt === 'jpg' || targetExt === 'jpeg') {
-      let q = Math.max(10, Math.min(100, parseInt(quality, 10) || 85));
+      const parsedQ = parseInt(quality, 10);
+      let q = Math.max(10, Math.min(100, Number.isFinite(parsedQ) ? parsedQ : 85));
       buffer = img.toJPEG(q);
 
       // If user specified maximum KB squeeze, progressively drop quality
@@ -63,9 +64,22 @@ class FileConverter {
         }
       }
     } else if (targetExt === 'ico') {
-      // 32x32 standard icon
+      // Build a valid 22-byte ICO container (ICONDIR + ICONDIRENTRY) around the 32x32 PNG frame
       const iconImg = img.resize({ width: 32, height: 32 });
-      buffer = iconImg.toPNG(); // Windows accepts PNG-encoded ICO frames
+      const pngBuf = iconImg.toPNG();
+      const header = Buffer.alloc(22);
+      header.writeUInt16LE(0, 0);              // reserved
+      header.writeUInt16LE(1, 2);              // type: 1 = icon
+      header.writeUInt16LE(1, 4);              // image count
+      header.writeUInt8(32, 6);                // width
+      header.writeUInt8(32, 7);                // height
+      header.writeUInt8(0, 8);                 // color palette
+      header.writeUInt8(0, 9);                 // reserved
+      header.writeUInt16LE(1, 10);             // planes
+      header.writeUInt16LE(32, 12);            // bpp
+      header.writeUInt32LE(pngBuf.length, 14); // bytes in resource
+      header.writeUInt32LE(22, 18);            // image offset
+      buffer = Buffer.concat([header, pngBuf]);
     } else {
       // Default PNG
       buffer = img.toPNG();
@@ -75,12 +89,14 @@ class FileConverter {
     const destFileName = `${baseName}_converted.${targetExt === 'ico' ? 'ico' : targetExt}`;
     const destPath = path.join(this.outputDir, destFileName);
 
-    fs.writeFileSync(destPath, buffer);
+    await fs.promises.writeFile(destPath, buffer);
 
-    const newStat = fs.statSync(destPath);
+    const newStat = await fs.promises.stat(destPath);
     const newSize = newStat.size;
     const newSizeFormatted = this.formatSize(newSize);
-    const reductionPercent = Math.max(0, Math.round(((originalSize - newSize) / originalSize) * 100));
+    const reductionPercent = originalSize > 0
+      ? Math.max(0, Math.round(((originalSize - newSize) / originalSize) * 100))
+      : 0;
 
     return {
       success: true,

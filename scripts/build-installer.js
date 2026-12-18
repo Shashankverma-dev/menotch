@@ -1,4 +1,4 @@
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -33,7 +33,7 @@ async function buildInstaller() {
   const installerDir = path.join(rootDir, 'dist', 'installer');
   if (!fs.existsSync(installerDir)) fs.mkdirSync(installerDir, { recursive: true });
   try {
-    execSync(`"${isccPath}" "${issFile}"`, { stdio: 'inherit' });
+    execFileSync(isccPath, [issFile], { stdio: 'inherit' });
   } catch (err) {
     console.error('[Error] Inno Setup compilation failed:', err.message);
     process.exit(1);

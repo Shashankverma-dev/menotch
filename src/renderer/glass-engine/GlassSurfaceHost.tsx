@@ -134,7 +134,7 @@ function buildStaticBackingStyle(
 ) {
   const isLight = resolved.overLight || resolved.finish === 'pearl';
   const tint = resolveTintTuple(resolved, role);
-  const sheen = isLight ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.05)';
+  const sheen = isLight ? 'rgba(255, 255, 255, 0.14)' : 'rgba(255, 255, 255, 0.03)';
   const background = `linear-gradient(180deg, ${sheen} 0%, transparent 28%), linear-gradient(180deg, ${tupleToRgba(tint, 0.88)} 0%, ${tupleToRgba(tint, 1.04)} 100%)`;
 
   const borderAlpha = resolved.borderOpacity;
@@ -182,6 +182,10 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
   paramsRef.current = shaderParams;
   const pausedRef = useRef<boolean>(paused);
   pausedRef.current = paused;
+  const shapeWidthRef = useRef<number | undefined>(shapeWidth);
+  shapeWidthRef.current = shapeWidth;
+  const shapeHeightRef = useRef<number | undefined>(shapeHeight);
+  shapeHeightRef.current = shapeHeight;
 
   const drawNow = () => {
     if (pausedRef.current) return;
@@ -195,8 +199,8 @@ const WebGLSurfaceLayer: React.FC<WebGLSurfaceLayerProps> = ({
       rect.height,
       window.devicePixelRatio || 1,
       paramsRef.current,
-      shapeWidth,
-      shapeHeight
+      shapeWidthRef.current,
+      shapeHeightRef.current
     );
     onBackendChange?.(ok ? 'webgl2' : 'fallback');
   };
@@ -370,7 +374,12 @@ const GlassSurfaceHostInner: React.FC<GlassSurfaceHostProps> = ({
   }
 
   const appliedRadius = resolved.topFlush ? '0px' : `${resolved.cornerRadius}px`;
-  const useCssBlur = backend !== 'webgl2' && role !== 'popup';
+  const reducedTransparency = typeof document !== 'undefined' && (
+    document.body?.dataset?.osTransparency === 'off' ||
+    (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-transparency: reduce)')?.matches) ||
+    (typeof window !== 'undefined' && window.matchMedia?.('(forced-colors: active)')?.matches)
+  );
+  const useCssBlur = !reducedTransparency && backend !== 'webgl2' && role !== 'popup';
   const backingEl = (
     <div
       className={`mn-lg-optical-backing ${backend === 'webgl2' ? 'is-webgl-active' : ''}`}

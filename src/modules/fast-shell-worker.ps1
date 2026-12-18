@@ -422,7 +422,8 @@ namespace TwoCodeFast {
           if (!sent) {
             int err = Marshal.GetLastWin32Error();
             sent = PostMessage(target, 0x0112, new IntPtr(0xF060), IntPtr.Zero);
-            if (!sent && err == 5) localReason = "elevated_target_uipi_blocked";
+            int err2 = sent ? 0 : Marshal.GetLastWin32Error();
+            if (!sent && (err == 5 || err2 == 5)) localReason = "elevated_target_uipi_blocked";
           }
           if (!sent) return "err|rejected|" + (string.IsNullOrEmpty(localReason) ? "close_post_failed" : localReason) + "||false";
           bool gone = WaitUntil(() => !IsWindow(target), 120, deadlineMs);
@@ -441,6 +442,9 @@ namespace TwoCodeFast {
               PostMessage(target, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
               WaitUntil(() => !IsIconic(target), fallbackWaitMs, deadlineMs);
             }
+            if (!IsWindow(target)) {
+              return "err|rejected|window_closed_during_restore||false";
+            }
             if (IsIconic(target)) {
               return "err|confirmation_timed_out|" + (targetHung ? "target_not_responding" : "restore_not_confirmed") + "|minimized|false";
             }
@@ -449,12 +453,12 @@ namespace TwoCodeFast {
             return "ok|completed|" + (fgOk ? "" : "restored_focus_restricted") + "|" + st + "|" + (fgOk ? "true" : "false");
           }
           if (IsTargetForeground(target)) {
-            bool swOk = ShowWindowAsync(target, 6);
+            ShowWindowAsync(target, 6);
             if (!WaitUntil(() => IsIconic(target), primaryWaitMs, deadlineMs) && !targetHung && MonoMs() < deadlineMs) {
               bool pmOk = PostMessage(target, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
               int err = Marshal.GetLastWin32Error();
               WaitUntil(() => IsIconic(target), fallbackWaitMs, deadlineMs);
-              if (!IsIconic(target) && !pmOk && !swOk && err == 5) localReason = "elevated_target_uipi_blocked";
+              if (!IsIconic(target) && !pmOk && err == 5) localReason = "elevated_target_uipi_blocked";
             }
             if (IsIconic(target)) return "ok|completed||minimized|false";
             return "err|" + (string.IsNullOrEmpty(localReason) ? "confirmation_timed_out" : "rejected") + "|" +
@@ -559,10 +563,11 @@ namespace TwoCodeFast {
       return f;
     }
 
-    private static string DispatchWinChordRaw(byte[] vks) {
+    private static string DispatchWinChordRaw(byte[] vks, out uint sentCount) {
+      sentCount = 0;
       AllowSetForegroundWindow(-1);
       var seq = new List<INPUT>();
-      byte[] checkMods = new byte[] { 0x10, 0x11, 0x12, 0x5B, 0x5C };
+      byte[] checkMods = new byte[] { 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C };
       foreach (byte mv in checkMods) {
         bool inChord = false;
         foreach (byte cv in vks) { if (cv == mv) { inChord = true; break; } }
@@ -570,6 +575,7 @@ namespace TwoCodeFast {
           seq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = mv, wScan = (ushort)MapVirtualKeyW(mv, 0), dwFlags = KeyFlags(mv, true) } } });
         }
       }
+      int downStart = seq.Count;
       for (int i = 0; i < vks.Length; i++) {
         byte vk = vks[i];
         seq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKeyW(vk, 0), dwFlags = KeyFlags(vk, false) } } });
@@ -580,15 +586,28 @@ namespace TwoCodeFast {
       }
       int cbSize = Marshal.SizeOf(typeof(INPUT));
       uint sent = SendInput((uint)seq.Count, seq.ToArray(), cbSize);
+      sentCount = sent;
       if (sent == (uint)seq.Count) return "ok|";
       int err = Marshal.GetLastWin32Error();
+      if (sent > (uint)downStart && sent < (uint)seq.Count) {
+        var releaseSeq = new List<INPUT>();
+        int downEnd = Math.Min((int)sent, downStart + vks.Length);
+        for (int i = downEnd - 1; i >= downStart; i--) {
+          byte vk = (byte)seq[i].U.ki.wVk;
+          releaseSeq.Add(new INPUT { type = 1, U = new INPUTUNION { ki = new KEYBDINPUT { wVk = vk, wScan = (ushort)MapVirtualKeyW(vk, 0), dwFlags = KeyFlags(vk, true) } } });
+        }
+        if (releaseSeq.Count > 0) {
+          try { SendInput((uint)releaseSeq.Count, releaseSeq.ToArray(), cbSize); } catch {}
+        }
+      }
       return "err|sendinput_err_" + err + "_sent_" + sent + "_of_" + seq.Count + "_cb_" + cbSize;
     }
 
     public static string SendWinChord(byte[] vks) {
       if (vks == null || vks.Length == 0) return "err|rejected|empty_keys";
       return RunQueued(900, (deadlineMs) => {
-        string d = DispatchWinChordRaw(vks);
+        uint sentCount;
+        string d = DispatchWinChordRaw(vks, out sentCount);
         if (d.StartsWith("ok|")) return "ok|completed|sendinput";
         return "err|rejected|" + d.Substring(4);
       }, "rejected");
@@ -647,12 +666,16 @@ namespace TwoCodeFast {
       return RunQueued(1500, (deadlineMs) => {
         bool wasStartOpen = IsStartMenuActive();
         // Dispatch ONE authoritative input toggle so we never double-toggle Start open then shut.
-        string chordRes = DispatchWinChordRaw(new byte[] { 0x5B });
+        uint sentCount = 0;
+        string chordRes = DispatchWinChordRaw(new byte[] { 0x5B }, out sentCount);
         if (chordRes.StartsWith("ok|")) {
           if (WaitUntil(() => IsStartMenuActive() != wasStartOpen, 520, deadlineMs)) {
             return "ok|completed|" + (wasStartOpen ? "closed_winkey" : "opened_winkey");
           }
           return "err|confirmation_timed_out|start_winkey_dispatched_unconfirmed";
+        }
+        if (sentCount > 0) {
+          return "err|rejected|" + chordRes.Substring(4);
         }
         // SendInput returned 0 / failed before queuing OS input; safe to attempt WM_SYSCOMMAND SC_TASKLIST once
         IntPtr shellWnd = FindWindow("Shell_TrayWnd", null);
@@ -767,6 +790,22 @@ namespace TwoCodeFast {
 Add-Type -TypeDefinition $fastCode -Language CSharp
 [TwoCodeFast.ShellOps]::ParentPid = $ParentPid
 [TwoCodeFast.ShellOps]::StartDesktopWorker()
+
+if ($ParentPid -gt 0) {
+  $sentinel = New-Object System.Threading.Thread([System.Threading.ThreadStart]{
+    try {
+      $p = [System.Diagnostics.Process]::GetProcessById($ParentPid)
+      while (-not $p.HasExited) {
+        if ($p.WaitForExit(300)) { break }
+        try { $p.Refresh() } catch { break }
+      }
+    } catch {}
+    try { [TwoCodeFast.ShellOps]::StopDesktopWorker() } catch {}
+    try { [System.Environment]::Exit(0) } catch {}
+  })
+  $sentinel.IsBackground = $false
+  $sentinel.Start()
+}
 
 $script:shellApp = $null
 function Get-ShellCom {

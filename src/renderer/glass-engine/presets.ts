@@ -353,6 +353,8 @@ export function resolveLiquidGlassConfig(
     backdropTone: raw?.backdropTone === 'light' || raw?.backdropTone === 'busy' ? raw.backdropTone : 'dark',
     backdropLuma: typeof raw?.backdropLuma === 'number' && Number.isFinite(raw.backdropLuma) ? clamp(raw.backdropLuma, 0, 1) : 0.25,
     backdropVariance: typeof raw?.backdropVariance === 'number' && Number.isFinite(raw.backdropVariance) ? clamp(raw.backdropVariance, 0, 1) : 0,
+    backdropSrc: typeof raw?.backdropSrc === 'string' && raw.backdropSrc.trim() ? raw.backdropSrc.trim() : undefined,
+    backdropKey: typeof raw?.backdropKey === 'string' && raw.backdropKey.trim() ? raw.backdropKey.trim() : undefined,
     paused: Boolean(raw?.paused),
   };
 }

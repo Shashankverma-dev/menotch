@@ -77,9 +77,14 @@ class PhoneDropServer {
 
       const pathname = parsedUrl.pathname;
       const requestToken = parsedUrl.searchParams.get('token') || req.headers['x-drop-token'];
+      const tokensMatch = (a, b) => {
+        if (typeof a !== 'string' || typeof b !== 'string' || !a || !b) return false;
+        const ba = Buffer.from(a);
+        const bb = Buffer.from(b);
+        return ba.length === bb.length && crypto.timingSafeEqual(ba, bb);
+      };
 
-      // Permissive CORS for LAN devices
-      res.setHeader('Access-Control-Allow-Origin', '*');
+      // Restrict CORS to same-origin (no wildcard LAN exposure)
       res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Drop-Token');
 
@@ -91,7 +96,7 @@ class PhoneDropServer {
 
       // 1. Mobile Web Client App
       if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
-        if (requestToken !== this.token) {
+        if (!tokensMatch(requestToken, this.token)) {
           res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
           res.end('403 Forbidden: Missing or invalid pairing token. Please scan the QR code on your MeNotch island.');
           return;
@@ -135,7 +140,19 @@ class PhoneDropServer {
           res.end('File not found or removed from Desk');
           return;
         }
-        const stat = fs.statSync(target.path);
+        let stat;
+        try {
+          stat = fs.statSync(target.path);
+        } catch {
+          res.writeHead(404, { 'Content-Type': 'text/plain' });
+          res.end('File not found or removed from Desk');
+          return;
+        }
+        if (!stat.isFile()) {
+          res.writeHead(400, { 'Content-Type': 'text/plain' });
+          res.end('Folders cannot be streamed directly');
+          return;
+        }
         res.writeHead(200, {
           'Content-Type': 'application/octet-stream',
           'Content-Disposition': `attachment; filename="${encodeURIComponent(target.name)}"`,
@@ -156,7 +173,7 @@ class PhoneDropServer {
 
       // 4. Upload Files from Phone to PC (Phone -> PC)
       if (req.method === 'POST' && pathname === '/upload') {
-        if (requestToken !== this.token) {
+        if (!tokensMatch(requestToken, this.token)) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: false, error: 'Unauthorized: Missing or invalid pairing token' }));
           return;
@@ -208,7 +225,7 @@ class PhoneDropServer {
     this.server.listen(this.port, '0.0.0.0');
 
     this.server.on('error', (err) => {
-      if (err.code === 'EADDRINUSE') {
+      if (err.code === 'EADDRINUSE' && this.port < 49250) {
         this.port++;
         this.server.listen(this.port, '0.0.0.0');
       } else {
@@ -219,6 +236,7 @@ class PhoneDropServer {
 
   stop() {
     if (this.server) {
+      try { this.server.closeAllConnections?.(); } catch {}
       this.server.close();
       this.server = null;
     }
@@ -906,10 +924,19 @@ class PhoneDropServer {
       resultBanner.className = 'result-banner';
       resultBanner.style.display = 'none';
 
+      function escHtmlDrop(str) {
+        return String(str == null ? '' : str)
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
       stagedChips.innerHTML = stagedFiles.map(f => {
         return \`
           <div class="staged-chip">
-            <span class="staged-chip-name">\${f.name}</span>
+            <span class="staged-chip-name">\${escHtmlDrop(f.name)}</span>
             <span class="staged-chip-size">\${formatBytes(f.size)}</span>
           </div>
         \`;
@@ -1018,8 +1045,8 @@ class PhoneDropServer {
                     \${badgeInfo.label}
                   </div>
                   <div class="file-meta-col">
-                    <span class="file-title-txt">\${f.name}</span>
-                    <span class="file-sub-txt">\${formatBytes(f.size)} · \${(f.ext || 'FILE').toUpperCase()}</span>
+                    <span class="file-title-txt">\${escHtmlDrop(f.name)}</span>
+                    <span class="file-sub-txt">\${formatBytes(f.size)} · \${escHtmlDrop((f.ext || 'FILE').toUpperCase())}</span>
                   </div>
                 </div>
                 <a href="/download?id=\${encodeURIComponent(f.id)}&token=\${encodeURIComponent(token)}" class="btn-download-file" download>
@@ -1042,7 +1069,7 @@ class PhoneDropServer {
           \`;
         }
       } catch (err) {
-        container.innerHTML = '<div class="empty-state" style="color:#ef4444;">Failed to load desk files: ' + err.message + '</div>';
+        container.innerHTML = '<div class="empty-state" style="color:#ef4444;">Failed to load desk files: ' + escHtmlDrop(err?.message || err) + '</div>';
       }
     }
 

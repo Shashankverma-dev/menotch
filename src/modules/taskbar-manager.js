@@ -89,6 +89,9 @@ class BoundedTtlCache {
 
 class TaskbarManager {
   constructor(options = {}) {
+    this.isDestroyed = false;
+    this._notifGen = 0;
+    this._trayGen = 0;
     this.windows = new Map(); // displayId -> bar BrowserWindow
     this.macDockWindows = new Map(); // displayId -> bottom macOS Dock BrowserWindow
     this.macDockCovered = new Set();
@@ -1014,6 +1017,7 @@ class TaskbarManager {
     slot.phase = 'CLOSED';
     slot.anchorReq = null;
     if (pWin && !pWin.isDestroyed()) {
+      try { this.glassBackend?.removeWindow?.(this.getHwndString(pWin)); } catch { }
       try { pWin.destroy(); } catch { }
     }
   }
@@ -1450,11 +1454,14 @@ class TaskbarManager {
     if (!Array.isArray(list) || list.length === 0) return list || [];
     const winIcons = new Map();
     for (const w of this.cachedWindows || []) {
-      const ico = w?.iconDataUrl || '';
-      if (!ico || !ico.startsWith('data:image')) continue;
-      if (w.aumid) winIcons.set(String(w.aumid).toLowerCase(), ico);
-      if (w.proc) winIcons.set(String(w.proc).toLowerCase(), ico);
-      if (w.title) winIcons.set(String(w.title).toLowerCase(), ico);
+      if (w.icon || w.iconDataUrl) {
+        const ico = w.icon || w.iconDataUrl;
+        if (ico.startsWith('data:image')) {
+          if (w.aumid) winIcons.set(String(w.aumid).toLowerCase(), ico);
+          if (w.proc) winIcons.set(String(w.proc).toLowerCase(), ico);
+          if (w.title) winIcons.set(String(w.title).toLowerCase(), ico);
+        }
+      }
     }
     const trayIcons = new Map();
     for (const t of this.cachedTrayApps || []) {
@@ -2605,11 +2612,17 @@ class TaskbarManager {
                 let st = await this.mediaController.getNativeTaskbarVisibilityAsync(cfgNow.allDisplays !== false);
                 // One bounded reconciliation after ABM_SETPOS. Never retry on
                 // the visibility event itself, which Explorer can fire repeatedly.
-                if (st?.ok && (st.partial || st.primaryVisible) && cfgNow.allDisplays !== false &&
+                if (st?.ok && (st.partial || st.primaryVisible) &&
                   topoAtStart === this.topologyGen && !this._nativeTransitionInFlight &&
                   this.isNativeHidden && !this._nativeTaskbarFallback &&
                   (this.settings.customTaskbar?.nativeTaskbar || 'hide') === 'hide') {
-                  st = await this.mediaController.setTaskbarVisibility(false, true, this.isMacTahoeDesktop(cfgNow));
+                  const incSec = cfgNow.allDisplays !== false;
+                  this._nativeTransitionInFlight = true;
+                  try {
+                    st = await this.mediaController.setTaskbarVisibility(false, incSec, incSec && this.isMacTahoeDesktop(cfgNow));
+                  } finally {
+                    this._nativeTransitionInFlight = false;
+                  }
                 }
                 if (topoAtStart !== this.topologyGen || this._nativeTransitionInFlight) return;
                 if (!st?.ok || st.primaryVisible == null) return;
@@ -2750,11 +2763,28 @@ class TaskbarManager {
   }
 
   destroy() {
+    this.isDestroyed = true;
     this.stopWatchdog();
     ++this.nativeVisibilityGen;
     ++this.workAreaGen;
     ++this.topologyGen;
     this._queuedNativeTransition = null;
+    if (this._fallbackBoundsTimer) {
+      clearTimeout(this._fallbackBoundsTimer);
+      this._fallbackBoundsTimer = null;
+    }
+    if (this._displaySyncTimer) {
+      clearTimeout(this._displaySyncTimer);
+      this._displaySyncTimer = null;
+    }
+    if (this._interactiveMoveEndTimer) {
+      clearTimeout(this._interactiveMoveEndTimer);
+      this._interactiveMoveEndTimer = null;
+    }
+    if (this._macTopSafetyVerifyTimer) {
+      clearTimeout(this._macTopSafetyVerifyTimer);
+      this._macTopSafetyVerifyTimer = null;
+    }
     if (this._pendingNativeHideTimer) {
       clearTimeout(this._pendingNativeHideTimer);
       this._pendingNativeHideTimer = null;
@@ -3581,7 +3611,8 @@ class TaskbarManager {
           const isFs = Boolean(this.lastFullscreenByDisplay.get(dId));
           const current = this.settings.customTaskbar || {};
           const isMac = this.isMacTahoeDesktop(current);
-          const canShowMacTop = !isMac || !this.suppressedMacTopDisplays.has(dId);
+          const dispNow = screen.getAllDisplays().find(d => d.id === dId);
+          const canShowMacTop = !isMac || (!this.suppressedMacTopDisplays.has(dId) && (!dispNow || this.isMacTopWorkAreaVerified(dId, dispNow, current)));
           const shouldStayVisible = current.enabled && canShowMacTop && !isFs && (
             isMac ||
             current.autoHide === false ||
@@ -3645,7 +3676,8 @@ class TaskbarManager {
     const displayId = this.getDisplayIdForWindow(win);
     const display = screen.getAllDisplays().find(d => d.id === displayId) || screen.getPrimaryDisplay();
     const isPopup = Boolean(this._resolvePopupSlotForWindow(win));
-    this.windowController.commitBounds(displayId, win, nextBounds, display, eventName, 'TaskbarManager', { isPopup });
+    const isMacDock = Boolean(this.macDockWindows.get(displayId) === win);
+    this.windowController.commitBounds(displayId, win, nextBounds, display, eventName, 'TaskbarManager', { isPopup, isMacDock });
   }
 
   updateBounds() {
@@ -4142,6 +4174,7 @@ class TaskbarManager {
       this._pendingPopupContentResolvers.set(popupId, {
         timer,
         resolve,
+        slotKey: String(opts?.slotKey || ''),
         displayId: opts?.displayId ?? null,
         clientReqId: String(opts?.clientReqId || '')
       });
@@ -4222,6 +4255,11 @@ class TaskbarManager {
       this.hoverPreviewDisplays.delete(displayId);
       this.hoverPreviewSurfaceByDisplay.delete(displayId);
       this.hoverPreviewBounds.delete(displayId);
+      if (this.dwmPreviewOwnerKey === slot.key) {
+        this.dwmPreviewOwnerDisplayId = null;
+        this.dwmPreviewOwnerKey = null;
+        try { this.mediaController?.clearDwmPreviews?.(); } catch { }
+      }
     }
     slot.phase = 'PREPARING';
     slot.anchorReq = { ...popupReq };
@@ -4251,12 +4289,13 @@ class TaskbarManager {
     slot.phase = 'BOUNDS_COMMITTED';
     this.setWinIgnoreMouse(pWin, displayId, asTooltip, `popup:${targetSurface}`);
     const isMacTopPopup = !popupFromMacDock && this.isMacTahoeDesktop();
-    const zLevel = isMacTopPopup
+    const isMacDockTopmost = popupFromMacDock && Boolean(this.macDockPeek.has(displayId) || this.getMacDockVisibilityMode() === 'auto-hide' || this.lastFullscreenByDisplay.get(displayId));
+    const zLevel = (isMacTopPopup || isMacDockTopmost)
       ? 'screen-saver'
       : ((popupReq.asModal || popupReq.focusable || slot.kind === 'search' || slot.kind === 'wifi-pw')
         ? 'modal-panel'
         : 'pop-up-menu');
-    const zRelLevel = isMacTopPopup ? 1 : 0;
+    const zRelLevel = (isMacTopPopup || isMacDockTopmost) ? 1 : 0;
     const zRole = `popup:${targetSurface}`;
 
     const isPopupStillValid = () => Boolean(
@@ -4622,6 +4661,8 @@ class TaskbarManager {
     if (!surface) return;
     const { displayId: dId, role } = surface;
     const ownerSurface = role === 'popup' ? (surface.popupSurface || 'bar') : role;
+    const slot = role === 'popup' ? this._resolvePopupSlotForWindow(win) : null;
+    if (slot && slot.open) return;
     if (ownerSurface === 'mac-dock') this.macDockOpenPopupDisplays.delete(dId);
     else this.openPopupDisplays.delete(dId);
   }
@@ -4997,6 +5038,7 @@ class TaskbarManager {
       this.macDockDisplayStates.set(displayId, isFullscreen ? 'FULLSCREEN' : 'HIDDEN');
       if (this.dwmPreviewOwnerDisplayId === displayId && (this.hoverPreviewSurfaceByDisplay.get(displayId) || 'mac-dock') === 'mac-dock') {
         this.dwmPreviewOwnerDisplayId = null;
+        this.dwmPreviewOwnerKey = null;
         try { this.mediaController?.clearDwmPreviews?.(); } catch { }
       }
       const dockWin = this.macDockWindows.get(displayId);
@@ -5029,6 +5071,7 @@ class TaskbarManager {
     this.displayStates.set(displayId, isFullscreen ? 'FULLSCREEN' : 'HIDDEN');
     if (this.dwmPreviewOwnerDisplayId === displayId && (this.hoverPreviewSurfaceByDisplay.get(displayId) || 'bar') === 'bar') {
       this.dwmPreviewOwnerDisplayId = null;
+      this.dwmPreviewOwnerKey = null;
       try {
         this.mediaController?.clearDwmPreviews?.();
       } catch (err) {
@@ -5885,8 +5928,10 @@ class TaskbarManager {
     this.broadcast('taskbar:native-fallback', { active: true, reason: why });
     // Re-sync bounds once after Explorer finishes restoring native taskbar workArea (~350ms)
     const topoAtFail = this.topologyGen;
-    setTimeout(() => {
-      if (topoAtFail === this.topologyGen && this._nativeTaskbarFallback) {
+    if (this._fallbackBoundsTimer) clearTimeout(this._fallbackBoundsTimer);
+    this._fallbackBoundsTimer = setTimeout(() => {
+      this._fallbackBoundsTimer = null;
+      if (!this.isDestroyed && topoAtFail === this.topologyGen && this._nativeTaskbarFallback) {
         this.updateBounds();
         this.broadcastDisplayInfo();
       }
@@ -6461,19 +6506,23 @@ Add-Type -TypeDefinition $c -Language CSharp
       });
 
       bindMc('notifications-list', async (list) => {
+        const gen = ++this._notifGen;
         const items = Array.isArray(list) ? list : [];
         await this.enrichNotificationsWithIcons(items);
+        if (this.isDestroyed || gen !== this._notifGen) return;
         this.cachedNotifications = items;
         this.broadcast('taskbar:notifications-updated', this.cachedNotifications);
       });
 
       bindMc('notifications-cleared', () => {
+        ++this._notifGen;
         this.cachedNotifications = [];
         this.setActivityState({ notification: null });
         this.broadcast('taskbar:notifications-updated', []);
       });
 
       bindMc('notification-removed', (id) => {
+        ++this._notifGen;
         this.cachedNotifications = (this.cachedNotifications || []).filter(n => String(n?.id) !== String(id));
         if (this.cachedActivityState?.notification && String(this.cachedActivityState.notification.id) === String(id)) {
           this.setActivityState({ notification: null });
@@ -6546,7 +6595,7 @@ Add-Type -TypeDefinition $c -Language CSharp
         }
         if (this.isMacTahoeDesktop(this.settings?.customTaskbar || {}) && !this.interactiveMoveActive) {
           for (const display of screen.getAllDisplays()) this.syncMacDockCoverage(display);
-          if (!this.openPopupDisplays.size) {
+          if (!this.openPopupDisplays.size && !this.macDockOpenPopupDisplays.size) {
             this.syncMacTopSurfaceSafety(screen.getAllDisplays(), this.settings.customTaskbar || {}, 'window-geometry');
           }
         }
@@ -6600,8 +6649,10 @@ Add-Type -TypeDefinition $c -Language CSharp
       });
 
       bindMc('system-tray-updated', async (trayApps) => {
+        const gen = ++this._trayGen;
         const list = trayApps || [];
         await this.enrichTrayApps(list);
+        if (this.isDestroyed || gen !== this._trayGen) return;
         this.cachedTrayApps = list;
         const traySig = list.map(t => `${t.pid || ''}:${t.tooltip || t.title || ''}:${t.resolvedPath || t.path || ''}`).join('|');
         if (traySig !== this._lastTraySig) {
@@ -6716,9 +6767,11 @@ Add-Type -TypeDefinition $c -Language CSharp
               this._startupRecoveryInProgress = false;
               const queued = this._queuedAfterStartupRecovery;
               this._queuedAfterStartupRecovery = null;
-              continueAfterRecovery();
-              if (queued && tbCfg.enabled) {
+              const cfgNow = this.settings?.customTaskbar || {};
+              if (queued && cfgNow.enabled && !this._nativeTransitionInFlight) {
                 this.scheduleNativeTaskbarApply(queued.mode, queued.includeSecondary);
+              } else {
+                continueAfterRecovery();
               }
             }
           };
@@ -6810,7 +6863,10 @@ Add-Type -TypeDefinition $c -Language CSharp
         }
       });
 
-      bindMc('native-taskbar-shown', () => {
+      bindMc('native-taskbar-shown', (evPayload) => {
+        if (evPayload && evPayload.primary === false && (this.settings?.customTaskbar?.allDisplays === false)) {
+          return;
+        }
         const tbCfg = this.settings?.customTaskbar || {};
         if (!tbCfg.enabled || this._startupRecoveryInProgress || this._nativeTransitionInFlight || !this.isNativeHidden || this._nativeTaskbarFallback) return;
         if ((tbCfg.nativeTaskbar || 'hide') !== 'hide') return;
@@ -6840,10 +6896,18 @@ Add-Type -TypeDefinition $c -Language CSharp
                   this._nativeShownRepairAttempts = (this._nativeShownRepairAttempts || 0) + 1;
                   this._lastShellRepair = now;
                   const all = tbCfg.allDisplays !== false;
-                  st = await this.mediaController.setTaskbarVisibility(false, all, all && this.isMacTahoeDesktop());
+                  this._nativeTransitionInFlight = true;
+                  try {
+                    st = await this.mediaController.setTaskbarVisibility(false, all, all && this.isMacTahoeDesktop());
+                  } finally {
+                    this._nativeTransitionInFlight = false;
+                  }
                   if (stale() || st?.primaryVisible == null) return;
+                  if (st.primaryVisible === true && (this._nativeShownRepairAttempts || 0) < 2) {
+                    this._nativeShownCheckTimer = setTimeout(runShownCheck, 520);
+                    return;
+                  }
                 } else if ((this._nativeShownRepairAttempts || 0) < 2 && sinceLast < 450) {
-                  // Transient back-to-back wake inside settle window: re-check once after cooldown expires.
                   this._nativeShownCheckTimer = setTimeout(runShownCheck, Math.max(120, 480 - sinceLast));
                   return;
                 }
@@ -6851,8 +6915,7 @@ Add-Type -TypeDefinition $c -Language CSharp
                 this._nativeShownRepairAttempts = 0;
                 this._nativeShownRepairWindowStart = 0;
               }
-              if (topoAtEvent === this.topologyGen && st.primaryVisible === true) {
-                // Bounded repairs exhausted — transition safely to overlay fallback
+              if (topoAtEvent === this.topologyGen && st.primaryVisible === true && (this._nativeShownRepairAttempts || 0) >= 2) {
                 this.handleNativeTaskbarVisibilityFailure('Native Windows taskbar reappeared; switched to safe overlay mode');
               } else if (topoAtEvent === this.topologyGen && st) {
                 const wasPartial = this._nativePartialVisibility;
@@ -6877,10 +6940,10 @@ Add-Type -TypeDefinition $c -Language CSharp
         this._lastShellRecreateAt = now;
         if (this._shellRecreateCooldownTimer) clearTimeout(this._shellRecreateCooldownTimer);
         const topoAtCreate = this.topologyGen;
-        this._shellRecreateCooldownTimer = setTimeout(() => {
+        this._shellRecreateCooldownTimer = setTimeout(async () => {
           this._shellRecreateCooldownTimer = null;
           const cfgNow = this.settings?.customTaskbar || {};
-          if (!cfgNow.enabled || topoAtCreate !== this.topologyGen) return;
+          if (this.isDestroyed || !cfgNow.enabled || topoAtCreate !== this.topologyGen) return;
           this._fallbackBlockedTopoGen = -1;
           this._nativeShownRepairAttempts = 0;
           this._nativeShownRepairWindowStart = 0;
@@ -6889,8 +6952,9 @@ Add-Type -TypeDefinition $c -Language CSharp
           const incSec = cfgNow.allDisplays !== false;
           const nativeMode = cfgNow.nativeTaskbar || 'hide';
           if (typeof this.mediaController?.requestWorkAreaBaselineAsync === 'function') {
-            this.mediaController.requestWorkAreaBaselineAsync().catch(() => { });
+            await this.mediaController.requestWorkAreaBaselineAsync().catch(() => { });
           }
+          if (this.isDestroyed || topoAtCreate !== this.topologyGen) return;
           this._lastAppliedWorkAreaKey = null;
           this.pruneCaches('explorer-restart');
           this.scheduleNativeTaskbarApply(nativeMode, incSec);
@@ -7083,7 +7147,10 @@ Add-Type -TypeDefinition $c -Language CSharp
       const effectivePatch = (patch.customTaskbar && typeof patch.customTaskbar === 'object') ? patch.customTaskbar : patch;
       if (!this.settings.customTaskbar) this.settings.customTaskbar = {};
       const prevTb = this.settings.customTaskbar;
-      this._fallbackBlockedTopoGen = -1;
+      if (effectivePatch.nativeTaskbar !== undefined || effectivePatch.enabled !== undefined ||
+          effectivePatch.allDisplays !== undefined || effectivePatch.style !== undefined) {
+        this._fallbackBlockedTopoGen = -1;
+      }
       const mergedTb = {
         ...prevTb,
         ...effectivePatch,
@@ -7123,6 +7190,9 @@ Add-Type -TypeDefinition $c -Language CSharp
           const st = String(result?.data?.state || '');
           const isFg = Boolean(result?.data?.isForeground);
           if (st === 'closed') {
+            this.thumbCache.delete(hwndKey);
+            this.lastValidThumbCache.delete(hwndKey);
+            this.windowLastScreenMap.delete(hwndKey);
             this.cachedWindows = this.cachedWindows.filter(w => String(w?.hwnd || '') !== hwndKey);
             this._lastWindowsSig = '';
             this.broadcast('taskbar:windows-updated', this.cachedWindows);
@@ -7410,10 +7480,22 @@ Add-Type -TypeDefinition $c -Language CSharp
       const win = BrowserWindow.fromWebContents(event.sender);
       const slot = this._resolvePopupSlotForWindow(win);
       const dId = slot?.displayId ?? this.getDisplayIdForWindow(win);
-      if (!win || win.isDestroyed() || dId === null || !slot || !this.mediaController?.syncDwmPreviews) return [];
-      if (!slot.open || slot.kind !== 'hover-preview') return [];
+      if (!win || win.isDestroyed() || !win.isVisible() || dId === null || !slot || !this.mediaController?.syncDwmPreviews) return [];
+      if (!slot.open || slot.phase !== 'VISIBLE' || slot.kind !== 'hover-preview') return [];
+      const reqPopupId = slot.anchorReq?.popupId || null;
+      const reqClientId = String(slot.anchorReq?.clientReqId || '');
       if (!Array.isArray(slots) || slots.length === 0) {
         if (!this.dwmPreviewOwnerKey || this.dwmPreviewOwnerKey === slot.key) {
+          this.dwmPreviewOwnerDisplayId = null;
+          this.dwmPreviewOwnerKey = null;
+          this.mediaController.clearDwmPreviews();
+        }
+        return [];
+      }
+      const liveHwnds = new Set((this.cachedWindows || []).map(w => String(w?.hwnd || '')).filter(Boolean));
+      const validSlots = slots.slice(0, 4).filter(s => s && liveHwnds.has(String(s.hwnd || '')));
+      if (validSlots.length === 0) {
+        if (this.dwmPreviewOwnerKey === slot.key) {
           this.dwmPreviewOwnerDisplayId = null;
           this.dwmPreviewOwnerKey = null;
           this.mediaController.clearDwmPreviews();
@@ -7433,8 +7515,8 @@ Add-Type -TypeDefinition $c -Language CSharp
         height: winBounds.height
       });
       if (!winPhysOrigin) return [];
-      const physSlots = slots.slice(0, 4).filter(s =>
-        s && s.x >= 0 && s.y >= 0 && s.w >= 4 && s.h >= 4 &&
+      const physSlots = validSlots.filter(s =>
+        s.x >= 0 && s.y >= 0 && s.w >= 4 && s.h >= 4 &&
         s.x + s.w <= winBounds.width + 2 && s.y + s.h <= winBounds.height + 2
       ).map(s => {
         const pxX = winPhysOrigin.x + Math.round((Number(s.x) || 0) * sf);
@@ -7450,12 +7532,22 @@ Add-Type -TypeDefinition $c -Language CSharp
           radius: Math.max(0, Math.round(Number(s.radius ?? 8) * sf))
         };
       });
-      return await this.mediaController.syncDwmPreviews(physSlots, { ownerHwnd: this.getHwndString(win) || '0' });
+      const res = await this.mediaController.syncDwmPreviews(physSlots, { ownerHwnd: this.getHwndString(win) || '0' });
+      if (!slot.open || slot.phase !== 'VISIBLE' || slot.kind !== 'hover-preview' ||
+          slot.anchorReq?.popupId !== reqPopupId || String(slot.anchorReq?.clientReqId || '') !== reqClientId) {
+        if (this.dwmPreviewOwnerKey === slot.key) {
+          this.dwmPreviewOwnerDisplayId = null;
+          this.dwmPreviewOwnerKey = null;
+          this.mediaController.clearDwmPreviews();
+        }
+        return [];
+      }
+      return res;
     });
     ipcMain.on('taskbar:clear-dwm-previews', (event) => {
       const win = BrowserWindow.fromWebContents(event.sender);
       const slot = this._resolvePopupSlotForWindow(win);
-      if (this.dwmPreviewOwnerKey && slot && this.dwmPreviewOwnerKey !== slot.key) {
+      if (!slot || (this.dwmPreviewOwnerKey && this.dwmPreviewOwnerKey !== slot.key)) {
         return;
       }
       this.dwmPreviewOwnerDisplayId = null;
@@ -7972,10 +8064,13 @@ Add-Type -TypeDefinition $c -Language CSharp
       const incomingClientReqId = (payload && typeof payload === 'object') ? String(payload.clientReqId || '') : '';
       const activePopupId = slot?.anchorReq?.popupId || null;
       const activeClientReqId = String(slot?.anchorReq?.clientReqId || '');
-      if (incomingPopupId != null && activePopupId && incomingPopupId !== activePopupId) {
+      if (!slot || !slot.anchorReq || !slot.open) {
         return;
       }
-      if (incomingClientReqId && activeClientReqId && incomingClientReqId !== activeClientReqId) {
+      if (incomingPopupId != null && incomingPopupId !== activePopupId) {
+        return;
+      }
+      if (incomingClientReqId && incomingClientReqId !== activeClientReqId) {
         return;
       }
       if (slot) slot.hover = hovered;
@@ -8398,16 +8493,16 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (dId === null) return;
       const activePopupId = slot?.anchorReq?.popupId || null;
       const activeClientReqId = String(slot?.anchorReq?.clientReqId || '');
-      if (payload?.popupId != null && activePopupId && payload.popupId !== activePopupId) {
+      if (payload?.popupId != null && (!activePopupId || payload.popupId !== activePopupId)) {
         return;
       }
-      if (payload?.clientReqId && activeClientReqId && payload.clientReqId !== activeClientReqId) {
+      if (payload?.clientReqId && (!activeClientReqId || payload.clientReqId !== activeClientReqId)) {
         return;
       }
       const prevOwner = this.hoverPreviewSurfaceByDisplay.get(dId);
       const targetRole = slot?.surface || (prevOwner === 'mac-dock' ? 'mac-dock' : 'bar');
       if (payload && payload.active) {
-        if (!slot || slot.kind !== 'hover-preview') return;
+        if (!slot || !slot.open || slot.kind !== 'hover-preview') return;
         this.hoverPreviewDisplays.add(dId);
         this.hoverPreviewSurfaceByDisplay.set(dId, targetRole);
         if (payload.bounds) this.hoverPreviewBounds.set(dId, payload.bounds);
@@ -8418,7 +8513,7 @@ Add-Type -TypeDefinition $c -Language CSharp
         this.hoverPreviewSurfaceByDisplay.delete(dId);
         this.hoverPreviewBounds.delete(dId);
         this.pruneCaches('hover-preview-close');
-        if (!slot || !this.dwmPreviewOwnerKey || this.dwmPreviewOwnerKey === slot.key) {
+        if (slot && (!this.dwmPreviewOwnerKey || this.dwmPreviewOwnerKey === slot.key)) {
           this.dwmPreviewOwnerDisplayId = null;
           this.dwmPreviewOwnerKey = null;
           try {
@@ -8526,10 +8621,12 @@ Add-Type -TypeDefinition $c -Language CSharp
         if (act === 'taskmgr') { return await this.spawnDetachedChecked('taskmgr.exe', []); }
         if (act === 'explorer') { return await this.spawnDetachedChecked('explorer.exe', []); }
         if (act === 'terminal') {
-          return await this.spawnDetachedChecked('cmd.exe', ['/c', 'start', '', 'wt.exe']);
+          const wtRes = await this.spawnDetachedChecked('cmd.exe', ['/c', 'start', '', 'wt.exe']);
+          if (wtRes?.ok) return wtRes;
+          return await this.spawnDetachedChecked('powershell.exe', []);
         }
         if (act === 'terminal-admin') {
-          const enc = Buffer.from("Start-Process wt.exe -Verb RunAs", 'utf16le').toString('base64');
+          const enc = Buffer.from("if (Get-Command wt.exe -ErrorAction SilentlyContinue) { Start-Process wt.exe -Verb RunAs } else { Start-Process powershell.exe -Verb RunAs }", 'utf16le').toString('base64');
           return await this.spawnDetachedChecked('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-EncodedCommand', enc]);
         }
         if (act === 'run') {
@@ -8566,12 +8663,15 @@ Add-Type -TypeDefinition $c -Language CSharp
       }
     });
     ipcMain.handle('taskbar:get-notifications', async () => {
+      const gen = this._notifGen;
       try {
         if (this.mediaController && typeof this.mediaController.getActiveNotifications === 'function') {
           const list = await this.mediaController.getActiveNotifications(false);
           const items = Array.isArray(list) ? list : [];
           await this.enrichNotificationsWithIcons(items);
-          this.cachedNotifications = items;
+          if (gen === this._notifGen) {
+            this.cachedNotifications = items;
+          }
           return this.cachedNotifications;
         }
       } catch (err) {
@@ -8657,10 +8757,11 @@ Add-Type -TypeDefinition $c -Language CSharp
       const incomingPopupId = (payload && typeof payload === 'object') ? (payload.popupId ?? null) : null;
       const incomingClientReqId = (payload && typeof payload === 'object') ? String(payload.clientReqId || '') : '';
       const activeReq = slot?.anchorReq;
+      if (!slot || !activeReq || !slot.open) return;
       const activePopupId = activeReq?.popupId || null;
       const activeClientReqId = String(activeReq?.clientReqId || '');
-      if (incomingPopupId != null && activePopupId && incomingPopupId !== activePopupId) return;
-      if (incomingClientReqId && activeClientReqId && incomingClientReqId !== activeClientReqId) return;
+      if (incomingPopupId != null && incomingPopupId !== activePopupId) return;
+      if (incomingClientReqId && incomingClientReqId !== activeClientReqId) return;
       const barWin = this.windows.get(dId);
       if (barWin && !barWin.isDestroyed() && !barWin.webContents.isDestroyed()) {
         barWin.webContents.send('taskbar:mac-activity-popup-hover', { hovered });

@@ -162,7 +162,21 @@
   const notificationHome = notificationSection?.parentElement;
   const notifClearAll = document.getElementById('tbNotifClearAll');
   const notifShowAllBtn = document.getElementById('tbNotifShowAll');
+  function getNotifListSig(list) {
+    if (!Array.isArray(list)) return '';
+    return JSON.stringify(list.map(n => [
+      n?.id ?? '',
+      n?.app || '',
+      n?.aumid || n?.appId || '',
+      n?.title || '',
+      n?.body || '',
+      n?.time || n?.timestamp || n?.ts || '',
+      getIconFingerprint(n?.iconData || '')
+    ]));
+  }
+
   let macNotifsExpanded = false;
+  let notifFetchSeq = 0;
   const calMonthLabel = document.getElementById('tbCalMonthLabel');
   const calTodayBtn = document.getElementById('tbCalTodayBtn');
   const calPrevBtn = document.getElementById('tbCalPrevBtn');
@@ -620,7 +634,11 @@
     } else if (img.closest('.tb-promoted-tray-btn, .tb-tray-app-item')) {
       img.outerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="3"/></svg>';
     } else if (img.classList.contains('tb-nc-app-img')) {
-      img.replaceWith(document.createTextNode(''));
+      const span = document.createElement('span');
+      span.className = 'tb-nc-badge is-neutral';
+      span.setAttribute('aria-hidden', 'true');
+      span.innerHTML = NEUTRAL_NOTIF_SVG;
+      img.replaceWith(span);
     }
   }, true);
 
@@ -760,6 +778,9 @@
       batteryItem.dataset.tooltip = parts.join(' · ');
     }
     if (batteryPct) batteryPct.textContent = `${pct}%`;
+    if (qsBattery) {
+      qsBattery.classList.toggle('hidden', !hasRealBatteryHardware);
+    }
     if (qsBatteryPct) {
       const qsParts = [`${pct}%`];
       if (bat.charging) qsParts.push('Charging');
@@ -2545,7 +2566,7 @@
       return {
         isCompactList: true,
         width: 302,
-        height: Math.min(348, 18 + 22 + 6 + listH)
+        height: Math.min(348, 18 + listH + (totalWins > 16 ? 20 : 0))
       };
     }
     if (winsCount <= 1) {
@@ -2561,7 +2582,7 @@
     return {
       isCompactList: false,
       width: Math.min(830, winsCount * cardW + (winsCount - 1) * gap + 18),
-      height: 170 + scrollExtra
+      height: 172 + scrollExtra
     };
   }
 
@@ -2939,8 +2960,8 @@
     ensurePopupGlass('winFlyout');
     activeFlyoutGroup = grp;
 
-    if (flyoutTitle) flyoutTitle.textContent = grp.proc || grp.title || 'Application';
-    if (flyoutCount) flyoutCount.textContent = `${grp.count} windows`;
+    if (flyoutTitle) flyoutTitle.textContent = grp.title || grp.proc || 'Application';
+    if (flyoutCount) flyoutCount.textContent = `${grp.count} ${grp.count === 1 ? 'window' : 'windows'}`;
     if (flyoutAppIcon) flyoutAppIcon.innerHTML = renderIconHtml(grp.proc, null, grp.icon);
 
     if (flyoutList) {
@@ -2948,9 +2969,10 @@
       grp.windows.forEach(win => {
         const item = document.createElement('div');
         const isActiveWin = currentFrontHwnd ? (String(win.hwnd) === String(currentFrontHwnd)) : Boolean(win.isActive);
+        const safeWinTitle = escHtml(win.title || grp.proc || 'Window');
         item.className = `tb-flyout-item ${isActiveWin ? 'is-active' : ''}`;
         item.innerHTML = `
-          <div class="tb-flyout-item-title" title="${win.title || grp.proc}">${win.title || grp.proc}</div>
+          <div class="tb-flyout-item-title" title="${safeWinTitle}">${safeWinTitle}</div>
           <div class="tb-flyout-controls">
             <button class="tb-flyout-btn tb-flyout-min-btn" title="${win.isMin ? 'Restore window' : 'Minimize window'}">${win.isMin ? SVG_RESTORE : SVG_MIN}</button>
             <button class="tb-flyout-btn tb-flyout-max-btn" title="${win.isMax ? 'Restore window' : 'Maximize window'}">${win.isMax ? SVG_RESTORE : SVG_MAX}</button>
@@ -4381,9 +4403,16 @@
     const q = searchInput ? searchInput.value : '';
     if (searchClear) searchClear.classList.toggle('hidden', !q);
     const seq = ++searchReqSeq;
-    const res = await window.taskbar?.searchQuery?.({ query: q, category: searchCategory });
-    if (seq !== searchReqSeq) return;
-    renderSearchItems(res || { apps: [], files: [], settings: [] }, q);
+    try {
+      const res = await window.taskbar?.searchQuery?.({ query: q, category: searchCategory });
+      if (seq !== searchReqSeq) return;
+      renderSearchItems(res || { apps: [], files: [], settings: [] }, q);
+    } catch (err) {
+      if (seq !== searchReqSeq) return;
+      console.warn('[Taskbar UI] searchQuery failed:', err?.message || err);
+      const listHost = document.getElementById('tbSearchResults');
+      if (listHost) listHost.innerHTML = '<div class="tb-search-empty">Search temporarily unavailable. Try typing again.</div>';
+    }
   }
 
   function showSearchFlyout(anchorEl) {
@@ -4425,10 +4454,15 @@
 
   function hideSearchFlyout() {
     if (!searchFlyout) return;
+    if (searchDebounceTimer) {
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
+    const wasOpen = !searchFlyout.classList.contains('hidden');
     searchFlyout.classList.add('hidden');
     if (!IS_POPUP_ROLE && barRemotePopupState.kind === 'search') {
       closeRemotePopup();
-    } else if (IS_POPUP_ROLE) {
+    } else if (IS_POPUP_ROLE && wasOpen) {
       window.taskbar?.setFocusable?.(false);
       notifyPopupClosedIfNeeded();
     }
@@ -5504,33 +5538,51 @@
       }
     }
     if (net.bt) {
-      currentBtOn = net.bt.on !== false;
+      const hasBtAdapter = net.bt.hasAdapter !== false;
+      currentBtOn = hasBtAdapter && (net.bt.on !== false);
       const btDevices = Array.isArray(net.bt.devices) ? net.bt.devices : [];
-      if (qsBtCard) qsBtCard.classList.toggle('is-active', currentBtOn);
+      if (qsBtCard) qsBtCard.classList.toggle('is-active', hasBtAdapter && currentBtOn);
       if (qsBtSubToggle) {
         qsBtSubToggle.classList.toggle('is-on', currentBtOn);
         qsBtSubToggle.setAttribute('aria-checked', String(currentBtOn));
+        qsBtSubToggle.disabled = !hasBtAdapter;
       }
       if (qsBtStatus) {
-        qsBtStatus.textContent = !currentBtOn
-          ? 'Off'
-          : (btDevices.length > 0 ? btDevices[0] : 'On');
+        qsBtStatus.textContent = !hasBtAdapter
+          ? 'No adapter'
+          : (!currentBtOn
+            ? 'Off'
+            : (btDevices.length > 0 ? btDevices[0] : 'On'));
       }
       if (btnMacBt) {
-        btnMacBt.dataset.tooltip = !currentBtOn
-          ? 'Bluetooth: Off'
-          : (btDevices.length > 0 ? `Bluetooth: ${btDevices.join(', ')}` : 'Bluetooth: On');
-        btnMacBt.style.opacity = currentBtOn ? '1' : '0.52';
+        btnMacBt.dataset.tooltip = !hasBtAdapter
+          ? 'Bluetooth: No adapter'
+          : (!currentBtOn
+            ? 'Bluetooth: Off'
+            : (btDevices.length > 0 ? `Bluetooth: ${btDevices.join(', ')}` : 'Bluetooth: On'));
+        btnMacBt.style.opacity = (hasBtAdapter && currentBtOn) ? '1' : '0.52';
       }
     }
-    currentAirplaneOn = (typeof net.airplaneOn === 'boolean') ? net.airplaneOn : (!currentWifiOn && !currentBtOn);
+    currentAirplaneOn = (typeof net.airplaneOn === 'boolean')
+      ? net.airplaneOn
+      : Boolean(hasWifiAdapter && !currentWifiOn && !currentBtOn);
     if (qsAirplaneCard) qsAirplaneCard.classList.toggle('is-active', currentAirplaneOn);
     if (qsAirplaneStatus) qsAirplaneStatus.textContent = currentAirplaneOn ? 'On' : 'Off';
   }
 
+  let netStateSeq = 0;
   function syncNetState() {
     if (window.taskbar?.getNetState) {
-      window.taskbar.getNetState().then(applyNetStatePayload).catch((err) => { console.warn('[Taskbar UI] getNetState failed:', err?.message || err); });
+      const seq = ++netStateSeq;
+      window.taskbar.getNetState().then((res) => {
+        if (seq !== netStateSeq) return;
+        applyNetStatePayload(res);
+      }).catch((err) => {
+        if (seq !== netStateSeq) return;
+        console.warn('[Taskbar UI] getNetState failed:', err?.message || err);
+        if (qsWifiStatus && qsWifiStatus.textContent === 'Checking...') qsWifiStatus.textContent = 'Unavailable';
+        if (qsBtStatus && qsBtStatus.textContent === 'Checking...') qsBtStatus.textContent = 'Unavailable';
+      });
     }
   }
 
@@ -5883,23 +5935,21 @@
   }
 
   function syncBrightnessInfo(info) {
-    const supported = info ? (info.supported !== false) : true;
-    const val = Number(info?.level ?? currentBrightness ?? 100);
+    const supported = info ? (info.supported !== false && info.level !== null) : false;
+    const val = Number(info?.level);
     if (qsBrightnessRow) qsBrightnessRow.classList.toggle('is-unsupported', !supported);
     if (qsBrightnessUnsupported) qsBrightnessUnsupported.classList.toggle('hidden', supported);
     if (qsBrightnessRange) qsBrightnessRange.disabled = !supported;
-    if (!supported) {
+    if (!supported || !Number.isFinite(val)) {
       if (qsBrightnessVal) qsBrightnessVal.textContent = 'N/A';
       return;
     }
-    if (Number.isFinite(val)) {
-      currentBrightness = Math.max(0, Math.min(100, Math.round(val)));
-      if (qsBrightnessRange) {
-        qsBrightnessRange.value = currentBrightness;
-        qsBrightnessRange.style.setProperty('--slider-pct', `${currentBrightness}%`);
-      }
-      if (qsBrightnessVal) qsBrightnessVal.textContent = `${currentBrightness}%`;
+    currentBrightness = Math.max(0, Math.min(100, Math.round(val)));
+    if (qsBrightnessRange) {
+      qsBrightnessRange.value = currentBrightness;
+      qsBrightnessRange.style.setProperty('--slider-pct', `${currentBrightness}%`);
     }
+    if (qsBrightnessVal) qsBrightnessVal.textContent = `${currentBrightness}%`;
   }
 
   function applyHotspotState(res) {
@@ -6034,6 +6084,7 @@
     if (subView === 'wifi') loadWifiNetworksList();
     else if (subView === 'bt') loadBtDevicesList();
     else if (subView === 'audio') loadAudioDevicesList();
+    else if (subView === 'vpn') loadVpnList();
     syncNetState();
     window.taskbar?.getVolume?.().then(syncVolumeState).catch((err) => { console.warn('[Taskbar UI] QS getVolume failed:', err?.message || err); });
     window.taskbar?.getDarkMode?.().then(syncDarkModeState).catch(() => {});
@@ -6451,13 +6502,21 @@
     });
   }
 
+  let lastNonZeroVolume = 70;
   if (qsVolumeMute) {
     qsVolumeMute.addEventListener('click', (e) => {
       e.stopPropagation();
       const nextMuted = !isVolumeMuted;
-      const targetVal = nextMuted ? 0 : (currentVolume > 0 ? currentVolume : 70);
+      if (!isVolumeMuted && currentVolume > 0) lastNonZeroVolume = currentVolume;
+      const targetVal = nextMuted ? 0 : (lastNonZeroVolume > 0 ? lastNonZeroVolume : 70);
       syncVolumeState({ level: targetVal, muted: nextMuted });
-      window.taskbar?.setVolume?.(targetVal);
+      if (window.taskbar?.mediaToggleMute) {
+        Promise.resolve(window.taskbar.mediaToggleMute()).catch(() => {
+          window.taskbar?.setVolume?.(targetVal);
+        });
+      } else {
+        window.taskbar?.setVolume?.(targetVal);
+      }
     });
     qsVolumeMute.addEventListener('contextmenu', (e) => {
       e.stopPropagation();
@@ -6874,12 +6933,13 @@
     notifCalFlyout.classList.remove('hidden');
     renderCalendarGrid();
     renderNotifList();
-    const prevNotifSig = JSON.stringify((cachedNotifs || []).map(n => `${n.id}:${n.title}`));
+    const prevNotifSig = getNotifListSig(cachedNotifs);
+    const reqSeq = ++notifFetchSeq;
     window.taskbar?.getNotifications?.().then(list => {
-      if (!notifCalFlyout || notifCalFlyout.classList.contains('hidden')) return;
+      if (reqSeq !== notifFetchSeq || !notifCalFlyout || notifCalFlyout.classList.contains('hidden')) return;
       cachedNotifs = Array.isArray(list) ? list : [];
       renderNotifBadge();
-      const nextNotifSig = JSON.stringify(cachedNotifs.map(n => `${n.id}:${n.title}`));
+      const nextNotifSig = getNotifListSig(cachedNotifs);
       if (nextNotifSig !== prevNotifSig) {
         renderNotifList();
         schedulePopupResize(notifCalFlyout, 344);
@@ -7560,7 +7620,7 @@
   }
 
   // 14. Role-Scoped Initialization & Listeners
-  if (!IS_MAC_DOCK_ROLE) {
+  if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE) {
     updateClock();
     initBattery();
     syncNetState();
@@ -8224,20 +8284,56 @@
           return '';
         };
         if (hoverPreview && !hoverPreview.classList.contains('hidden') && activeHoverGroup) {
-          const fresh = findFreshIcon(activeHoverGroup);
-          if (fresh && getIconFingerprint(fresh) !== getIconFingerprint(activeHoverGroup.icon)) {
-            activeHoverGroup.icon = fresh;
-            const html = renderIconHtml(activeHoverGroup.proc, null, fresh, activeHoverGroup.title);
-            hoverPreview.querySelectorAll('.tb-hover-icon, .tb-hover-thumb-badge').forEach((el) => {
-              el.innerHTML = html;
-            });
+          const prevHwnds = new Set((activeHoverGroup.windows || []).map(w => String(w?.hwnd || '')).filter(Boolean));
+          const grpKey = activeHoverGroup.key || '';
+          const matchedWins = rawWindowsList.filter(w => {
+            if (!w || !w.hwnd) return false;
+            return (grpKey && resolveCanonicalIdentityKey(w) === grpKey) || prevHwnds.has(String(w.hwnd));
+          });
+          if (matchedWins.length === 0) {
+            hideHoverPreview();
+          } else {
+            const prevSig = (activeHoverGroup.windows || []).map(w => `${w.hwnd}:${w.isMin ? 1 : 0}:${w.isMax ? 1 : 0}:${w.isActive ? 1 : 0}:${w.title || ''}`).join('|');
+            const nextSig = matchedWins.map(w => `${w.hwnd}:${w.isMin ? 1 : 0}:${w.isMax ? 1 : 0}:${w.isActive ? 1 : 0}:${w.title || ''}`).join('|');
+            if (prevSig !== nextSig) {
+              activeHoverGroup.windows = matchedWins;
+              activeHoverGroup.count = matchedWins.length;
+              const fresh = findFreshIcon(activeHoverGroup);
+              if (fresh) activeHoverGroup.icon = fresh;
+              showHoverPreview(null, activeHoverGroup, grpKey || null);
+            } else {
+              const fresh = findFreshIcon(activeHoverGroup);
+              if (fresh && getIconFingerprint(fresh) !== getIconFingerprint(activeHoverGroup.icon)) {
+                activeHoverGroup.icon = fresh;
+                const html = renderIconHtml(activeHoverGroup.proc, null, fresh, activeHoverGroup.title);
+                hoverPreview.querySelectorAll('.tb-hover-icon, .tb-hover-thumb-badge').forEach((el) => {
+                  el.innerHTML = html;
+                });
+              }
+            }
           }
         }
         if (windowFlyout && !windowFlyout.classList.contains('hidden') && activeFlyoutGroup) {
-          const fresh = findFreshIcon(activeFlyoutGroup);
-          if (fresh && getIconFingerprint(fresh) !== getIconFingerprint(activeFlyoutGroup.icon)) {
-            activeFlyoutGroup.icon = fresh;
-            if (flyoutAppIcon) flyoutAppIcon.innerHTML = renderIconHtml(activeFlyoutGroup.proc, null, fresh, activeFlyoutGroup.title);
+          const prevHwnds = new Set((activeFlyoutGroup.windows || []).map(w => String(w?.hwnd || '')).filter(Boolean));
+          const grpKey = activeFlyoutGroup.key || '';
+          const matchedWins = rawWindowsList.filter(w => {
+            if (!w || !w.hwnd) return false;
+            return (grpKey && resolveCanonicalIdentityKey(w) === grpKey) || prevHwnds.has(String(w.hwnd));
+          });
+          if (matchedWins.length === 0) {
+            hideWindowFlyout();
+          } else {
+            const prevSig = (activeFlyoutGroup.windows || []).map(w => `${w.hwnd}:${w.isMin ? 1 : 0}:${w.isMax ? 1 : 0}:${w.isActive ? 1 : 0}:${w.title || ''}`).join('|');
+            const nextSig = matchedWins.map(w => `${w.hwnd}:${w.isMin ? 1 : 0}:${w.isMax ? 1 : 0}:${w.isActive ? 1 : 0}:${w.title || ''}`).join('|');
+            const fresh = findFreshIcon(activeFlyoutGroup);
+            if (fresh) activeFlyoutGroup.icon = fresh;
+            if (prevSig !== nextSig) {
+              activeFlyoutGroup.windows = matchedWins;
+              activeFlyoutGroup.count = matchedWins.length;
+              showWindowFlyout(null, activeFlyoutGroup);
+            } else if (fresh && flyoutAppIcon) {
+              flyoutAppIcon.innerHTML = renderIconHtml(activeFlyoutGroup.proc, null, fresh, activeFlyoutGroup.title);
+            }
           }
         }
       }
@@ -8551,9 +8647,10 @@
   }
   if (window.taskbar?.onNotificationsUpdated) {
     window.taskbar.onNotificationsUpdated((list) => {
+      ++notifFetchSeq;
       const next = Array.isArray(list) ? list : [];
-      const prevSig = JSON.stringify((cachedNotifs || []).map(n => `${n.id}:${n.title}`));
-      const nextSig = JSON.stringify(next.map(n => `${n.id}:${n.title}`));
+      const prevSig = getNotifListSig(cachedNotifs);
+      const nextSig = getNotifListSig(next);
       cachedNotifs = next;
       renderNotifBadge();
       const inMacCcHost = Boolean(notificationSection?.parentElement === quickSettingsFlyout || notificationSection?.parentElement === qsMainView);
@@ -8565,8 +8662,10 @@
       }
     });
   }
-  if (!IS_MAC_DOCK_ROLE && window.taskbar?.getNotifications) {
+  if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE && window.taskbar?.getNotifications) {
+    const reqSeq = ++notifFetchSeq;
     window.taskbar.getNotifications().then((list) => {
+      if (reqSeq !== notifFetchSeq) return;
       cachedNotifs = Array.isArray(list) ? list : [];
       renderNotifBadge();
       if (notificationSection?.parentElement === quickSettingsFlyout || notificationSection?.parentElement === qsMainView) renderNotifList();
@@ -8599,10 +8698,10 @@
       if (!activeSettings) applySettings(cfg);
     }).catch((err) => { console.warn('[Taskbar] getSettings failed:', err?.message || err); });
   }
-  if (!IS_MAC_DOCK_ROLE && window.taskbar?.getVolume) {
+  if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE && window.taskbar?.getVolume) {
     window.taskbar.getVolume().then(syncVolumeState).catch((err) => { console.warn('[Taskbar] getVolume failed:', err?.message || err); });
   }
-  if (!IS_MAC_DOCK_ROLE && window.taskbar?.getNightLight) {
+  if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE && window.taskbar?.getNightLight) {
     window.taskbar.getNightLight().then((res) => syncNightLightState(res?.active)).catch((err) => { console.warn('[Taskbar] getNightLight failed:', err?.message || err); });
   }
   if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE) {
@@ -8614,7 +8713,7 @@
       renderAppStrip();
     }).catch((err) => { console.warn('[Taskbar UI] init getWindows failed:', err?.message || err); });
   }
-  if (!IS_MAC_DOCK_ROLE && window.taskbar?.getTrayApps) {
+  if (!IS_MAC_DOCK_ROLE && !IS_POPUP_ROLE && window.taskbar?.getTrayApps) {
     window.taskbar.getTrayApps().then((trayApps) => {
       rawTrayList = Array.isArray(trayApps) ? trayApps : [];
       renderPromotedTrayApps();

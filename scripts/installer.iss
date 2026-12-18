@@ -70,9 +70,9 @@ function InitializeSetup(): Boolean;
 var
   ResultCode: Integer;
 begin
-  // Terminate any running MeNotch, Electron, and background PowerShell helper daemons before installation begins
-  Exec('taskkill.exe', '/F /IM MeNotch.exe /IM electron.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('powershell.exe', '-NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ''*media-session.ps1*'' -or $_.CommandLine -like ''*notification-watch.ps1*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Terminate only MeNotch and its native PowerShell helper daemons (never kill unrelated electron.exe IDEs/apps)
+  Exec('taskkill.exe', '/F /IM MeNotch.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('powershell.exe', '-NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ''*media-session.ps1*'' -or $_.CommandLine -like ''*fast-shell-worker.ps1*'' -or $_.CommandLine -like ''*notification-watch.ps1*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := True;
 end;
 
@@ -80,9 +80,9 @@ function InitializeUninstall(): Boolean;
 var
   ResultCode: Integer;
 begin
-  // Terminate any running or background instance before uninstallation begins
-  Exec('taskkill.exe', '/F /IM MeNotch.exe /IM electron.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('powershell.exe', '-NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ''*media-session.ps1*'' -or $_.CommandLine -like ''*notification-watch.ps1*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  // Terminate only MeNotch and its native PowerShell helper daemons before uninstallation begins
+  Exec('taskkill.exe', '/F /IM MeNotch.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec('powershell.exe', '-NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ''*media-session.ps1*'' -or $_.CommandLine -like ''*fast-shell-worker.ps1*'' -or $_.CommandLine -like ''*notification-watch.ps1*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Result := True;
 end;
 
@@ -109,9 +109,9 @@ var
 begin
   if CurStep = ssInstall then
   begin
-    // Double check to ensure processes are terminated right before file extraction
-    Exec('taskkill.exe', '/F /IM MeNotch.exe /IM electron.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    Exec('powershell.exe', '-NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ''*media-session.ps1*'' -or $_.CommandLine -like ''*notification-watch.ps1*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    // Double check to ensure MeNotch processes are terminated right before file extraction
+    Exec('taskkill.exe', '/F /IM MeNotch.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('powershell.exe', '-NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like ''*media-session.ps1*'' -or $_.CommandLine -like ''*fast-shell-worker.ps1*'' -or $_.CommandLine -like ''*notification-watch.ps1*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('locationperm') then

@@ -87,10 +87,20 @@ function extractAumidFromPropertyStore(buf, start, end) {
  */
 function parseLnkFile(shortcutPath) {
   const p = String(shortcutPath || '').trim();
-  if (!p || !fs.existsSync(p)) return null;
-  const buf = fs.readFileSync(p);
+  if (!p) return null;
+  let buf;
+  try {
+    const st = fs.statSync(p);
+    if (!st.isFile() || st.size < LNK_HEADER_SIZE || st.size > 1024 * 1024) return null;
+    buf = fs.readFileSync(p);
+  } catch {
+    return null;
+  }
   if (!buf || buf.length < LNK_HEADER_SIZE) return null;
   if (buf.readUInt32LE(0) !== LNK_HEADER_SIZE) return null;
+  // Validate MS-SHLLINK LinkCLSID: 00021401-0000-0000-C000-000000000046
+  const expectedClsid = Buffer.from('0114020000000000c000000000000046', 'hex');
+  if (!buf.subarray(4, 20).equals(expectedClsid)) return null;
 
   const linkFlags = buf.readUInt32LE(0x14);
   const iconIndex = buf.readInt32LE(0x38);

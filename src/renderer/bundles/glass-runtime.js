@@ -14730,9 +14730,6 @@ out vec4 fragColor;
 
 void main() {
   vec2 uv = v_uv;
-  vec3 c1 = u_isLightBg == 1 ? vec3(0.88, 0.95, 0.99) : vec3(0.035, 0.051, 0.102);
-  vec3 c2 = u_isLightBg == 1 ? vec3(0.73, 0.90, 0.99) : vec3(0.090, 0.145, 0.329);
-  vec3 col = mix(c1, c2, clamp(uv.x * 0.65 + uv.y * 0.45, 0.0, 1.0));
 
   // Vibrant Apple Tahoe-inspired studio gradient + high-contrast optical test bars
   // to reveal genuine Snell edge bending, R/G/B dispersion & Fresnel rim (Preview only)
@@ -15205,9 +15202,9 @@ void main() {
     baseColor = mix(baseColor, vec4(LCH_TO_SRGB(fresnelLCH), 1.0), clamp(fresnelFactor * u_refFresnelFactor * 0.7 * normLen, 0.0, 1.0));
 
     vec3 glareLCH = SRGB_TO_LCH(mix(baseColor.rgb, u_tint.rgb, u_tint.a * 0.35));
-    glareLCH.x = clamp(glareLCH.x + 150.0 * glareAngleFactor * glareGeoFactor, 0.0, 120.0);
-    glareLCH.y += 28.0 * glareAngleFactor * glareGeoFactor;
-    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * normLen, 0.0, 1.0);
+    glareLCH.x = clamp(glareLCH.x + 85.0 * glareAngleFactor * glareGeoFactor, 0.0, 100.0);
+    glareLCH.y = min(glareLCH.y + 18.0 * glareAngleFactor * glareGeoFactor, 26.0);
+    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * normLen * 0.78, 0.0, 0.78);
     baseColor = mix(baseColor, vec4(LCH_TO_SRGB(glareLCH), 1.0), glareWeight);
 
     baseColor.rgb *= 1.0 - darkEdgeOpacity;
@@ -15245,27 +15242,29 @@ void main() {
     }
 
     // LCH Fresnel Reflection Halo
-    float fresnelWeight = clamp(fresnelFactor * u_refFresnelFactor * 0.68 * normLen * topMask, 0.0, 0.62);
+    float fresnelCap = u_isLight == 1 ? 0.42 : 0.34;
+    float fresnelWeight = clamp(fresnelFactor * u_refFresnelFactor * 0.52 * normLen * topMask, 0.0, fresnelCap);
     vec3 fresnelLCH = SRGB_TO_LCH(mix(vec3(0.96, 0.98, 1.0), glassTint, 0.25));
-    fresnelLCH.x = clamp(fresnelLCH.x + 22.0 * fresnelFactor * u_refFresnelFactor, 0.0, 100.0);
+    fresnelLCH.x = clamp(fresnelLCH.x + 18.0 * fresnelFactor * u_refFresnelFactor, 0.0, 100.0);
     vec3 fresnelCol = u_isLight == 1 ? vec3(1.0) : LCH_TO_SRGB(fresnelLCH);
 
     // Opposing Diagonal LCH Solar Specular Glare
-    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * 0.72 * normLen * topMask, 0.0, 0.76);
+    float glareCap = u_isLight == 1 ? 0.48 : 0.38;
+    float glareWeight = clamp(glareAngleFactor * glareGeoFactor * 0.50 * normLen * topMask, 0.0, glareCap);
     vec3 glareLCH = SRGB_TO_LCH(mix(glassTint, vec3(0.94, 0.97, 1.0), 0.72));
-    glareLCH.x = clamp(glareLCH.x + 120.0 * glareAngleFactor * glareGeoFactor, 0.0, 100.0);
-    glareLCH.y = min(glareLCH.y + 14.0 * glareAngleFactor * glareGeoFactor, 26.0);
+    glareLCH.x = clamp(glareLCH.x + 76.0 * glareAngleFactor * glareGeoFactor, 0.0, 100.0);
+    glareLCH.y = min(glareLCH.y + 12.0 * glareAngleFactor * glareGeoFactor, 22.0);
     vec3 glareCol = u_isLight == 1 ? vec3(1.0) : LCH_TO_SRGB(glareLCH);
 
     // Composite crystal body -> caustic meniscus -> LCH Fresnel -> LCH Glare -> 1px refractive dark bevel
     vec3 col = glassTint + vec3(topSheen);
-    col = mix(col, meniscusCol, caustic * (u_isLight == 1 ? 0.34 : 0.42));
+    col = mix(col, meniscusCol, caustic * (u_isLight == 1 ? 0.28 : 0.30));
     col = mix(col, fresnelCol, fresnelWeight);
     col = mix(col, glareCol, glareWeight);
-    col *= (1.0 - darkEdgeOpacity * (u_isLight == 1 ? 0.24 : 0.48) * topMask);
+    col *= (1.0 - darkEdgeOpacity * (u_isLight == 1 ? 0.22 : 0.44) * topMask);
 
-    float rimAlphaBoost = fresnelWeight * 0.44 + glareWeight * 0.50 + caustic * 0.22 + darkEdgeOpacity * 0.28 * topMask;
-    float outAlpha = clamp(max(interiorAlpha, interiorAlpha + rimAlphaBoost * (1.0 - interiorAlpha * 0.65)), 0.0, 0.94);
+    float rimAlphaBoost = fresnelWeight * 0.28 + glareWeight * 0.32 + caustic * 0.16 + darkEdgeOpacity * 0.24 * topMask;
+    float outAlpha = clamp(max(interiorAlpha, interiorAlpha + rimAlphaBoost * (1.0 - interiorAlpha * 0.65)), 0.0, 0.92);
     float finalAlpha = outAlpha * shapeCov;
     fragColor = vec4(col * finalAlpha, finalAlpha);
   }
@@ -15289,8 +15288,7 @@ void main() {
         powerPreference: "low-power"
       });
       if (!gl) {
-        cachedCap = { webgl2Supported: false, reason: "WebGL2 context unavailable" };
-        return cachedCap;
+        return { webgl2Supported: false, reason: "WebGL2 context unavailable" };
       }
       cachedCap = { webgl2Supported: true };
       try {
@@ -15299,8 +15297,7 @@ void main() {
       }
       return cachedCap;
     } catch (e) {
-      cachedCap = { webgl2Supported: false, reason: e instanceof Error ? e.message : "Probe error" };
-      return cachedCap;
+      return { webgl2Supported: false, reason: e instanceof Error ? e.message : "Probe error" };
     }
   }
   function compileShader(gl, type, src) {
@@ -15421,17 +15418,25 @@ void main() {
         return false;
       }
     }
+    lastBgSource = null;
     ensureBackdropPrograms() {
       if (!this.gl) return false;
-      if (this.bgProg && this.hBlurProg && this.vBlurProg) return true;
-      try {
-        this.bgProg = createProgram(this.gl, VERTEX_SHADER, PREVIEW_BG_FRAGMENT_SHADER);
-        this.hBlurProg = createProgram(this.gl, VERTEX_SHADER, HBLUR_FRAGMENT_SHADER);
-        this.vBlurProg = createProgram(this.gl, VERTEX_SHADER, VBLUR_FRAGMENT_SHADER);
-        return true;
-      } catch {
-        return false;
+      if (!this.hBlurProg || !this.vBlurProg) {
+        try {
+          if (!this.hBlurProg) this.hBlurProg = createProgram(this.gl, VERTEX_SHADER, HBLUR_FRAGMENT_SHADER);
+          if (!this.vBlurProg) this.vBlurProg = createProgram(this.gl, VERTEX_SHADER, VBLUR_FRAGMENT_SHADER);
+        } catch {
+          return false;
+        }
       }
+      if (!this.bgProg) {
+        try {
+          this.bgProg = createProgram(this.gl, VERTEX_SHADER, PREVIEW_BG_FRAGMENT_SHADER);
+        } catch {
+          this.bgProg = null;
+        }
+      }
+      return Boolean(this.hBlurProg && this.vBlurProg);
     }
     ensureFbo(cur, w, h) {
       const gl = this.gl;
@@ -15443,7 +15448,11 @@ void main() {
       }
       const tex = gl.createTexture();
       const fbo = gl.createFramebuffer();
-      if (!tex || !fbo) return null;
+      if (!tex || !fbo) {
+        if (tex) gl.deleteTexture(tex);
+        if (fbo) gl.deleteFramebuffer(fbo);
+        return null;
+      }
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -15490,8 +15499,9 @@ void main() {
           if (!hasExternal) this.bgFbo = this.ensureFbo(this.bgFbo, pxW, pxH);
           let srcTex = hasExternal ? this.externalBgTex : this.bgFbo?.tex ?? null;
           if (this.hFbo && this.vFbo && (hasExternal || this.bgFbo)) {
-            if (bgKey !== this.lastBgKey) {
-              this.lastBgKey = bgKey;
+            const srcChanged = hasExternal && this.lastBgSource !== params.backdropSource;
+            if (bgKey !== this.lastBgKey || srcChanged) {
+              let uploadedOk = false;
               gl.disable(gl.BLEND);
               gl.viewport(0, 0, pxW, pxH);
               if (hasExternal && params.backdropSource) {
@@ -15508,8 +15518,10 @@ void main() {
                   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
                   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
                   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+                  uploadedOk = true;
                 }
               } else if (this.bgFbo && this.bgProg) {
+                uploadedOk = true;
                 gl.bindFramebuffer(gl.FRAMEBUFFER, this.bgFbo.fbo);
                 gl.useProgram(this.bgProg.program);
                 gl.uniform2f(this.bgProg.uniforms.get("u_resolution") ?? null, pxW, pxH);
@@ -15537,6 +15549,10 @@ void main() {
                 gl.uniform1i(this.hBlurProg.uniforms.get("u_blurRadius") ?? null, blurR);
                 gl.uniform1fv(this.hBlurProg.uniforms.get("u_blurWeights") ?? null, weights);
                 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+                if (uploadedOk) {
+                  this.lastBgKey = bgKey;
+                  this.lastBgSource = hasExternal ? params.backdropSource ?? null : null;
+                }
               }
             }
             if (srcTex) {
@@ -15925,6 +15941,8 @@ void main() {
       backdropTone: raw?.backdropTone === "light" || raw?.backdropTone === "busy" ? raw.backdropTone : "dark",
       backdropLuma: typeof raw?.backdropLuma === "number" && Number.isFinite(raw.backdropLuma) ? clamp(raw.backdropLuma, 0, 1) : 0.25,
       backdropVariance: typeof raw?.backdropVariance === "number" && Number.isFinite(raw.backdropVariance) ? clamp(raw.backdropVariance, 0, 1) : 0,
+      backdropSrc: typeof raw?.backdropSrc === "string" && raw.backdropSrc.trim() ? raw.backdropSrc.trim() : void 0,
+      backdropKey: typeof raw?.backdropKey === "string" && raw.backdropKey.trim() ? raw.backdropKey.trim() : void 0,
       paused: Boolean(raw?.paused)
     };
   }
@@ -16034,7 +16052,7 @@ void main() {
   function buildStaticBackingStyle(resolved, role = "taskbar") {
     const isLight = resolved.overLight || resolved.finish === "pearl";
     const tint = resolveTintTuple(resolved, role);
-    const sheen = isLight ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.05)";
+    const sheen = isLight ? "rgba(255, 255, 255, 0.14)" : "rgba(255, 255, 255, 0.03)";
     const background = `linear-gradient(180deg, ${sheen} 0%, transparent 28%), linear-gradient(180deg, ${tupleToRgba(tint, 0.88)} 0%, ${tupleToRgba(tint, 1.04)} 100%)`;
     const borderAlpha = resolved.borderOpacity;
     const borderColor = isLight ? `rgba(15, 23, 42, ${Math.min(0.22, Math.max(0.11, borderAlpha * 0.24)).toFixed(2)})` : `rgba(255, 255, 255, ${Math.min(0.32, Math.max(0.16, borderAlpha * 0.42)).toFixed(2)})`;
@@ -16067,6 +16085,10 @@ void main() {
     paramsRef.current = shaderParams;
     const pausedRef = (0, import_react.useRef)(paused);
     pausedRef.current = paused;
+    const shapeWidthRef = (0, import_react.useRef)(shapeWidth);
+    shapeWidthRef.current = shapeWidth;
+    const shapeHeightRef = (0, import_react.useRef)(shapeHeight);
+    shapeHeightRef.current = shapeHeight;
     const drawNow = () => {
       if (pausedRef.current) return;
       const canvas = canvasRef.current;
@@ -16079,8 +16101,8 @@ void main() {
         rect.height,
         window.devicePixelRatio || 1,
         paramsRef.current,
-        shapeWidth,
-        shapeHeight
+        shapeWidthRef.current,
+        shapeHeightRef.current
       );
       onBackendChange?.(ok ? "webgl2" : "fallback");
     };
@@ -16234,7 +16256,8 @@ void main() {
       return null;
     }
     const appliedRadius = resolved.topFlush ? "0px" : `${resolved.cornerRadius}px`;
-    const useCssBlur = backend !== "webgl2" && role !== "popup";
+    const reducedTransparency = typeof document !== "undefined" && (document.body?.dataset?.osTransparency === "off" || typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-transparency: reduce)")?.matches || typeof window !== "undefined" && window.matchMedia?.("(forced-colors: active)")?.matches);
+    const useCssBlur = !reducedTransparency && backend !== "webgl2" && role !== "popup";
     const backingEl = /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
       "div",
       {
@@ -16371,9 +16394,11 @@ void main() {
   var import_jsx_runtime2 = __toESM(require_jsx_runtime());
   var surfaceRoots = /* @__PURE__ */ new WeakMap();
   var previewRoots = /* @__PURE__ */ new WeakMap();
-  var lastSigMap = /* @__PURE__ */ new WeakMap();
-  function configSignature(cfg, role) {
+  var lastSurfaceSigMap = /* @__PURE__ */ new WeakMap();
+  var lastPreviewSigMap = /* @__PURE__ */ new WeakMap();
+  function configSignature(cfg, role, className = "") {
     const r = resolveLiquidGlassConfig(cfg, role);
+    const srcTail = r.backdropSrc ? `${r.backdropSrc.length}:${r.backdropSrc.slice(-24)}` : "";
     return [
       r.enabled,
       r.preset,
@@ -16401,8 +16426,9 @@ void main() {
       r.surfaceDensity || "resting",
       r.backdropTone || "dark",
       r.backdropKey || "",
-      r.backdropSrc ? 1 : 0,
-      r.paused ? 1 : 0
+      srcTail,
+      r.paused ? 1 : 0,
+      className
     ].join("|");
   }
   function mountSurface(mountEl, initialConfig, options = {}) {
@@ -16413,17 +16439,18 @@ void main() {
       root = (0, import_client.createRoot)(mountEl);
       surfaceRoots.set(mountEl, root);
     }
+    const clsName = options.className || "";
     const renderIfChanged = (cfg, force = false) => {
-      const sig = configSignature(cfg, role);
-      if (!force && lastSigMap.get(mountEl) === sig) return;
-      lastSigMap.set(mountEl, sig);
+      const sig = configSignature(cfg, role, clsName);
+      if (!force && lastSurfaceSigMap.get(mountEl) === sig) return;
+      lastSurfaceSigMap.set(mountEl, sig);
       root.render(
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           GlassSurfaceHost,
           {
             config: { ...cfg },
             role,
-            className: options.className || ""
+            className: clsName
           }
         )
       );
@@ -16438,7 +16465,7 @@ void main() {
         if (r) {
           r.unmount();
           surfaceRoots.delete(mountEl);
-          lastSigMap.delete(mountEl);
+          lastSurfaceSigMap.delete(mountEl);
         }
       }
     };
@@ -16452,14 +16479,22 @@ void main() {
     }
     const renderIfChanged = (nextCfg, force = false) => {
       const sig = configSignature(nextCfg, role);
-      if (!force && lastSigMap.get(mountEl) === sig) return;
-      lastSigMap.set(mountEl, sig);
+      if (!force && lastPreviewSigMap.get(mountEl) === sig) return;
+      lastPreviewSigMap.set(mountEl, sig);
       root.render(/* @__PURE__ */ (0, import_jsx_runtime2.jsx)(LiquidGlassPreview, { config: { ...nextCfg }, role }));
     };
     renderIfChanged(config, true);
     return {
       update(nextCfg) {
         renderIfChanged(nextCfg);
+      },
+      unmount() {
+        const r = previewRoots.get(mountEl);
+        if (r) {
+          r.unmount();
+          previewRoots.delete(mountEl);
+          lastPreviewSigMap.delete(mountEl);
+        }
       }
     };
   }

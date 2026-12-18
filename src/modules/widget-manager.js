@@ -225,7 +225,7 @@ class WidgetManager {
       const city = this.settings?.weatherCity || 'auto';
       if (force && this.weatherClient) this.weatherClient.lastFetch = 0;
       const res = await this.weatherClient.getWeather(city);
-      if (res && !res.error) {
+      if (res && !res.error && !res.offline && res.tempC != null) {
         this.cachedWeather = { ok: true, status: 'ready', ...res };
       } else {
         this.cachedWeather = { ok: false, status: 'offline', error: res?.error || 'Weather unavailable' };

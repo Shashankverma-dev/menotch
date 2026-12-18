@@ -80,7 +80,7 @@
     const hlEl = document.getElementById('dwWeatherHL');
     const icoEl = document.getElementById('dwWeatherIcon');
 
-    if (!w || w.ok === false || (w.tempC === undefined && w.temp === undefined)) {
+    if (!w || w.ok === false || (w.tempC == null && w.temp == null)) {
       if (locEl) locEl.textContent = 'Weather Unavailable';
       if (tempEl) tempEl.textContent = '--°';
       if (condEl) condEl.textContent = w?.status === 'offline' ? 'Offline' : 'Unavailable';
@@ -88,11 +88,11 @@
       if (icoEl) icoEl.innerHTML = getWeatherSvg('cloud');
       return;
     }
-    const cityLabel = w.location || w.city || 'Local Weather';
-    const temp = Math.round(Number(w.tempC ?? w.temp ?? 0));
+    const cityLabel = w.displayName || w.location || w.city || 'Local Weather';
+    const temp = Math.round(Number(w.tempC ?? w.temp));
     const hi = Number.isFinite(Number(w.highC ?? w.maxC ?? w.high)) ? Math.round(Number(w.highC ?? w.maxC ?? w.high)) : null;
     const lo = Number.isFinite(Number(w.lowC ?? w.minC ?? w.low)) ? Math.round(Number(w.lowC ?? w.minC ?? w.low)) : null;
-    const cond = w.condition || w.desc || 'Clear';
+    const cond = w.conditionText || w.condition || w.desc || 'Clear';
     if (locEl) locEl.textContent = cityLabel;
     if (tempEl) tempEl.textContent = `${temp}°`;
     if (condEl) condEl.textContent = cond;
@@ -177,17 +177,21 @@
     dragWinOffsetX = e.clientX;
     dragWinOffsetY = e.clientY;
   });
-  window.addEventListener('mousemove', (e) => {
-    if (!dragging) return;
-    if (Math.abs(e.screenX - dragStartScreenX) + Math.abs(e.screenY - dragStartScreenY) < 3) return;
-    window.meWidget?.dragMove?.(KIND, e.screenX - dragWinOffsetX, e.screenY - dragWinOffsetY);
-  });
-  window.addEventListener('mouseup', () => {
+  const stopDrag = () => {
     if (!dragging) return;
     dragging = false;
     activeCard?.classList.remove('is-dragging');
     window.meWidget?.dragEnd?.(KIND);
+  };
+  window.addEventListener('mousemove', (e) => {
+    if (!dragging) return;
+    if (e.buttons === 0) { stopDrag(); return; }
+    if (Math.abs(e.screenX - dragStartScreenX) + Math.abs(e.screenY - dragStartScreenY) < 3) return;
+    window.meWidget?.dragMove?.(KIND, e.screenX - dragWinOffsetX, e.screenY - dragWinOffsetY);
   });
+  window.addEventListener('mouseup', stopDrag);
+  window.addEventListener('blur', stopDrag);
+  window.addEventListener('pointercancel', stopDrag);
 
   // Widget Context Menu
   const ctxMenu = document.getElementById('dwCtxMenu');

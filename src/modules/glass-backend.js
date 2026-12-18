@@ -72,6 +72,11 @@ class GlassBackend {
     }
   }
 
+  removeWindow(hwnd) {
+    if (!hwnd) return;
+    this.windowStates.delete(String(hwnd));
+  }
+
   invalidateAll(reason = 'global_invalidation') {
     for (const st of this.windowStates.values()) {
       st.generation += 1;
@@ -230,6 +235,7 @@ class GlassBackend {
 
     if (rec.inFlightPromise) {
       if (rec.requestedSignature === desiredSig && rec.activePopupId === scopePopupId) {
+        rec.pendingDesiredMaterial = null;
         return rec.inFlightPromise;
       }
       rec.pendingDesiredMaterial = { win, hwnd, role, tbCfg, backdropTone, meta: scope };

@@ -3811,12 +3811,12 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 }
 
 .theme-pastel-dock .tb-app-btn:hover {
-  transform: translateY(-4px) scale(1.08);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  background: rgba(255, 255, 255, 0.28);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14);
 }
 
 .theme-pastel-dock .tb-app-btn:active {
-  transform: translateY(-1px) scale(0.95);
+  opacity: 0.86;
 }
 
 .theme-pastel-dock .tb-app-icon-img,
@@ -5673,11 +5673,13 @@ body.role-bar #tbWindowFlyout,
 body.role-bar #tbContextMenu,
 body.role-bar #tbMacMenu,
 body.role-bar #tbTrayContextMenu,
+body.role-bar #tbTrashContextMenu,
 body.role-bar #tbTaskbarContextMenu,
 body.role-bar #tbWinXMenu,
 body.role-bar #tbStylePickerFlyout,
 body.role-bar #tbSystemTrayFlyout,
 body.role-bar #tbAppOverflowFlyout,
+body.role-bar #tbMacActivityFlyout,
 body.role-bar #tbIconPickerModal,
 body.role-bar #tbTooltip {
   display: none !important;
@@ -7024,7 +7026,8 @@ body.role-popup.mac-desktop-enabled {
 
 body.role-popup.mac-desktop-enabled :is(.tb-mac-menu, .tb-context-menu, .tb-taskbar-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-window-flyout, .tb-system-tray-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-search-flyout, .tb-hover-preview, .tb-icon-picker-modal) {
   position: relative !important;
-  overflow: hidden !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
   max-height: calc(100vh - 28px) !important;
   background: var(--lg-surface-deep-bg);
   border: 1px solid var(--lg-rim-border);
@@ -8300,7 +8303,6 @@ body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-mini-card.
 body.role-popup #tbHoverPreview .tb-hover-mini-thumb {
   width: 100%;
   height: 115px;
-  aspect-ratio: 16 / 10;
   border-radius: 6px;
   background: rgba(0, 0, 0, 0.24) !important;
   box-shadow: none !important;
@@ -8625,21 +8627,64 @@ body.role-popup #tbContextMenu .tb-ctx-section-label {
   color: var(--lg-text-secondary, rgba(226, 232, 240, 0.82));
 }
 
-/* Respect OS Reduced Transparency Preference across Top Bar Popups */
-@media (prefers-reduced-transparency: reduce) {
+/* Base Notification Center layout shared across Mac and non-Mac styles */
+.tb-nc-app-img {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  object-fit: cover;
+  display: block;
+}
+
+.tb-nc-notif-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tb-nc-notif-time {
+  font-size: 10.5px;
+  opacity: 0.68;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* Respect OS Reduced Motion and Reduced Transparency across ALL Taskbar, Dock & Popup surfaces */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after,
   body.role-popup #tbHoverPreview,
   body.role-popup #tbContextMenu,
   body.role-popup #tbWindowFlyout,
-  body.role-popup.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-menu, .tb-mac-activity-flyout, .tb-search-flyout) {
+  body.role-popup.mac-desktop-enabled :is(.tb-mac-menu, .tb-context-menu, .tb-taskbar-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-window-flyout, .tb-system-tray-flyout, .tb-notif-calendar-flyout, .tb-mac-activity-flyout, .tb-search-flyout, .tb-hover-preview, .tb-icon-picker-modal, .tb-quick-settings-flyout) {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+body[data-os-transparency="off"] :is(.taskbar-container, .mac-dock-capsule, #tbHoverPreview, #tbContextMenu, #tbWindowFlyout, .tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-menu, .tb-mac-activity-flyout, .tb-search-flyout, .tb-system-tray-flyout, .tb-tray-context-menu, .tb-trash-context-menu, .tb-taskbar-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-icon-picker-modal, .tb-fluent-tooltip) {
+  background: rgba(24, 28, 36, 0.98) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body[data-os-transparency="off"].light-theme :is(.taskbar-container, .mac-dock-capsule, #tbHoverPreview, #tbContextMenu, #tbWindowFlyout, .tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-menu, .tb-mac-activity-flyout, .tb-search-flyout, .tb-system-tray-flyout, .tb-tray-context-menu, .tb-trash-context-menu, .tb-taskbar-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-icon-picker-modal, .tb-fluent-tooltip),
+body[data-os-transparency="off"][data-liquid-finish="pearl"] :is(.taskbar-container, .mac-dock-capsule, #tbHoverPreview, #tbContextMenu, #tbWindowFlyout, .tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-menu, .tb-mac-activity-flyout, .tb-search-flyout, .tb-system-tray-flyout, .tb-tray-context-menu, .tb-trash-context-menu, .tb-taskbar-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-icon-picker-modal, .tb-fluent-tooltip) {
+  background: rgba(246, 248, 252, 0.99) !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :is(.taskbar-container, .mac-dock-capsule, #tbHoverPreview, #tbContextMenu, #tbWindowFlyout, .tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-menu, .tb-mac-activity-flyout, .tb-search-flyout, .tb-system-tray-flyout, .tb-tray-context-menu, .tb-trash-context-menu, .tb-taskbar-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-icon-picker-modal, .tb-fluent-tooltip) {
     background: rgba(24, 28, 36, 0.98) !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
 
-  body.role-popup.light-theme #tbHoverPreview,
-  body.role-popup.light-theme #tbContextMenu,
-  body.role-popup.light-theme #tbWindowFlyout,
-  body.role-popup.light-theme.mac-desktop-enabled :is(.tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-menu, .tb-mac-activity-flyout, .tb-search-flyout) {
+  body.light-theme :is(.taskbar-container, .mac-dock-capsule, #tbHoverPreview, #tbContextMenu, #tbWindowFlyout, .tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-menu, .tb-mac-activity-flyout, .tb-search-flyout, .tb-system-tray-flyout, .tb-tray-context-menu, .tb-trash-context-menu, .tb-taskbar-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-icon-picker-modal, .tb-fluent-tooltip),
+  body[data-liquid-finish="pearl"] :is(.taskbar-container, .mac-dock-capsule, #tbHoverPreview, #tbContextMenu, #tbWindowFlyout, .tb-quick-settings-flyout, .tb-notif-calendar-flyout, .tb-mac-menu, .tb-mac-activity-flyout, .tb-search-flyout, .tb-system-tray-flyout, .tb-tray-context-menu, .tb-trash-context-menu, .tb-taskbar-context-menu, .tb-style-picker-flyout, .tb-app-overflow-flyout, .tb-winx-menu, .tb-icon-picker-modal, .tb-fluent-tooltip) {
     background: rgba(246, 248, 252, 0.99) !important;
   }
 }

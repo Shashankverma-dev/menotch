@@ -15,6 +15,8 @@ const targetArgs = [...baseArgs, ...process.argv.slice(2)];
 const distAppDir = path.join(rootDir, 'dist', 'win-unpacked', 'resources', 'app');
 if (fs.existsSync(distAppDir)) {
   try {
+    const { execFileSync } = require('child_process');
+    execFileSync(process.execPath, [path.join(__dirname, 'build-glass.js')], { stdio: 'inherit' });
     const srcDir = path.join(rootDir, 'src');
     const targetSrcDir = path.join(distAppDir, 'src');
     if (fs.existsSync(srcDir)) {
@@ -29,10 +31,11 @@ if (fs.existsSync(distAppDir)) {
 // Clean up any stale workspace-owned MeNotch instances before launch (never touch unrelated apps)
 try {
   const { execFileSync } = require('child_process');
-  const escapedRoot = rootDir.replace(/'/g, "''");
+  const escapedRoot = (rootDir.replace(/\\+$/, '') + '\\').replace(/'/g, "''");
+  const escapedDistExe = distExe.replace(/'/g, "''");
   execFileSync('powershell', [
     '-NoProfile', '-Command',
-    `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -notlike '*Get-CimInstance*' -and (($_.Name -ieq 'MeNotch.exe') -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('${escapedRoot}', [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`
+    `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -notlike '*Get-CimInstance*' -and (($_.Name -ieq 'MeNotch.exe' -and $_.ExecutablePath -and $_.ExecutablePath -ieq '${escapedDistExe}') -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -and $_.CommandLine.IndexOf('${escapedRoot}', [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`
   ], { stdio: 'ignore' });
 } catch (_) {}
 
@@ -50,5 +53,5 @@ const child = spawn(targetExe, targetArgs, {
 
 child.on('exit', (code, sig) => {
   console.log('[*] MeNotch exited with code:', code, 'signal:', sig);
-  process.exit(code || 0);
+  process.exit(typeof code === 'number' ? code : (sig ? 1 : 0));
 });

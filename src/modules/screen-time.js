@@ -176,21 +176,42 @@ class ScreenTimeTracker {
     if (this._saveTimer) return;
     this._saveTimer = setTimeout(() => {
       this._saveTimer = null;
-      try {
-        const payload = JSON.stringify({
-          currentDate: this.currentDate,
-          apps: this.apps,
-          dailyBudgetMinutes: this.dailyBudgetMinutes,
-          historyDays: this.historyDays,
-          lastUpdated: Date.now()
-        }, null, 2);
+      this._writeNow(false);
+    }, 1500);
+  }
+
+  _writeNow(sync = false) {
+    try {
+      const cleanApps = (this.apps || []).slice(0, 120).map(({ icon, ...rest }) => rest);
+      const payload = JSON.stringify({
+        currentDate: this.currentDate,
+        apps: cleanApps,
+        dailyBudgetMinutes: this.dailyBudgetMinutes,
+        historyDays: this.historyDays,
+        lastUpdated: Date.now()
+      }, null, 2);
+      if (sync) {
+        fs.writeFileSync(this.storageFile, payload, 'utf8');
+      } else {
         fs.promises.writeFile(this.storageFile, payload, 'utf8').catch(e => {
           console.warn('[ScreenTimeTracker] Failed to save data:', e.message);
         });
-      } catch (e) {
-        console.warn('[ScreenTimeTracker] Failed to stringify data:', e.message);
       }
-    }, 1500);
+    } catch (e) {
+      console.warn('[ScreenTimeTracker] Failed to stringify data:', e.message);
+    }
+  }
+
+  destroy() {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this._saveTimer) {
+      clearTimeout(this._saveTimer);
+      this._saveTimer = null;
+    }
+    this._writeNow(true);
   }
 
   // Resolve authentic executable path on Windows for icon extraction (memoized with negative cache)
@@ -524,6 +545,17 @@ class ScreenTimeTracker {
     // Power-efficient 5-second wall-clock delta accumulation (80% fewer CPU wakeups, 100% accurate)
     this.heartbeatTimer = setInterval(() => {
       const now = Date.now();
+      const dLocal = new Date(now);
+      const localDateStr = `${dLocal.getFullYear()}-${String(dLocal.getMonth() + 1).padStart(2, '0')}-${String(dLocal.getDate()).padStart(2, '0')}`;
+      if (this.currentDate && this.currentDate !== localDateStr) {
+        const prevDate = new Date(`${this.currentDate}T00:00:00`);
+        const prevDayName = Number.isNaN(prevDate.getTime()) ? this.getDayName(new Date(now - 86400000)) : this.getDayName(prevDate);
+        const totalMin = Math.round(this.apps.reduce((s, a) => s + (a.seconds || (a.minutes || 0) * 60), 0) / 60);
+        if (this.historyDays && totalMin > 0) this.historyDays[prevDayName] = totalMin;
+        this.apps = [];
+        this.currentDate = localDateStr;
+        this._writeNow(false);
+      }
       const dtSec = Math.min(10, Math.max(1, Math.round((now - lastTickAt) / 1000)));
       lastTickAt = now;
 

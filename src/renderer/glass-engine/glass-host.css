@@ -126,6 +126,42 @@ body[data-os-transparency="off"] .mn-lg-host:not([data-lg-finish="pearl"]) .mn-l
   background: rgba(18, 21, 28, 0.92) !important;
 }
 
+body[data-os-transparency="off"] .mn-lg-webgl-canvas,
+body[data-os-transparency="off"] .mn-lg-optical-backing::before {
+  display: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .mn-lg-webgl-canvas,
+  .mn-lg-optical-backing::before {
+    display: none !important;
+  }
+  .mn-lg-host[data-lg-finish="pearl"] .mn-lg-optical-backing {
+    background: rgba(244, 246, 250, 0.96) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .mn-lg-host:not([data-lg-finish="pearl"]) .mn-lg-optical-backing {
+    background: rgba(18, 21, 28, 0.94) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .mn-lg-webgl-canvas,
+  .mn-lg-optical-backing::before {
+    display: none !important;
+  }
+  .mn-lg-optical-backing {
+    background: Canvas !important;
+    border: 1px solid CanvasText !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+  }
+}
+
 .mn-lg-optical-backing::before {
   content: '';
   position: absolute;
@@ -133,9 +169,8 @@ body[data-os-transparency="off"] .mn-lg-host:not([data-lg-finish="pearl"]) .mn-l
   border-radius: inherit;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.03) 26%,
-    rgba(255, 255, 255, 0) 48%
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(255, 255, 255, 0) 38%
   );
   pointer-events: none;
 }

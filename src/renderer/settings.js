@@ -219,7 +219,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Periodic clock refresh for resting slot preview
-  setInterval(updateSimClock, 10000);
+  const simClockInterval = setInterval(updateSimClock, 10000);
 
   let simContourRafId = null;
 
@@ -387,9 +387,10 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   // Keep SVG contour locked to #simNotch across any layout change or CSS transition end
+  let simResizeObserver = null;
   if (simNotch) {
     if (typeof ResizeObserver !== 'undefined') {
-      const simResizeObserver = new ResizeObserver(() => {
+      simResizeObserver = new ResizeObserver(() => {
         updatePreviewContour();
       });
       simResizeObserver.observe(simNotch);
@@ -2019,8 +2020,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         <div style="display:flex; align-items:center; gap:10px; min-width:0; flex:1;">
           ${getSettingsPinnedIconHtml(app)}
           <div style="display:flex; flex-direction:column; min-width:0;">
-            <span style="font-size:12px; font-weight:600; color:#f1f5f9;">${app.title || app.id}</span>
-            <span style="font-size:10px; color:#94a3b8; font-family:monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${app.action || ''}</span>
+            <span style="font-size:12px; font-weight:600; color:#f1f5f9;">${escapeHtml(app.title || app.id || '')}</span>
+            <span style="font-size:10px; color:#94a3b8; font-family:monospace; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(app.action || '')}</span>
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:4px; flex-shrink:0;">
@@ -3437,6 +3438,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
 
+  let triggerPoseOnActiveProfileRef = null;
   function updatePetPreviewStage() {
     if (!petPreviewPill) return;
     const model = (currentSettings.petAppearance?.companionType === 'robo') ? 'robo' : 'vayli';
@@ -3458,7 +3460,10 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (model === 'vayli') {
       // Robot Companion Presentation
-      petPreviewController = null;
+      if (petPreviewController) {
+        try { petPreviewController.destroy(); } catch {}
+        petPreviewController = null;
+      }
       const initialImg = VAYLI_POSE_IMG_MAP[currentActivePose] || VAYLI_POSE_IMG_MAP.idle;
       petPreviewPill.innerHTML = `
         <div class="preview-character-chassis preview-robot-stage" id="previewRobotStage" title="Robot Companion Preview (Click to wave)">
@@ -3469,24 +3474,19 @@ document.addEventListener('DOMContentLoaded', async () => {
       const robotStage = document.getElementById('previewRobotStage');
       if (robotStage) {
         robotStage.addEventListener('click', () => {
-          if (typeof triggerPoseOnActiveProfile === 'function') {
-            triggerPoseOnActiveProfile('waving', 3500);
+          if (typeof triggerPoseOnActiveProfileRef === 'function') {
+            triggerPoseOnActiveProfileRef('waving', 3500);
           }
         });
       }
       updatePetStatusLabel('Robot Companion', poseNameMap[currentActivePose] || (outfit !== 'none' ? `Outfit: ${outfit}` : 'Online'));
     } else {
       // Status Visor Presentation
-      petPreviewPill.innerHTML = `
-        <div class="preview-character-chassis preview-visor-stage" id="previewVisorStage" title="Status Visor">
-          <div class="notch-animated-pet size-preview" data-state="${currentActivePose || 'idle'}">
-            <svg class="pet-svg-stage" viewBox="0 0 100 48" shape-rendering="geometricPrecision">
-              <g class="pet-content-root" id="petContentRoot"></g>
-            </svg>
-          </div>
-          <div class="preview-costume-layer"></div>
-        </div>
-      `;
+      if (petPreviewController) {
+        try { petPreviewController.destroy(); } catch {}
+        petPreviewController = null;
+      }
+      petPreviewPill.innerHTML = '';
       if (window.NotchPetSystem) {
         petPreviewController = new window.NotchPetSystem.NotchPetController(petPreviewPill, {
           size: 'preview',
@@ -3501,6 +3501,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 
   function initPetAppearance() {
+    triggerPoseOnActiveProfileRef = function(pose, durationMs = 0) { return triggerPoseOnActiveProfile(pose, durationMs); };
     updatePetPreviewStage();
 
     // Companion Poses elements
@@ -4679,6 +4680,14 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
   }
   window.addEventListener('beforeunload', () => {
+    if (simClockInterval) clearInterval(simClockInterval);
+    if (simResizeObserver) {
+      try { simResizeObserver.disconnect(); } catch {}
+    }
+    if (petPreviewController) {
+      try { petPreviewController.destroy(); } catch {}
+      petPreviewController = null;
+    }
     if (saveSettingsTimer) {
       clearTimeout(saveSettingsTimer);
       saveSettingsTimer = null;

@@ -431,12 +431,12 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"],
 
 @media (prefers-reduced-motion: reduce) {
 
-  .notch-container,
-  .notch-container *,
-  .notch-container *::before,
-  .notch-container *::after {
-    animation: none !important;
-    transition: none !important;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
   }
 }
 
@@ -16076,4 +16076,33 @@ body.app-idle .pet-sparkle-burst,
 body.app-idle .orb-gentle-bob,
 body.app-idle .cosmo-bob {
   animation-play-state: paused !important;
+}
+
+body[data-os-transparency="off"] .notch-container,
+body[data-os-transparency="off"] .notch-spotlight-modal,
+body[data-os-transparency="off"] .notch-note-modal {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+body[data-os-transparency="off"] .notch-container .mn-lg-optical-backing,
+body[data-os-transparency="off"] .notch-container .mn-lg-webgl-canvas {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .notch-container,
+  .notch-container *,
+  .notch-spotlight-modal,
+  .notch-note-modal {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+  .notch-container .mn-lg-optical-backing {
+    background: rgba(14, 16, 22, 0.96) !important;
+  }
+  body.theme-silver .notch-container .mn-lg-optical-backing {
+    background: rgba(242, 245, 250, 0.96) !important;
+  }
 }

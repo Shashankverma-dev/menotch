@@ -548,7 +548,7 @@ class WeatherClient {
         lowC,
         hourly: hourlyList,
         daily: dailyList,
-        aqi: aqiStr || 'Good',
+        aqi: aqiStr || null,
         timestamp: now,
         cacheKey
       };
@@ -559,7 +559,7 @@ class WeatherClient {
       return result;
     } catch (err) {
       console.warn('[WeatherClient] Failed to fetch live weather:', err.message);
-      if (this.cachedData) {
+      if (this.cachedData && this.cachedData.cacheKey === cacheKey) {
         return { ...this.cachedData, offline: true };
       }
       return {

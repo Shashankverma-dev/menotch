@@ -17,10 +17,12 @@ export interface MountedSurfaceHandle {
 
 const surfaceRoots = new WeakMap<HTMLElement, Root>();
 const previewRoots = new WeakMap<HTMLElement, Root>();
-const lastSigMap = new WeakMap<HTMLElement, string>();
+const lastSurfaceSigMap = new WeakMap<HTMLElement, string>();
+const lastPreviewSigMap = new WeakMap<HTMLElement, string>();
 
-function configSignature(cfg: Partial<LiquidGlassSurfaceConfig>, role: string): string {
+function configSignature(cfg: Partial<LiquidGlassSurfaceConfig>, role: string, className = ''): string {
   const r = resolveLiquidGlassConfig(cfg, role as 'taskbar' | 'notch' | 'popup');
+  const srcTail = r.backdropSrc ? `${r.backdropSrc.length}:${r.backdropSrc.slice(-24)}` : '';
   return [
     r.enabled,
     r.preset,
@@ -48,8 +50,9 @@ function configSignature(cfg: Partial<LiquidGlassSurfaceConfig>, role: string): 
     r.surfaceDensity || 'resting',
     r.backdropTone || 'dark',
     r.backdropKey || '',
-    r.backdropSrc ? 1 : 0,
+    srcTail,
     r.paused ? 1 : 0,
+    className,
   ].join('|');
 }
 
@@ -69,15 +72,16 @@ export function mountSurface(
     surfaceRoots.set(mountEl, root);
   }
 
+  const clsName = options.className || '';
   const renderIfChanged = (cfg: Partial<LiquidGlassSurfaceConfig>, force = false) => {
-    const sig = configSignature(cfg, role);
-    if (!force && lastSigMap.get(mountEl) === sig) return;
-    lastSigMap.set(mountEl, sig);
+    const sig = configSignature(cfg, role, clsName);
+    if (!force && lastSurfaceSigMap.get(mountEl) === sig) return;
+    lastSurfaceSigMap.set(mountEl, sig);
     root!.render(
       <GlassSurfaceHost
         config={{ ...cfg }}
         role={role}
-        className={options.className || ''}
+        className={clsName}
       />
     );
   };
@@ -93,7 +97,7 @@ export function mountSurface(
       if (r) {
         r.unmount();
         surfaceRoots.delete(mountEl);
-        lastSigMap.delete(mountEl);
+        lastSurfaceSigMap.delete(mountEl);
       }
     },
   };
@@ -112,14 +116,22 @@ export function mountPreview(
   }
   const renderIfChanged = (nextCfg: Partial<LiquidGlassSurfaceConfig>, force = false) => {
     const sig = configSignature(nextCfg, role);
-    if (!force && lastSigMap.get(mountEl) === sig) return;
-    lastSigMap.set(mountEl, sig);
+    if (!force && lastPreviewSigMap.get(mountEl) === sig) return;
+    lastPreviewSigMap.set(mountEl, sig);
     root!.render(<LiquidGlassPreview config={{ ...nextCfg }} role={role} />);
   };
   renderIfChanged(config, true);
   return {
     update(nextCfg: Partial<LiquidGlassSurfaceConfig>) {
       renderIfChanged(nextCfg);
+    },
+    unmount() {
+      const r = previewRoots.get(mountEl);
+      if (r) {
+        r.unmount();
+        previewRoots.delete(mountEl);
+        lastPreviewSigMap.delete(mountEl);
+      }
     },
   };
 }

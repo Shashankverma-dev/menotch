@@ -24,22 +24,25 @@ class TimerManager extends EventEmitter {
   // --- Focus Timer ---
   startFocus(minutes = 25) {
     if (this.focusRunning) return;
-    const targetSeconds = minutes * 60;
+    const mins = Number.isFinite(Number(minutes)) && Number(minutes) > 0 ? Number(minutes) : 25;
+    const targetSeconds = Math.round(mins * 60);
     if (this.focusDuration !== targetSeconds || this.focusRemaining <= 0 || this.focusRemaining > targetSeconds) {
       this.focusDuration = targetSeconds;
       this.focusRemaining = targetSeconds;
     }
     this.focusRunning = true;
+    this.focusEndAt = Date.now() + this.focusRemaining * 1000;
 
     this.focusInterval = setInterval(() => {
-      if (this.focusRemaining > 0) {
-        this.focusRemaining--;
+      const rem = Math.max(0, Math.ceil((this.focusEndAt - Date.now()) / 1000));
+      this.focusRemaining = rem;
+      if (rem > 0) {
         this.emitTick();
       } else {
         this.pauseFocus();
         this.emitTick({ finished: true });
       }
-    }, 1000);
+    }, 500);
     this.emitTick();
   }
 

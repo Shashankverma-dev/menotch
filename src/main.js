@@ -2,6 +2,7 @@
 // MeNotch: Main Electron Process (Unified Super Notch - Vayli 18-Tool & TwoCode)
 // =============================================================================
 const { app, BrowserWindow, screen, ipcMain, globalShortcut, Tray, Menu, nativeImage, powerMonitor, dialog, clipboard, Notification, shell, session } = require('electron');
+const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -66,16 +67,17 @@ function logExit(msg) {
   } catch (err) { }
 }
 
-let quitInProgress = false;
-function requestAppQuit() {
-  if (quitInProgress) return;
-  quitInProgress = true;
-  isAppQuitting = true;
+let servicesShutdownDone = false;
+function shutdownServices() {
+  if (servicesShutdownDone) return;
+  servicesShutdownDone = true;
   try { flushSettingsSync?.(); } catch (_) {}
   try { globalShortcut.unregisterAll(); } catch (_) {}
   try { resourceManager?.destroy?.(); } catch (_) {}
   try { screenTimeTracker?.destroy?.(); } catch (_) {}
-  try { taskbarManager?.destroy?.(); } catch (_) {}
+  try { timerManager?.dispose?.(); } catch (_) {}
+  try { taskbarManager?.restoreForShutdown?.(); } catch (_) {}
+  try { taskbarManager?.destroy?.(); } catch (err) { console.warn('[MeNotch] taskbarManager.destroy failed:', err?.message || err); }
   try { widgetManager?.destroy?.(); } catch (_) {}
   try { clipboardManager?.stop?.(); } catch (_) {}
   try { dropServer?.stop?.(); } catch (_) {}
@@ -85,7 +87,15 @@ function requestAppQuit() {
   try { downloadWatcher?.stop?.(); } catch (_) {}
   try { buddyManager?.destroy?.(); } catch (_) {}
   try { focusGuard?.destroy?.(); } catch (_) {}
+}
+
+let quitInProgress = false;
+function requestAppQuit() {
+  if (quitInProgress) return;
+  quitInProgress = true;
+  isAppQuitting = true;
   const psChild = mediaController?.child;
+  shutdownServices();
   try { mediaController?.stop?.(); } catch (_) {}
   let finishDone = false;
   const finish = () => {
@@ -1432,6 +1442,7 @@ function createWindow() {
           : (isOverLineBeam || (windowX >= (pillLeft - margin) && windowX <= (pillRight + margin) && windowY >= 0 && windowY <= (topOffset + notchH + margin)));
 
         if (isOverRestingNotch) {
+          isOverRestingTarget = true;
           if (restingLeaveTimer) {
             clearTimeout(restingLeaveTimer);
             restingLeaveTimer = null;
@@ -1443,7 +1454,7 @@ function createWindow() {
             if (!restingEnterTimer) {
               restingEnterTimer = setTimeout(() => {
                 restingEnterTimer = null;
-                if (!isExpanded && wasOverPill !== false) {
+                if (!isExpanded && isOverRestingTarget) {
                   setWindowIgnoreMouse(false);
                 }
               }, 32);
@@ -1667,6 +1678,7 @@ global.openNotchTab = (tab, opts = {}) => {
   expandWindow(true, { ...opts, explicit: true, tab: tab || '' });
 };
 
+let isOverRestingTarget = false;
 function finalizeCollapsedBounds(expectedEpoch) {
   if (expectedEpoch !== transitionEpoch || isExpanded) return;
   if (collapseBoundsTimer) {
@@ -1674,7 +1686,6 @@ function finalizeCollapsedBounds(expectedEpoch) {
     collapseBoundsTimer = null;
   }
   isRetracting = false;
-  suppressHoverUntilLeave = false;
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (appSettings.visibility === 'hidden') {
       isHiddenRevealed = false;
@@ -2084,7 +2095,7 @@ app.whenReady().then(() => {
   const loadedCfg = loadSettingsFileSafely(settingsFile);
   appSettings = loadedCfg.settings;
   if (isSafeMode) {
-    appSettings.liquidGlass = { ...(appSettings.liquidGlass || {}), performanceMode: true };
+    appSettings.notchLiquidGlass = { ...(appSettings.notchLiquidGlass || {}), performanceMode: true };
     appSettings.customTaskbar = { ...(appSettings.customTaskbar || {}), nativeTaskbar: 'keep', autoHide: false };
     appSettings.visibility = 'always';
     console.log('[MeNotch] Launched in --safe-mode: forcing performance glass & native taskbar preservation.');
@@ -2315,9 +2326,17 @@ app.whenReady().then(() => {
         appIconCache.set(key, dataUrl);
         return dataUrl;
       }
+      if (appIconFailUntil.size >= 256) {
+        const nowTs = Date.now();
+        for (const [fk, fv] of appIconFailUntil.entries()) {
+          if (fv <= nowTs) appIconFailUntil.delete(fk);
+        }
+        if (appIconFailUntil.size >= 256) appIconFailUntil.delete(appIconFailUntil.keys().next().value);
+      }
       appIconFailUntil.set(key, Date.now() + 5000);
       return null;
     } catch (err) {
+      if (appIconFailUntil.size >= 256) appIconFailUntil.delete(appIconFailUntil.keys().next().value);
       appIconFailUntil.set(key, Date.now() + 5000);
       return null;
     }
@@ -2400,12 +2419,21 @@ app.whenReady().then(() => {
       sendToRenderer('window:maximized-state', isForegroundMaximized);
     }
   });
+  let lyricsReqSeq = 0;
   mediaController.on('media-changed', async (media) => {
     isMusicActive = Boolean(media && media.title && media.playing);
     sendToRenderer('media:changed', media);
-    if (media.title && media.playing) {
-      const lyrics = await lyricsManager.getLyrics(media);
-      sendToRenderer('lyrics:updated', lyrics);
+    if (media?.title && media?.playing) {
+      const seq = ++lyricsReqSeq;
+      const trackKey = `${media.title}|${media.artist || ''}`;
+      try {
+        const lyrics = await lyricsManager.getLyrics(media);
+        if (seq === lyricsReqSeq && `${mediaController?.currentMedia?.title || ''}|${mediaController?.currentMedia?.artist || ''}` === trackKey) {
+          sendToRenderer('lyrics:updated', lyrics);
+        }
+      } catch (_) {}
+    } else {
+      ++lyricsReqSeq;
     }
   });
   mediaController.on('volume-changed', (vol) => {
@@ -2429,7 +2457,8 @@ app.whenReady().then(() => {
   });
   mediaController.on('fullscreen-changed', (info) => {
     const owner = TaskbarManager.fullscreenOwner(info?.screen);
-    notchFullscreen = Boolean(info?.fullscreen && owner.id === getTargetDisplay().id);
+    const td = getTargetDisplay();
+    notchFullscreen = Boolean(info?.fullscreen && owner?.id != null && td?.id != null && owner.id === td.id);
     if (mainWindow && !mainWindow.isDestroyed()) {
       if (notchFullscreen) setWindowIgnoreMouse(true);
       mainWindow.setOpacity(notchFullscreen ? 0 : Math.max(0.25, Math.min(1, Number(appSettings.opacity ?? 1))));
@@ -2749,8 +2778,9 @@ app.whenReady().then(() => {
 
   // Window management IPC
   ipcMain.on('notch:expand', (_e, opts) => {
-    const explicit = (opts && typeof opts === 'object' && opts.explicit === false) ? false : true;
-    expandWindow(explicit);
+    const obj = (opts && typeof opts === 'object') ? opts : {};
+    const explicit = obj.explicit === false ? false : true;
+    expandWindow(explicit, obj);
   });
   ipcMain.on('notch:collapse', () => collapseWindow(true));
   ipcMain.on('notch:toggle', toggleWindow);
@@ -2770,6 +2800,9 @@ app.whenReady().then(() => {
   });
   ipcMain.on('notch:open-spotlight', () => {
     expandWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      try { mainWindow.setFocusable(true); mainWindow.focus(); } catch (_) {}
+    }
     sendToRenderer('notch:open-spotlight');
   });
   ipcMain.on('tab:switched', (_e, tabId) => {
@@ -2813,7 +2846,8 @@ app.whenReady().then(() => {
   });
 
   ipcMain.on('notch:glass-geometry', (_e, geom) => {
-    if (geom && geom.settled && !isExpanded && isRetracting) {
+    const epochMatch = geom?.epoch === undefined || geom.epoch === transitionEpoch;
+    if (geom && geom.settled && epochMatch && !isExpanded && isRetracting) {
       finalizeCollapsedBounds(transitionEpoch);
     }
     if (geom && geom.settled && geom.w && geom.h && isExpanded && mainWindow && !mainWindow.isDestroyed()) {
@@ -2866,7 +2900,7 @@ app.whenReady().then(() => {
         mainWindow.setAlwaysOnTop(true, 'screen-saver', 1);
         mainWindow.moveTop();
       } else {
-        mainWindow.setAlwaysOnTop(true, 'floating', 1);
+        mainWindow.setAlwaysOnTop(true, 'screen-saver');
       }
     }
     sendToRenderer('game-mode:changed', isGameModeActive);
@@ -3002,8 +3036,8 @@ app.whenReady().then(() => {
   ipcMain.handle('system:launch-app', (_e, target) => {
     if (!target || typeof target !== 'string') return false;
     const cleanTarget = target.trim();
-    // Disallow dangerous shell metacharacters
-    if (/[&|;`^$><"']/.test(cleanTarget)) return false;
+    // Disallow dangerous shell metacharacters, env expansion, parens, and control chars
+    if (/[&|;`^$><"'%!()\r\n]/.test(cleanTarget)) return false;
     try {
       if (/^https?:\/\//i.test(cleanTarget) || /^mailto:/i.test(cleanTarget)) {
         shell.openExternal(cleanTarget).catch((err) => { console.warn('[Main] openExternal failed:', cleanTarget, err?.message || err); });
@@ -3141,7 +3175,14 @@ app.whenReady().then(() => {
   ipcMain.handle('system:toggle-focus', async (_e, requestedState) => {
     isFocusDndActive = typeof requestedState === 'boolean' ? requestedState : !isFocusDndActive;
     const toastVal = isFocusDndActive ? 0 : 1; // 0 disables toast popups = DND ON
-    exec('reg add "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings" /v NOC_GLOBAL_SETTING_TOASTS_ENABLED /t REG_DWORD /d ' + toastVal + ' /f', { timeout: 1500 }, () => { });
+    execFile('reg.exe', [
+      'add',
+      'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Notifications\\Settings',
+      '/v', 'NOC_GLOBAL_SETTING_TOASTS_ENABLED',
+      '/t', 'REG_DWORD',
+      '/d', String(toastVal),
+      '/f'
+    ], { timeout: 1500, windowsHide: true }, () => { });
 
     if (timerManager) {
       if (isFocusDndActive) {
@@ -3712,14 +3753,17 @@ app.whenReady().then(() => {
   }));
 
   // Privacy & Storage Real Disk Telemetry + Clear IPC
-  function getPathSizeBytes(targetPath) {
+  function getPathSizeBytes(targetPath, depth = 0, state = { count: 0 }) {
     try {
-      if (!targetPath || !fs.existsSync(targetPath)) return 0;
-      const st = fs.statSync(targetPath);
+      if (!targetPath || depth > 8 || state.count > 2000 || !fs.existsSync(targetPath)) return 0;
+      const st = fs.lstatSync(targetPath);
+      if (st.isSymbolicLink()) return 0;
       if (!st.isDirectory()) return st.size || 0;
       let total = 0;
       for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
-        total += getPathSizeBytes(path.join(targetPath, entry.name));
+        if (++state.count > 2000) break;
+        if (entry.isSymbolicLink()) continue;
+        total += getPathSizeBytes(path.join(targetPath, entry.name), depth + 1, state);
       }
       return total;
     } catch (_) {
@@ -3796,7 +3840,6 @@ app.whenReady().then(() => {
 
 let willQuitDrainDone = false;
 app.on('will-quit', (e) => {
-  try { flushSettingsSync?.(); } catch (_) {}
   if (!willQuitDrainDone && mediaController?.child) {
     willQuitDrainDone = true;
     e.preventDefault();
@@ -3809,36 +3852,13 @@ app.on('will-quit', (e) => {
     const psChild = mediaController.child;
     try { psChild.once('exit', done); } catch (_) { }
     setTimeout(done, 1400);
-
-    try { globalShortcut.unregisterAll(); } catch (_) { }
-    try { resourceManager?.destroy?.(); } catch (_) { }
-    try { screenTimeTracker?.destroy?.(); } catch (_) { }
-    try { taskbarManager?.destroy?.(); } catch (err) { console.warn('[MeNotch] taskbarManager.destroy failed:', err?.message || err); }
-    try { clipboardManager?.stop?.(); } catch (_) { }
-    try { dropServer?.stop?.(); } catch (_) { }
-    try { aiMonitor?.stop?.(); } catch (_) { }
-    try { systemMonitor?.stop?.(); } catch (_) { }
+    shutdownServices();
     try { mediaController.stop(); } catch (_) { }
-    try { notificationWatcher?.stop?.(); } catch (_) { }
-    try { downloadWatcher?.stop?.(); } catch (_) { }
-    try { buddyManager?.destroy?.(); } catch (_) { }
-    try { focusGuard?.destroy?.(); } catch (_) { }
     return;
   }
   if (willQuitDrainDone) return;
-  try { globalShortcut.unregisterAll(); } catch (_) { }
-  try { resourceManager?.destroy?.(); } catch (_) { }
-  try { screenTimeTracker?.destroy?.(); } catch (_) { }
-  try { taskbarManager?.destroy?.(); } catch (err) { console.warn('[MeNotch] taskbarManager.destroy failed:', err?.message || err); }
-  try { clipboardManager?.stop?.(); } catch (_) { }
-  try { dropServer?.stop?.(); } catch (_) { }
-  try { aiMonitor?.stop?.(); } catch (_) { }
-  try { systemMonitor?.stop?.(); } catch (_) { }
+  shutdownServices();
   try { mediaController?.stop?.(); } catch (_) { }
-  try { notificationWatcher?.stop?.(); } catch (_) { }
-  try { downloadWatcher?.stop?.(); } catch (_) { }
-  try { buddyManager?.destroy?.(); } catch (_) { }
-  try { focusGuard?.destroy?.(); } catch (_) { }
 });
 
 app.on('render-process-gone', (_event, contents, details) => {

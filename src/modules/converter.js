@@ -91,16 +91,20 @@ class ConverterEngine {
   }
 
   convertTemp(val, from, to) {
-    let celsius = val;
-    if (from === 'F') celsius = (val - 32) * (5 / 9);
-    else if (from === 'K') celsius = val - 273.15;
+    const num = parseFloat(val);
+    if (!Number.isFinite(num)) {
+      return { value: null, formatted: 'Invalid', resultFormatted: 'Invalid', recent: this.getRecent() };
+    }
+    let celsius = num;
+    if (from === 'F') celsius = (num - 32) * (5 / 9);
+    else if (from === 'K') celsius = num - 273.15;
 
     let result = celsius;
     if (to === 'F') result = (celsius * 9/5) + 32;
     else if (to === 'K') result = celsius + 273.15;
 
     const formatted = result.toFixed(1);
-    this.recordRecent(`${val}°${from}`, `${formatted}°${to}`, 'temperature');
+    this.recordRecent(`${num}°${from}`, `${formatted}°${to}`, 'temperature');
     return {
       value: parseFloat(formatted),
       formatted: `${formatted}°${to}`,
