@@ -620,6 +620,8 @@ namespace TwoCode {
     private static IntPtr _interactiveMoveHwnd = IntPtr.Zero;
     private static long _interactiveMoveStartedAtMs = 0;
     private static string _interactiveMoveScreen = "";
+    private static long _nativeShownCooldownPrimaryTicks = 0;
+    private static long _nativeShownCooldownSecondaryTicks = 0;
     private static long _nativeShownCooldownTicks = 0;
     private static int _appBarsNeedReregister = 0;
     private static volatile bool _suppressNativePrimary = false;
@@ -929,10 +931,20 @@ namespace TwoCode {
                   _shellTaskbarRecreated = true;
                   _winEventDirty = true;
                 }
-              } else if (IsWindowVisible(hwnd) && NowMs() >= Interlocked.Read(ref _nativeShownCooldownTicks)) {
-                Interlocked.Exchange(ref _nativeShownCooldownTicks, NowMs() + 900L);
-                _nativeTaskbarShownPrimary = (cls == "Shell_TrayWnd");
-                _nativeTaskbarShown = true;
+              } else if (IsWindowVisible(hwnd)) {
+                bool isPrim = (cls == "Shell_TrayWnd");
+                long cdNow = NowMs();
+                long cdCur = isPrim ? Interlocked.Read(ref _nativeShownCooldownPrimaryTicks) : Interlocked.Read(ref _nativeShownCooldownSecondaryTicks);
+                long cdGlobal = Interlocked.Read(ref _nativeShownCooldownTicks);
+                if (cdNow >= cdCur && cdNow >= cdGlobal) {
+                  if (isPrim) {
+                    Interlocked.Exchange(ref _nativeShownCooldownPrimaryTicks, cdNow + 700L);
+                    _nativeTaskbarShownPrimary = true;
+                  } else {
+                    Interlocked.Exchange(ref _nativeShownCooldownSecondaryTicks, cdNow + 700L);
+                  }
+                  _nativeTaskbarShown = true;
+                }
               }
               lock (_wakeLock) {
                 if (_wakeTcs != null && !_wakeTcs.Task.IsCompleted) _wakeTcs.TrySetResult(true);
@@ -2496,6 +2508,16 @@ namespace TwoCode {
       while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
         ApplyWindowShowState(hs, !suppressSecondary);
       }
+      if (suppressSecondary) {
+        // Windows 11 Explorer may keep a secondary tray visible on the first sweep; do one bounded retry.
+        IntPtr hsRetry = IntPtr.Zero;
+        while ((hsRetry = FindWindowEx(IntPtr.Zero, hsRetry, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+          if (IsWindowVisible(hsRetry)) {
+            ShowWindow(hsRetry, 0);
+            SetWindowPos(hsRetry, IntPtr.Zero, 0, 0, 0, 0, 0x0097);
+          }
+        }
+      }
       if (!suppressPrimary && _alteredAppBarState) {
         _releaseEdgeAutoHide = false;
         if (hp != IntPtr.Zero) {
@@ -2516,6 +2538,8 @@ namespace TwoCode {
     private static void SetNativeTaskbarSuppressionInternal(bool suppressPrimary, bool suppressSecondary, bool triggerConfirm = false) {
       _suppressNativePrimary = suppressPrimary;
       _suppressNativeSecondary = suppressSecondary;
+      Interlocked.Exchange(ref _nativeShownCooldownPrimaryTicks, NowMs() + 1200L);
+      Interlocked.Exchange(ref _nativeShownCooldownSecondaryTicks, NowMs() + 1200L);
       Interlocked.Exchange(ref _nativeShownCooldownTicks, NowMs() + 1200L);
       RunOnDefaultDesktop(() => {
         ApplyNativeTaskbarSuppressionUnlocked(suppressPrimary, suppressSecondary);
@@ -6542,8 +6566,8 @@ function Radio($kind) {
   $all = Await ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]])
   $all | Where-Object { [string]$_.Kind -eq $kind } | Select-Object -First 1
 }
-# MTA background RunspacePool for non-blocking WinRT Bluetooth / Radio operations
-$script:asyncPool = [runspacefactory]::CreateRunspacePool(1, 3)
+# MTA background RunspacePool for non-blocking WinRT Bluetooth / Radio / Network / Tray operations
+$script:asyncPool = [runspacefactory]::CreateRunspacePool(1, 6)
 $script:asyncPool.ApartmentState = [System.Threading.ApartmentState]::MTA
 $script:asyncPool.Open()
 
@@ -6587,6 +6611,11 @@ function Invoke-AsyncPsTask([string]$reqId, [scriptblock]$work, [string]$eventKe
         } catch {}
         try {
           $allRadios = WorkerAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]) 1400
+          $w = $allRadios | Where-Object { [string]$_.Kind -eq 'WiFi' } | Select-Object -First 1
+          if ($w -and $o.wifi -is [System.Collections.IDictionary] -and -not $o.wifi['hasAdapter']) {
+            $o.wifi['hasAdapter'] = $true
+            $o.wifi['on'] = ([string]$w.State -eq 'On')
+          }
           $b = $allRadios | Where-Object { [string]$_.Kind -eq 'Bluetooth' } | Select-Object -First 1
           if ($b) { $o.bt = @{ hasAdapter = $true; on = ([string]$b.State -eq 'On'); devices = @() } }
           else { $o.bt = @{ hasAdapter = $false; on = $false; devices = @() } }
@@ -6729,27 +6758,40 @@ function SetRadioAsync([string]$reqId, [string]$kind, [bool]$on) {
     $kind = [string]$a.kind; $on = [bool]$a.on
     $ok = $false; $why = ''; $accessStr = 'Unspecified'; $hardwareOff = $false
     try {
-      $access = WorkerAwait ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) 1500
-      $accessStr = [string]$access
-      $allRadios = WorkerAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]) 1500
-      $targetKind = if ($kind -match 'wifi') { 'WiFi' } else { 'Bluetooth' }
-      $r = $allRadios | Where-Object { [string]$_.Kind -eq $targetKind } | Select-Object -First 1
-      if (-not $r) {
-        $why = if ($targetKind -eq 'WiFi') { 'No Wi-Fi radio found on this device.' } else { 'No Bluetooth radio found on this device.' }
-      } elseif ($accessStr -ne 'Allowed') {
-        $why = "Windows radio access denied ($accessStr)."
+      $targetKind = if ($kind -match 'wifi') { 'WiFi' } elseif ($kind -match 'bt|bluetooth') { 'Bluetooth' } else { '' }
+      if (-not $targetKind) {
+        $why = "Unsupported radio kind: $kind"
       } else {
-        $wq = if ($targetKind -eq 'WiFi') { [TwoCodeWifi.WlanApi]::GetQuickWifiState() } else { $null }
-        if ($wq -and $wq['hardwareOff'] -eq $true) {
-          $hardwareOff = $true
-          $why = 'Wi-Fi hardware radio switch is locked off.'
+        $access = WorkerAwait ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]) 1800
+        $accessStr = [string]$access
+        $allRadios = WorkerAwait ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]) 1800
+        $r = $allRadios | Where-Object { [string]$_.Kind -eq $targetKind } | Select-Object -First 1
+        if (-not $r) {
+          $why = if ($targetKind -eq 'WiFi') { 'No Wi-Fi radio found on this device.' } else { 'No Bluetooth radio found on this device.' }
+        } elseif ($accessStr -ne 'Allowed') {
+          $why = "Windows radio access denied ($accessStr)."
         } else {
-          $state = if ($on) { [Windows.Devices.Radios.RadioState]::On } else { [Windows.Devices.Radios.RadioState]::Off }
-          $res = WorkerAwait ($r.SetStateAsync($state)) ([Windows.Devices.Radios.RadioAccessStatus]) 2200
-          $resStr = [string]$res
-          $ok = ($resStr -eq 'Allowed')
-          if (-not $ok) { $why = "Windows rejected radio change ($resStr)." }
-          else { Start-Sleep -Milliseconds 180 }
+          $wq = if ($targetKind -eq 'WiFi') { [TwoCodeWifi.WlanApi]::GetQuickWifiState() } else { $null }
+          if ($wq -and $wq['hardwareOff'] -eq $true) {
+            $hardwareOff = $true
+            $why = 'Wi-Fi hardware radio switch is locked off.'
+          } else {
+            $state = if ($on) { [Windows.Devices.Radios.RadioState]::On } else { [Windows.Devices.Radios.RadioState]::Off }
+            $res = WorkerAwait ($r.SetStateAsync($state)) ([Windows.Devices.Radios.RadioAccessStatus]) 4000
+            $resStr = [string]$res
+            if ($resStr -ne 'Allowed') {
+              $why = "Windows rejected radio change ($resStr)."
+            } else {
+              for ($waitIdx = 0; $waitIdx -lt 8; $waitIdx++) {
+                if ($r.State -eq $state) { break }
+                Start-Sleep -Milliseconds 50
+              }
+              $ok = ($r.State -eq $state)
+              if (-not $ok) {
+                $why = "Radio state did not confirm ($($r.State))."
+              }
+            }
+          }
         }
       }
     } catch {
@@ -7100,121 +7142,28 @@ function GetBrightnessInfo {
   return @{ supported = $false; level = 100 }
 }
 
+$script:cachedBrightnessMethodsInst = $null
 function SetBrightness($val) {
   try {
     $b = [Math]::Max(0, [Math]::Min(100, [int]$val))
-    $inst = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($inst) {
-      [void](Invoke-CimMethod -InputObject $inst -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]1; Brightness = [byte]$b })
-      return @{ supported = $true; level = $b }
+    if ($null -eq $script:cachedBrightnessMethodsInst) {
+      $script:cachedBrightnessMethodsInst = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1
     }
-  }
-  catch {}
-  return @{ supported = $false; level = 100 }
-}
-
-function GetHotspotState {
-  $res = @{ available = $false; on = $false; clients = 0; why = '' }
-  try {
-    [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
-    [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
-    $prof = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
-    if (-not $prof) {
-      $res.why = 'no_internet_profile'
-      return $res
-    }
-    $cap = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::GetTetheringCapabilityFromConnectionProfile($prof)
-    $mgr = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($prof)
-    if ($mgr) {
-      $st = [string]$mgr.TetheringOperationalState
-      $res.available = ([string]$cap -eq 'Enabled' -or $st -eq 'On' -or $st -eq 'Off')
-      $res.on = ($st -eq 'On')
-      $res.clients = [int]$mgr.ClientCount
-      if (-not $res.available) { $res.why = [string]$cap }
-    }
-  }
-  catch { $res.why = 'unsupported' }
-  return $res
-}
-
-function SetHotspotState([bool]$turnOn) {
-  $res = @{ ok = $false; available = $false; on = $false; fallbackSettings = $false; why = '' }
-  try {
-    [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
-    [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
-    $prof = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
-    if (-not $prof) {
-      $res.why = 'no_internet_profile'
-      $res.fallbackSettings = $true
-      return $res
-    }
-    $mgr = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($prof)
-    if (-not $mgr) {
-      $res.why = 'unsupported'
-      $res.fallbackSettings = $true
-      return $res
-    }
-    $res.available = $true
-    $op = if ($turnOn) { $mgr.StartTetheringAsync() } else { $mgr.StopTetheringAsync() }
-    $opRes = Await $op ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult])
-    if ($opRes -and [string]$opRes.Status -eq 'Success') {
-      $res.ok = $true
-      $res.on = ([string]$mgr.TetheringOperationalState -eq 'On')
-    }
-    else {
-      $res.on = ([string]$mgr.TetheringOperationalState -eq 'On')
-      $res.why = if ($opRes) { [string]$opRes.Status } else { 'timeout' }
-      $res.fallbackSettings = $true
-    }
-  }
-  catch {
-    $res.why = 'failed'
-    $res.fallbackSettings = $true
-  }
-  return $res
-}
-
-function GetVpnList {
-  $items = @()
-  try {
-    $vpns = Get-VpnConnection -ErrorAction SilentlyContinue
-    foreach ($v in $vpns) {
-      if (-not $v.Name) { continue }
-      $st = [string]$v.ConnectionStatus
-      $items += @{
-        name      = [string]$v.Name
-        connected = ($st -eq 'Connected')
-        status    = $st
-        server    = [string]$v.ServerAddress
-      }
-    }
-  }
-  catch {}
-  return @{ connections = @($items) }
-}
-
-function ToggleVpn([string]$name, [bool]$connect) {
-  $ok = $false; $fallbackSettings = $false; $why = ''
-  try {
-    if ($name) {
-      if ($connect) {
-        $out = rasdial "$name" 2>&1
-        $ok = ($LASTEXITCODE -eq 0)
-        if (-not $ok) {
-          $why = ($out | Out-String).Trim()
-          $fallbackSettings = $true
+    if ($script:cachedBrightnessMethodsInst) {
+      try {
+        [void](Invoke-CimMethod -InputObject $script:cachedBrightnessMethodsInst -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]1; Brightness = [byte]$b })
+        return @{ supported = $true; level = $b }
+      } catch {
+        $script:cachedBrightnessMethodsInst = Get-CimInstance -Namespace root/wmi -ClassName WmiMonitorBrightnessMethods -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($script:cachedBrightnessMethodsInst) {
+          [void](Invoke-CimMethod -InputObject $script:cachedBrightnessMethodsInst -MethodName WmiSetBrightness -Arguments @{ Timeout = [uint32]1; Brightness = [byte]$b })
+          return @{ supported = $true; level = $b }
         }
       }
-      else {
-        $out = rasdial "$name" /disconnect 2>&1
-        $ok = ($LASTEXITCODE -eq 0)
-        if (-not $ok) { $why = ($out | Out-String).Trim() }
-      }
     }
   }
-  catch { $why = 'failed'; $fallbackSettings = $true }
-  $list = GetVpnList
-  return @{ ok = $ok; name = $name; connected = $connect -and $ok; fallbackSettings = $fallbackSettings; why = $why; connections = $list.connections }
+  catch { $script:cachedBrightnessMethodsInst = $null }
+  return @{ supported = $false; level = 100 }
 }
 
 $reader = New-Object System.IO.StreamReader([Console]::OpenStandardInput())
@@ -7446,58 +7395,123 @@ while ($true) {
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'hotspot_get') {
-      try {
-        $hsData = GetHotspotState
-        Say @{ hotspot = $hsData }
-        Reply $script:curReqId $true $hsData ''
-      } catch {
-        [Console]::Error.WriteLine("[MeNotch PS] hotspot_get failed: $($_.Exception.Message)")
-        $hsErr = @{ available = $false; on = $false }
-        Say @{ hotspot = $hsErr }
-        Reply $script:curReqId $false $hsErr $_.Exception.Message
-      }
+      $localHsReq = $script:curReqId
+      Invoke-AsyncPsTask $localHsReq {
+        $res = @{ available = $false; on = $false; clients = 0; why = '' }
+        try {
+          [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
+          [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
+          $prof = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+          if (-not $prof) {
+            $res.why = 'no_internet_profile'
+            return $res
+          }
+          $cap = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::GetTetheringCapabilityFromConnectionProfile($prof)
+          $mgr = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($prof)
+          if ($mgr) {
+            $st = [string]$mgr.TetheringOperationalState
+            $res.available = ([string]$cap -eq 'Enabled' -or $st -eq 'On' -or $st -eq 'Off')
+            $res.on = ($st -eq 'On')
+            $res.clients = [int]$mgr.ClientCount
+            if (-not $res.available) { $res.why = [string]$cap }
+          }
+        } catch { $res.why = 'unsupported' }
+        return $res
+      } 'hotspot' @{ available = $false; on = $false }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'hotspot_set' -and $parts.Count -ge 2) {
-      try {
-        $hssData = SetHotspotState ($parts[1] -eq '1')
-        Say @{ hotspot_set = $hssData }
-        Reply $script:curReqId ([bool]$hssData.ok) $hssData $(if ($hssData.ok) { '' } else { [string]$hssData.why })
-      } catch {
-        [Console]::Error.WriteLine("[MeNotch PS] hotspot_set failed: $($_.Exception.Message)")
-        $hssErr = @{ ok = $false; fallbackSettings = $true }
-        Say @{ hotspot_set = $hssErr }
-        Reply $script:curReqId $false $hssErr $_.Exception.Message
-      }
+      $localHssReq = $script:curReqId
+      $wantHsOn = ($parts[1] -eq '1')
+      Invoke-AsyncPsTask $localHssReq {
+        param($a)
+        $turnOn = [bool]$a.turnOn
+        $res = @{ ok = $false; available = $false; on = $false; fallbackSettings = $false; why = '' }
+        try {
+          [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
+          [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult, Windows.Networking.NetworkOperators, ContentType = WindowsRuntime]
+          $prof = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+          if (-not $prof) {
+            $res.why = 'No active internet connection to share.'
+            return $res
+          }
+          $cap = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::GetTetheringCapabilityFromConnectionProfile($prof)
+          $mgr = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($prof)
+          if (-not $mgr -or ([string]$cap -ne 'Enabled' -and [string]$mgr.TetheringOperationalState -notin @('On', 'Off'))) {
+            $res.why = "Mobile hotspot unavailable ($cap)."
+            return $res
+          }
+          $res.available = $true
+          $op = if ($turnOn) { $mgr.StartTetheringAsync() } else { $mgr.StopTetheringAsync() }
+          $opRes = WorkerAwait $op ([Windows.Networking.NetworkOperators.NetworkOperatorTetheringOperationResult]) 4500
+          $res.on = ([string]$mgr.TetheringOperationalState -eq 'On')
+          if ($opRes -and [string]$opRes.Status -eq 'Success') {
+            $res.ok = $true
+          } else {
+            $res.why = if ($opRes) { "Hotspot change rejected ($($opRes.Status))." } else { 'Hotspot request timed out.' }
+          }
+        } catch {
+          $res.why = $_.Exception.Message
+        }
+        return $res
+      } 'hotspot_set' @{ ok = $false; why = 'hotspot_failed' } @{ turnOn = $wantHsOn }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'vpn_list') {
-      try {
-        $vData = GetVpnList
-        Say @{ vpn_list = $vData }
-        Reply $script:curReqId $true $vData ''
-      } catch {
-        [Console]::Error.WriteLine("[MeNotch PS] vpn_list failed: $($_.Exception.Message)")
-        $vErr = @{ connections = @() }
-        Say @{ vpn_list = $vErr }
-        Reply $script:curReqId $false $vErr $_.Exception.Message
-      }
+      $localVpnReq = $script:curReqId
+      Invoke-AsyncPsTask $localVpnReq {
+        $items = @()
+        try {
+          $vpns = Get-VpnConnection -ErrorAction SilentlyContinue
+          foreach ($v in $vpns) {
+            if (-not $v.Name) { continue }
+            $st = [string]$v.ConnectionStatus
+            $items += @{
+              name      = [string]$v.Name
+              connected = ($st -eq 'Connected')
+              status    = $st
+              server    = [string]$v.ServerAddress
+            }
+          }
+        } catch {}
+        return @{ connections = @($items) }
+      } 'vpn_list' @{ connections = @() }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'vpn_toggle' -and $parts.Count -ge 3) {
       $vName = ''
-      try {
-        $vName = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1]))
-        $vtData = ToggleVpn $vName ($parts[2] -eq '1')
-        Say @{ vpn_toggle = $vtData }
-        Reply $script:curReqId ([bool]$vtData.ok) $vtData $(if ($vtData.ok) { '' } else { [string]$vtData.why })
-      }
-      catch {
-        [Console]::Error.WriteLine("[MeNotch PS] vpn_toggle failed: $($_.Exception.Message)")
-        $vtErr = @{ ok = $false; name = $vName; fallbackSettings = $true }
-        Say @{ vpn_toggle = $vtErr }
-        Reply $script:curReqId $false $vtErr $_.Exception.Message
-      }
+      try { $vName = [System.Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($parts[1])) } catch {}
+      $localVpntReq = $script:curReqId
+      $wantVpnConn = ($parts[2] -eq '1')
+      Invoke-AsyncPsTask $localVpntReq {
+        param($a)
+        $name = [string]$a.name
+        $connect = [bool]$a.connect
+        $ok = $false; $why = ''
+        try {
+          if ($name) {
+            if ($connect) {
+              $out = rasdial "$name" 2>&1
+              $ok = ($LASTEXITCODE -eq 0)
+              if (-not $ok) { $why = ($out | Out-String).Trim() }
+            } else {
+              $out = rasdial "$name" /disconnect 2>&1
+              $ok = ($LASTEXITCODE -eq 0)
+              if (-not $ok) { $why = ($out | Out-String).Trim() }
+            }
+          }
+        } catch { $why = $_.Exception.Message }
+        $items = @()
+        try {
+          $vpns = Get-VpnConnection -ErrorAction SilentlyContinue
+          foreach ($v in $vpns) {
+            if (-not $v.Name) { continue }
+            $st = [string]$v.ConnectionStatus
+            $items += @{ name = [string]$v.Name; connected = ($st -eq 'Connected'); status = $st; server = [string]$v.ServerAddress }
+          }
+        } catch {}
+        return @{ ok = $ok; name = $name; connected = ($connect -and $ok); why = $why; connections = @($items) }
+      } 'vpn_toggle' @{ ok = $false; name = $vName; why = 'vpn_failed'; connections = @() } @{ name = $vName; connect = $wantVpnConn }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'win_chord' -and $parts.Count -ge 2) {
@@ -7866,10 +7880,13 @@ while ($true) {
     }
     if ($parts[0] -eq 'tray_get') {
       GetSystemTrayApps
+      if ($script:curReqId) {
+        Reply $script:curReqId $true @{ refreshed = $true } ''
+      }
       $pending = $reader.ReadLineAsync(); continue
     }
     if ($parts[0] -eq 'tray_activate' -and $parts.Count -ge 2) {
-      $tName = $cmd.Trim().Substring(13).Trim()
+      $tName = $trimmedCmd.Substring(13).Trim()
       $actOk = $false
       try { $actOk = [TwoCode.Front]::ActivateTrayProcess($tName) } catch {}
       Reply $script:curReqId $actOk @{ proc = $tName; activated = $actOk } $(if ($actOk) { '' } else { 'tray_no_window' })
@@ -7878,7 +7895,7 @@ while ($true) {
       continue
     }
     if ($parts[0] -eq 'tray_quit' -and $parts.Count -ge 2) {
-      $qName = $cmd.Trim().Substring(9).Trim()
+      $qName = $trimmedCmd.Substring(9).Trim()
       $qWhy = ''
       $qOk = $false
       try { $qOk = [TwoCode.Front]::TryCloseTrayProcess($qName, [ref]$qWhy) } catch { $qWhy = $_.Exception.Message }
@@ -8263,8 +8280,11 @@ while ($true) {
           $pm = $parts[1].ToLower().Trim()
           $tg = if ($pm -in @('battery', 'saver')) { $bGuid } elseif ($pm -in @('performance', 'high')) { $pGuid } else { $balGuid }
           $lg = if ($pm -in @('battery', 'saver')) { "a1841308-3541-4fab-bc81-f71556f20b4a" } elseif ($pm -in @('performance', 'high')) { "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c" } else { "381b4222-f694-41f0-9685-ff5bb260df2e" }
-          try { $g = [Guid]::Parse($tg); [void][TwoCode.Front]::PowerSetActiveOverlayScheme([ref]$g) } catch {}
-          try { & powercfg /setactive $lg 2>$null | Out-Null } catch {}
+          $ovRc = 1
+          try { $g = [Guid]::Parse($tg); $ovRc = [TwoCode.Front]::PowerSetActiveOverlayScheme([ref]$g) } catch {}
+          if ($ovRc -ne 0) {
+            try { & powercfg /setactive $lg 2>$null | Out-Null } catch {}
+          }
         }
         $curG = [Guid]::Empty
         try { [void][TwoCode.Front]::PowerGetActualOverlayScheme([ref]$curG) } catch {}

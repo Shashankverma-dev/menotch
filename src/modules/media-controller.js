@@ -17,6 +17,14 @@ class MediaSessionController extends EventEmitter {
     this.fastBuffer = '';
     this.fastRestartTimer = null;
     this._fastPendingRequests = new Map();
+    this.rustWorker = null;
+    this.rustBinPath = path.join(__dirname, 'menotch-core.exe');
+    this.rustWorkerReady = false;
+    this.rustProtocolVersion = 0;
+    this._rustCapabilities = new Set();
+    this.rustBuffer = '';
+    this.rustRestartTimer = null;
+    this._rustPendingRequests = new Map();
     this.buffer = '';
     this.currentMedia = {
       active: false,
@@ -224,7 +232,149 @@ class MediaSessionController extends EventEmitter {
     } catch (e) {
       console.warn('[MediaController] Spawn failed:', e.message);
     }
-    this._startFastWorker();
+    this._startRustWorker();
+    if (!this.rustWorker) {
+      this._startFastWorker();
+    }
+  }
+
+  _startRustWorker() {
+    if (this.rustWorker || this.isStopping) return;
+    const fs = require('fs');
+    if (!fs.existsSync(this.rustBinPath)) return;
+    try {
+      const rw = spawn(this.rustBinPath, ['--parent-pid', String(process.pid)], {
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      this.rustWorker = rw;
+      rw.stderr?.on('data', chunk => {
+        const msg = chunk.toString('utf8').trim();
+        if (msg) console.warn('[MediaController Rust stderr]', msg.slice(0, 300));
+      });
+      rw.stdin.on('error', () => {});
+      const rustDecoder = new StringDecoder('utf8');
+      rw.stdout.on('data', chunk => {
+        this.rustBuffer += rustDecoder.write(chunk);
+        let nl;
+        while ((nl = this.rustBuffer.indexOf('\n')) !== -1) {
+          const line = this.rustBuffer.slice(0, nl).trim();
+          this.rustBuffer = this.rustBuffer.slice(nl + 1);
+          if (line) this._handleRustMessage(line);
+        }
+        if (this.rustBuffer.length > 6 * 1024 * 1024) {
+          console.warn('[MediaController] rustBuffer exceeded 6MB; clearing');
+          this.rustBuffer = '';
+        }
+      });
+      const failRust = (reason) => {
+        console.warn('[MediaController] Rust worker terminated:', reason);
+        if (this.rustWorker === rw) this.rustWorker = null;
+        this.rustWorkerReady = false;
+        this.rustBuffer = '';
+        for (const [reqId, entry] of this._rustPendingRequests.entries()) {
+          try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+          try {
+            const fbData = typeof entry.fallback === 'function' ? entry.fallback() : entry.fallback;
+            entry.resolve({ ok: false, data: fbData, reason, timedOut: false, reqId });
+          } catch {}
+        }
+        this._rustPendingRequests.clear();
+        if (!this.isStopping) {
+          if (this.rustRestartTimer) clearTimeout(this.rustRestartTimer);
+          this.rustRestartTimer = setTimeout(() => {
+            if (!this.isStopping) this._startRustWorker();
+          }, 3000);
+          if (typeof this.rustRestartTimer.unref === 'function') this.rustRestartTimer.unref();
+        }
+      };
+      rw.on('error', (err) => failRust(err?.message || 'rust_worker_error'));
+      rw.on('exit', (code, signal) => failRust(`rust_worker_exited:${code ?? signal ?? 'unknown'}`));
+    } catch (e) {
+      console.warn('[MediaController] RustWorker spawn failed:', e.message);
+    }
+  }
+
+  _handleRustMessage(line) {
+    try {
+      const data = JSON.parse(line);
+      if (data.rust_worker_ready) {
+        const pv = Number(data.protocolVersion || 0);
+        if (pv !== 1) {
+          console.warn('[MediaController] Incompatible Rust core protocolVersion:', pv, '(expected 1); keeping fallback');
+          this.rustWorkerReady = false;
+          this._rustCapabilities.clear();
+          return;
+        }
+        this.rustProtocolVersion = pv;
+        this._rustCapabilities = new Set(Array.isArray(data.capabilities) ? data.capabilities : []);
+        this.rustWorkerReady = true;
+        console.log('[MediaController] Rust native core ready:', data.engine || 'menotch-core', data.version || '', `(${this._rustCapabilities.size} caps)`);
+        this.emit('rust-worker-ready', data);
+        return;
+      }
+      if (data.reply && data.reply.reqId) {
+        const rep = data.reply;
+        const entry = this._rustPendingRequests.get(rep.reqId);
+        if (entry) {
+          this._rustPendingRequests.delete(rep.reqId);
+          try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+          try {
+            entry.resolve({
+              ok: Boolean(rep.ok),
+              status: String(rep.status || (rep.ok ? 'completed' : 'rejected')),
+              data: rep.data !== undefined ? rep.data : null,
+              reason: String(rep.reason || ''),
+              timedOut: String(rep.status || '') === 'confirmation_timed_out',
+              reqId: rep.reqId
+            });
+          } catch {}
+        }
+        return;
+      }
+      // Forward WinEvent pushes and state updates into the shared handler
+      this.handleMessage(line);
+    } catch {}
+  }
+
+  _sendRustRequest(cmd, timeoutMs = 2000, fallback = null, prefix = 'rs') {
+    const rw = this.rustWorker;
+    if (this.isStopping || !this.rustWorkerReady || !rw || !rw.stdin || rw.stdin.destroyed || !rw.stdin.writable) {
+      return null;
+    }
+    if (this._rustPendingRequests.size >= 64) {
+      const fbData = typeof fallback === 'function' ? fallback() : fallback;
+      return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'rust_queue_saturated', timedOut: false });
+    }
+    const reqId = this._nextReqId(prefix);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        const entry = this._rustPendingRequests.get(reqId);
+        if (!entry) return;
+        this._rustPendingRequests.delete(reqId);
+        const fbData = typeof fallback === 'function' ? fallback() : fallback;
+        resolve({ ok: false, status: 'confirmation_timed_out', data: fbData, reason: 'timeout', timedOut: true, reqId });
+      }, Math.max(200, Number(timeoutMs || 2000)));
+      if (typeof timer.unref === 'function') timer.unref();
+      this._rustPendingRequests.set(reqId, { resolve, timer, fallback });
+      try {
+        rw.stdin.write(`r ${reqId} ${cmd}\n`);
+      } catch (e) {
+        const entry = this._rustPendingRequests.get(reqId);
+        if (entry) {
+          this._rustPendingRequests.delete(reqId);
+          clearTimeout(entry.timer);
+          const fbData = typeof fallback === 'function' ? fallback() : fallback;
+          resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: e?.message || 'rust_write_failed', timedOut: false, reqId });
+        }
+      }
+    });
+  }
+
+  _isRustHandledCommand(cmd) {
+    if (!this.rustWorkerReady || this._rustCapabilities.size === 0) return false;
+    const op = String(cmd || '').trim().split(/\s+/)[0];
+    return this._rustCapabilities.has(op);
   }
 
   _startFastWorker() {
@@ -325,17 +475,17 @@ class MediaSessionController extends EventEmitter {
       const fbData = typeof fallback === 'function' ? fallback() : fallback;
       return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'invalid_command', timedOut: false });
     }
+    if (this._isRustHandledCommand(cmd)) {
+      const rustPromise = this._sendRustRequest(cmd, timeoutMs, fallback, prefix);
+      if (rustPromise) return rustPromise;
+    }
     const fw = this.fastWorker;
     if (!this.isStopping && this.fastWorkerReady && fw && fw.stdin && !fw.stdin.destroyed && fw.stdin.writable) {
       if (this._fastPendingRequests.size >= 48) {
         const fbData = typeof fallback === 'function' ? fallback() : fallback;
         return Promise.resolve({ ok: false, status: 'not_dispatched', data: fbData, reason: 'fast_queue_saturated', timedOut: false });
       }
-      if (this._pendingRequests.size >= 96) {
-      const fbData = typeof fallback === 'function' ? fallback() : fallback;
-      return { ok: false, data: fbData, reason: 'request_queue_full', timedOut: false };
-    }
-    const reqId = this._nextReqId(prefix);
+      const reqId = this._nextReqId(prefix);
       return new Promise((resolve) => {
         const timer = setTimeout(() => {
           const entry = this._fastPendingRequests.get(reqId);
@@ -492,21 +642,25 @@ class MediaSessionController extends EventEmitter {
     });
   }
 
-  play() { this.sendCommand('play'); }
-  pause() { this.sendCommand('pause'); }
-  toggle() { this.sendCommand('toggle'); }
-  next() { this.sendCommand('next'); }
-  previous() { this.sendCommand('previous'); }
-  seek(posMs) { this.sendCommand('seek ' + Math.round(posMs)); }
-  setVolume(pct) { this.sendCommand(`vol ${Math.round(pct)}`); }
-  setVolumeAsync(pct) { return this._sendRequest(`vol ${Math.round(pct)}`, 1500, { level: Math.round(pct) }, 'vol'); }
-  toggleMute() { this.sendCommand(this.currentVolume.muted ? 'mute 0' : 'mute 1'); }
+  play() { this._sendFastRequest('play', 1500, null, 'mplay').catch(() => {}); }
+  pause() { this._sendFastRequest('pause', 1500, null, 'mpause').catch(() => {}); }
+  toggle() { this._sendFastRequest('toggle', 1500, null, 'mtog').catch(() => {}); }
+  next() { this._sendFastRequest('next', 1500, null, 'mnext').catch(() => {}); }
+  previous() { this._sendFastRequest('previous', 1500, null, 'mprev').catch(() => {}); }
+  seek(posMs) { this._sendFastRequest('seek ' + Math.round(posMs), 1500, null, 'mseek').catch(() => {}); }
+  setVolume(pct) { this._sendFastRequest(`vol ${Math.round(pct)}`, 1500, { level: Math.round(pct) }, 'vol').catch(() => {}); }
+  setVolumeAsync(pct) { return this._sendFastRequest(`vol ${Math.round(pct)}`, 1500, { level: Math.round(pct) }, 'vol'); }
+  toggleMute() { this._sendFastRequest(this.currentVolume.muted ? 'mute 0' : 'mute 1', 1500, { muted: !this.currentVolume.muted }, 'mute').catch(() => {}); }
   toggleMuteAsync() {
     const nextMute = !this.currentVolume.muted;
-    return this._sendRequest(`mute ${nextMute ? 1 : 0}`, 1500, { muted: nextMute }, 'mute');
+    return this._sendFastRequest(`mute ${nextMute ? 1 : 0}`, 1500, { muted: nextMute }, 'mute');
   }
   extendNativeShownCooldown(ms = 2600) {
     const val = Math.max(400, Math.min(8000, Math.round(Number(ms) || 2600)));
+    if (this.rustWorkerReady && this._rustCapabilities.has('native_cooldown') && this.rustWorker?.stdin?.writable) {
+      try { this.rustWorker.stdin.write(`native_cooldown ${val}\n`); } catch {}
+      return;
+    }
     this.sendCommand(`native_cooldown ${val}`);
   }
   triggerStartMenu() { this.extendNativeShownCooldown(2600); this._sendFastRequest('start_menu', 2600, { target: 'start-menu' }, 'start', true, { waitForReady: true, readyTimeoutMs: 6000 }).catch(() => {}); }
@@ -532,16 +686,17 @@ class MediaSessionController extends EventEmitter {
   triggerActionCenter() { this.extendNativeShownCooldown(2400); this._sendFastRequest('action_center', 2000, { target: 'action-center' }, 'ac').catch(() => {}); }
   triggerActionCenterAsync() { this.extendNativeShownCooldown(2400); return this._sendFastRequest('action_center', 2000, { target: 'action-center' }, 'ac'); }
   hideTaskbar(includeSecondary = true, _releaseEdge = false) {
-    this.sendCommand(`taskbar_hide ${includeSecondary ? 1 : 0} 0`);
+    this._sendFastRequest(`taskbar_hide ${includeSecondary ? 1 : 0} 0`, 5000, null, 'vis').catch(() => {});
   }
-  showTaskbar() { this.sendCommand('taskbar_show'); }
+  showTaskbar() { this._sendFastRequest('taskbar_show', 5000, null, 'vis').catch(() => {}); }
   setTaskbarVisibility(visible, includeSecondary = true, releaseEdge = false) {
     const cmd = visible ? 'taskbar_show' : `taskbar_hide ${includeSecondary ? 1 : 0} ${releaseEdge ? 1 : 0}`;
-    return this._sendRequest(
+    return this._sendFastRequest(
       cmd,
       9000,
       { ok: false, visible: Boolean(visible), total: 0, visibleCount: 0, reason: 'native_timeout' },
       'vis',
+      true,
       { waitForReady: true, readyTimeoutMs: 16000 }
     )
       .then((res) => ({
@@ -560,11 +715,12 @@ class MediaSessionController extends EventEmitter {
       }));
   }
   getNativeTaskbarVisibilityAsync(includeSecondary = true) {
-    return this._sendRequest(
+    return this._sendFastRequest(
       `taskbar_visibility_get ${includeSecondary ? 1 : 0}`,
       3500,
       { ok: false, total: 0, visibleCount: 0, visible: true, reason: 'native_timeout' },
       'vis_get',
+      true,
       { waitForReady: true, readyTimeoutMs: 16000 }
     )
       .then((res) => ({
@@ -601,29 +757,30 @@ class MediaSessionController extends EventEmitter {
       hwnd: b.hwnd ? String(b.hwnd) : '0',
     }));
     const b64 = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64');
-    return this._sendRequest(`appbar_sync ${b64}`, 6000, { monitors: [] }, 'ab_sync', { waitForReady: true, readyTimeoutMs: 16000 });
+    return this._sendFastRequest(`appbar_sync ${b64}`, 6000, { monitors: [] }, 'ab_sync', true, { waitForReady: true, readyTimeoutMs: 16000 });
   }
   pruneResources() {
     this.sendCommand('prune_resources');
   }
   queryRecycleBinAsync() {
-    return this._sendRequest('recycle_bin_query', 3000, { itemCount: 0, totalBytes: 0, empty: true }, 'rb_q');
+    return this._sendFastRequest('recycle_bin_query', 3000, { itemCount: 0, totalBytes: 0, empty: true }, 'rb_q');
   }
   emptyRecycleBinAsync() {
-    return this._sendRequest('recycle_bin_empty', 5000, { itemCount: 0, totalBytes: 0, empty: true }, 'rb_e');
+    return this._sendFastRequest('recycle_bin_empty', 5000, { itemCount: 0, totalBytes: 0, empty: true }, 'rb_e');
   }
   clearAppBarsAsync() {
-    return this._sendRequest('appbar_clear', 2500, { removed: 0 }, 'ab_clr', { waitForReady: true, readyTimeoutMs: 16000 });
+    return this._sendFastRequest('appbar_clear', 2500, { removed: 0 }, 'ab_clr', true, { waitForReady: true, readyTimeoutMs: 16000 });
   }
   requestWorkAreaBaseline() {
-    this.sendCommand('workarea_baseline_get');
+    this._sendFastRequest('workarea_baseline_get', 2500, null, 'wb').catch(() => {});
   }
   requestWorkAreaBaselineAsync() {
-    return this._sendRequest(
+    return this._sendFastRequest(
       'workarea_baseline_get',
       2500,
       () => this.workAreaBaseline || { monitors: [], origAutoHide: false },
       'wb',
+      true,
       { waitForReady: true, readyTimeoutMs: 16000 }
     );
   }
@@ -726,6 +883,9 @@ class MediaSessionController extends EventEmitter {
   getSystemTrayApps() {
     this.sendCommand('tray_get');
   }
+  getSystemTrayAppsAsync() {
+    return this._sendRequest('tray_get', 2500, { refreshed: false }, 'tget');
+  }
   activateTrayApp(procName) {
     if (procName) this.sendCommand(`tray_activate ${procName}`);
   }
@@ -744,8 +904,12 @@ class MediaSessionController extends EventEmitter {
   openRunDialog() { this.sendCommand('run_dialog'); }
   openRunDialogAsync() { return this._sendRequest('run_dialog', 2000, { target: 'run-dialog' }, 'run'); }
   getBatteryStatus() {
-    return this._sendRequest('battery_get', 1500, { available: false, percent: 100, charging: true }, 'bat')
+    return this._sendFastRequest('battery_get', 1500, { available: false, percent: 100, charging: true }, 'bat', true)
       .then((res) => res.data || { available: false, percent: 100, charging: true });
+  }
+  getNotificationsAsync() {
+    return this._sendFastRequest('notif_get', 1500, { ok: false, access: 'unavailable', items: [] }, 'notif', false)
+      .then((res) => res?.data || { ok: false, access: 'unavailable', items: [] });
   }
   launchWithMonitorAsync(spec = {}) {
     if (!spec?.file) return Promise.resolve({ ok: false, data: null, reason: 'missing_launch_file' });
@@ -808,37 +972,37 @@ class MediaSessionController extends EventEmitter {
   }
   getWindowThumbnail(hwnd) {
     if (!hwnd) return Promise.resolve('');
-    return this._sendRequest(`win_thumb ${String(hwnd)}`, 900, { dataUrl: '' }, 'thumb')
+    return this._sendFastRequest(`win_thumb ${String(hwnd)}`, 900, { dataUrl: '' }, 'thumb', true)
       .then((res) => String(res?.data?.dataUrl || ''));
   }
   refreshMaximizedWindows() {
     this.sendCommand('workarea_refresh_windows');
   }
   setNativeTaskbarAutoHide(enable) {
-    this.sendCommand(`taskbar_autohide ${enable ? 1 : 0}`);
+    this._sendFastRequest(`taskbar_autohide ${enable ? 1 : 0}`, 2500, { autoHide: Boolean(enable) }, 'ah').catch(() => {});
   }
   setNativeTaskbarAutoHideAsync(enable) {
-    return this._sendRequest(`taskbar_autohide ${enable ? 1 : 0}`, 2500, { autoHide: Boolean(enable) }, 'ah');
+    return this._sendFastRequest(`taskbar_autohide ${enable ? 1 : 0}`, 2500, { autoHide: Boolean(enable) }, 'ah');
   }
   getDarkModeAsync() {
-    return this._sendRequest('dark_mode_get', 3500, { ok: false, dark: true }, 'dm_get')
+    return this._sendFastRequest('dark_mode_get', 2000, { ok: false, dark: true }, 'dm_get', true)
       .then((res) => res?.data || { ok: false, dark: true });
   }
   setDarkModeAsync(wantDark) {
     const arg = wantDark === 'toggle' ? 'toggle' : (wantDark ? '1' : '0');
-    return this._sendRequest(`dark_mode_set ${arg}`, 3500, { ok: false, dark: Boolean(wantDark) }, 'dm_set')
+    return this._sendFastRequest(`dark_mode_set ${arg}`, 2000, { ok: false, dark: Boolean(wantDark) }, 'dm_set', true)
       .then((res) => res?.data || { ok: false, dark: Boolean(wantDark) });
   }
   sendWindowToBottom(hwnd) {
     if (!hwnd) return Promise.resolve({ ok: false });
-    return this._sendRequest(`window_bottom ${hwnd}`, 1200, { ok: false }, 'wbot')
+    return this._sendFastRequest(`window_bottom ${hwnd}`, 1200, { ok: false }, 'wbot')
       .then((res) => res?.data || { ok: false });
   }
   getShellIconAsync(target, sizePx = 96) {
     const raw = String(target || '').trim();
     if (!raw) return Promise.resolve({ ok: false, iconData: '' });
     const b64 = Buffer.from(raw, 'utf8').toString('base64');
-    return this._sendRequest(`shell_icon ${b64} ${Math.round(sizePx)}`, 3500, { iconData: '' }, 'sico')
+    return this._sendFastRequest(`shell_icon ${b64} ${Math.round(sizePx)}`, 3500, { iconData: '' }, 'sico', true)
       .then((res) => ({ ok: Boolean(res.ok && res.data?.iconData), iconData: res.data?.iconData || '' }));
   }
   getWindowIconAsync(hwnd, meta = {}, sizePx = 96) {
@@ -864,19 +1028,19 @@ class MediaSessionController extends EventEmitter {
     return this._sendRequest('clear_icon_cache', 1500, { cleared: false }, 'cic');
   }
   getNightLightStatus() {
-    return this._sendRequest('nl_get', 1500, { success: false, active: false }, 'nl_g')
+    return this._sendFastRequest('nl_get', 1500, { success: false, active: false }, 'nl_g', true)
       .then((res) => res.data || { success: false, active: false });
   }
   setNightLightStatus(stateArg = 'toggle') {
-    return this._sendRequest(`nl_set ${stateArg}`, 1500, { success: false, active: false }, 'nl_s')
+    return this._sendFastRequest(`nl_set ${stateArg}`, 1500, { success: false, active: false }, 'nl_s', true)
       .then((res) => res.data || { success: false, active: false });
   }
   getPowerPlan() {
-    return this._sendRequest('power_get', 1500, { success: false, mode: 'balanced' }, 'pm_g')
+    return this._sendFastRequest('power_get', 1500, { success: false, mode: 'balanced' }, 'pm_g', true)
       .then((res) => res.data || { success: false, mode: 'balanced' });
   }
   setPowerPlan(mode = 'balanced') {
-    return this._sendRequest(`power_set ${mode}`, 1500, { success: false, mode }, 'pm_s')
+    return this._sendFastRequest(`power_set ${mode}`, 1500, { success: false, mode }, 'pm_s', true)
       .then((res) => res.data || { success: false, mode });
   }
   setEfficiencyMode(pid, enable) { if (pid !== undefined) this.sendCommand(`eco ${pid} ${enable ? 1 : 0}`); }
@@ -926,21 +1090,21 @@ class MediaSessionController extends EventEmitter {
   }
 
   setRadio(kind, on) {
-    return this._sendRequest(`radio ${kind} ${on ? 1 : 0}`, 4500, { kind, on: Boolean(on), ok: false }, 'rad')
+    return this._sendFastRequest(`radio ${kind} ${on ? 1 : 0}`, 6500, { kind, on: Boolean(on), ok: false, why: 'radio_timeout' }, 'rad', true)
       .then((res) => res.data || { kind, on: Boolean(on), ok: false, why: res.reason });
   }
 
   pairBluetoothDevice(id) {
     if (!id) return Promise.resolve({ ok: false, why: 'missing_device_id' });
     const b64 = Buffer.from(String(id), 'utf8').toString('base64');
-    return this._sendRequest(`bt_pair ${b64} 0`, 6500, { id, ok: false, paired: false, why: 'pairing_timeout' }, 'btp')
+    return this._sendFastRequest(`bt_pair ${b64} 0`, 6500, { id, ok: false, paired: false, why: 'pairing_timeout' }, 'btp', true)
       .then((res) => res.data || { id, ok: false, paired: false, why: res.reason });
   }
 
   unpairBluetoothDevice(id) {
     if (!id) return Promise.resolve({ ok: false, why: 'missing_device_id' });
     const b64 = Buffer.from(String(id), 'utf8').toString('base64');
-    return this._sendRequest(`bt_pair ${b64} 1`, 4500, { id, ok: false, paired: true, unpair: true, why: 'unpair_timeout' }, 'btu')
+    return this._sendFastRequest(`bt_pair ${b64} 1`, 4500, { id, ok: false, paired: true, unpair: true, why: 'unpair_timeout' }, 'btu', true)
       .then((res) => res.data || { id, ok: false, paired: true, unpair: true, why: res.reason });
   }
 
@@ -972,7 +1136,7 @@ class MediaSessionController extends EventEmitter {
   }
 
   scanWifiNetworks(activeScan = true) {
-    return this._sendRequest(`wifi_scan ${activeScan ? 1 : 0}`, 9500, { ok: false, on: false, hasAdapter: true, networks: [], why: 'scan_timeout' }, 'wscan')
+    return this._sendFastRequest(`wifi_scan ${activeScan ? 1 : 0}`, 9500, { ok: false, on: false, hasAdapter: true, networks: [], why: 'scan_timeout' }, 'wscan', true)
       .then((res) => res.data || { ok: false, on: false, hasAdapter: true, networks: [], why: res.reason });
   }
 
@@ -983,40 +1147,42 @@ class MediaSessionController extends EventEmitter {
       : String(ssidOrPayload);
     const b64 = Buffer.from(raw, 'utf8').toString('base64');
     const ssidLabel = (typeof ssidOrPayload === 'object') ? (ssidOrPayload.ssid || '') : String(ssidOrPayload);
-    return this._sendRequest(`wifi_connect ${b64}`, 11500, { ok: false, ssid: ssidLabel, why: 'connect_timeout' }, 'wconn')
+    // All Wi-Fi connects (saved & new passworded profiles via WlanSetProfile) run natively in Rust over stdin.
+    return this._sendFastRequest(`wifi_connect ${b64}`, 11500, { ok: false, ssid: ssidLabel, why: 'connect_timeout' }, 'wconn', true)
       .then((res) => res.data || { ok: false, ssid: ssidLabel, why: res.reason });
   }
 
   disconnectWifi() {
-    return this._sendRequest('wifi_disconnect', 3500, { ok: false, disconnected: false }, 'wdisc')
+    return this._sendFastRequest('wifi_disconnect', 3500, { ok: false, disconnected: false }, 'wdisc', true)
       .then((res) => res.data || { ok: false, disconnected: false });
   }
 
   forgetWifi(ssid) {
     if (!ssid) return Promise.resolve({ ok: false });
     const b64 = Buffer.from(String(ssid), 'utf8').toString('base64');
-    return this._sendRequest(`wifi_forget ${b64}`, 3500, { ok: false, ssid }, 'wfgt')
+    return this._sendFastRequest(`wifi_forget ${b64}`, 3500, { ok: false, ssid }, 'wfgt', true)
       .then((res) => res.data || { ok: false, ssid });
   }
 
   getBluetoothDevices(includeDiscoverable = false) {
-    return this._sendRequest(`bt_list ${includeDiscoverable ? 1 : 0}`, 5500, { ok: false, on: false, paired: [], available: [], devices: [], why: 'bt_scan_timeout' }, 'btl')
+    return this._sendFastRequest(`bt_list ${includeDiscoverable ? 1 : 0}`, 5500, { ok: false, on: false, paired: [], available: [], devices: [], why: 'bt_scan_timeout' }, 'btl', true)
       .then((res) => res.data || { ok: false, on: false, paired: [], available: [], devices: [], why: res.reason });
   }
 
   toggleBluetoothDevice(id, connect) {
     if (!id) return Promise.resolve({ ok: false, unsupportedAction: true, why: 'missing_device_id' });
     const b64 = Buffer.from(String(id), 'utf8').toString('base64');
-    return this._sendRequest(`bt_toggle_dev ${b64} ${connect ? 1 : 0}`, 6000, { ok: false, id, unsupportedAction: true, why: 'bt_toggle_timeout' }, 'btt')
+    return this._sendFastRequest(`bt_toggle_dev ${b64} ${connect ? 1 : 0}`, 6000, { ok: false, id, unsupportedAction: true, why: 'bt_toggle_timeout' }, 'btt', true)
       .then((res) => res.data || { ok: false, id, unsupportedAction: true, why: res.reason });
   }
 
   getBrightnessInfo() {
-    return this._sendRequest(
+    return this._sendFastRequest(
       'bright',
       1500,
       () => this.currentBrightnessInfo || { supported: true, level: this.currentBrightness },
-      'brg'
+      'brg',
+      true
     ).then((res) => res.data || this.currentBrightnessInfo || { supported: true, level: this.currentBrightness });
   }
 
@@ -1027,13 +1193,13 @@ class MediaSessionController extends EventEmitter {
   setBrightness(pct) {
     const val = Math.max(0, Math.min(100, Math.round(pct)));
     this.currentBrightness = val;
-    this.sendCommand(`bright ${val}`);
+    this._sendFastRequest(`bright ${val}`, 1500, { level: val, supported: this.currentBrightnessInfo?.supported ?? true }, 'brs', true).catch(() => {});
   }
 
   setBrightnessAsync(pct) {
     const val = Math.max(0, Math.min(100, Math.round(pct)));
     this.currentBrightness = val;
-    return this._sendRequest(`bright ${val}`, 1500, { level: val, supported: this.currentBrightnessInfo?.supported ?? true }, 'brs');
+    return this._sendFastRequest(`bright ${val}`, 1500, { level: val, supported: this.currentBrightnessInfo?.supported ?? true }, 'brs', true);
   }
 
   getHotspotState() {
@@ -1042,28 +1208,28 @@ class MediaSessionController extends EventEmitter {
   }
 
   toggleHotspot(on) {
-    return this._sendRequest(`hotspot_set ${on ? 1 : 0}`, 5000, { ok: false, fallbackSettings: true }, 'hss')
-      .then((res) => res.data || { ok: false, fallbackSettings: true });
+    return this._sendRequest(`hotspot_set ${on ? 1 : 0}`, 6000, { ok: false, why: 'hotspot_timeout' }, 'hss')
+      .then((res) => res.data || { ok: false, why: res.reason || 'hotspot_timeout' });
   }
 
   getVpnList() {
-    return this._sendRequest('vpn_list', 3000, { connections: [] }, 'vpnl')
+    return this._sendRequest('vpn_list', 3500, { connections: [] }, 'vpnl')
       .then((res) => res.data || { connections: [] });
   }
 
   toggleVpn(name, connect) {
-    if (!name) return Promise.resolve({ ok: false, fallbackSettings: true });
+    if (!name) return Promise.resolve({ ok: false, why: 'missing_vpn_name' });
     const b64 = Buffer.from(String(name), 'utf8').toString('base64');
-    return this._sendRequest(`vpn_toggle ${b64} ${connect ? 1 : 0}`, 6500, { ok: false, fallbackSettings: true }, 'vpnt')
-      .then((res) => res.data || { ok: false, fallbackSettings: true });
+    return this._sendRequest(`vpn_toggle ${b64} ${connect ? 1 : 0}`, 7000, { ok: false, why: 'vpn_timeout' }, 'vpnt')
+      .then((res) => res.data || { ok: false, why: res.reason || 'vpn_timeout' });
   }
 
-  triggerClipboard() { this.sendCommand(`win_chord ${0x56}`); }
-  triggerClipboardAsync() { return this._sendRequest(`win_chord ${0x56}`, 2000, { target: 'clipboard' }, 'clip'); }
-  triggerEmoji() { this.sendCommand(`win_chord ${0xBE}`); }
-  triggerEmojiAsync() { return this._sendRequest(`win_chord ${0xBE}`, 2000, { target: 'emoji' }, 'emoji'); }
-  triggerCast() { this.sendCommand(`win_chord ${0x4B}`); }
-  triggerCastAsync() { return this._sendRequest(`win_chord ${0x4B}`, 2000, { target: 'cast' }, 'cast'); }
+  triggerClipboard() { this._sendFastRequest(`win_chord ${0x56}`, 2000, { target: 'clipboard' }, 'clip').catch(() => {}); }
+  triggerClipboardAsync() { return this._sendFastRequest(`win_chord ${0x56}`, 2000, { target: 'clipboard' }, 'clip'); }
+  triggerEmoji() { this._sendFastRequest(`win_chord ${0xBE}`, 2000, { target: 'emoji' }, 'emoji').catch(() => {}); }
+  triggerEmojiAsync() { return this._sendFastRequest(`win_chord ${0xBE}`, 2000, { target: 'emoji' }, 'emoji'); }
+  triggerCast() { this._sendFastRequest(`win_chord ${0x4B}`, 2000, { target: 'cast' }, 'cast').catch(() => {}); }
+  triggerCastAsync() { return this._sendFastRequest(`win_chord ${0x4B}`, 2000, { target: 'cast' }, 'cast'); }
   triggerPowerMenu() { this.extendNativeShownCooldown(2200); this._sendFastRequest('power_menu', 2000, { target: 'power-menu' }, 'pm').catch(() => {}); }
   triggerPowerMenuAsync() { this.extendNativeShownCooldown(2200); return this._sendFastRequest('power_menu', 2000, { target: 'power-menu' }, 'pm'); }
   openWidgets() { this.extendNativeShownCooldown(2200); this._sendFastRequest('open_widgets', 2000, { target: 'widgets' }, 'wdg').catch(() => {}); }
@@ -1211,6 +1377,10 @@ class MediaSessionController extends EventEmitter {
         this.emit('apps-catalog-changed', data.apps_catalog_changed);
         return;
       }
+      if (data.notifications_updated) {
+        this.emit('notifications-updated', data.notifications_updated);
+        return;
+      }
 
       if (data.workarea_baseline) {
         this.workAreaBaseline = data.workarea_baseline;
@@ -1220,7 +1390,16 @@ class MediaSessionController extends EventEmitter {
 
       // 0. Native Windows Radios & Net Status
       if (data.net) {
-        this.currentNet = data.net;
+        const prev = this.currentNet || {};
+        const nextWifi = data.net.wifi ? { ...(prev.wifi || {}), ...data.net.wifi } : prev.wifi;
+        const nextBt = data.net.bt ? {
+          ...(prev.bt || {}),
+          ...data.net.bt,
+          devices: (Array.isArray(data.net.bt.devices) && data.net.bt.devices.length > 0)
+            ? data.net.bt.devices
+            : (data.net.bt.on === false || data.net.bt.hasAdapter === false ? [] : (prev.bt?.devices || []))
+        } : prev.bt;
+        this.currentNet = { ...prev, ...data.net, wifi: nextWifi, bt: nextBt };
         this.emit('net-changed', this.currentNet);
         return;
       }
@@ -1502,6 +1681,7 @@ class MediaSessionController extends EventEmitter {
     this.isStopping = true;
     this.helperReady = false;
     this.fastWorkerReady = false;
+    this.rustWorkerReady = false;
     this._resolveHelperReadyWaiters(false);
     this._failAllPendingRequests('controller_stopped');
     for (const [reqId, entry] of this._fastPendingRequests.entries()) {
@@ -1512,6 +1692,14 @@ class MediaSessionController extends EventEmitter {
       } catch {}
     }
     this._fastPendingRequests.clear();
+    for (const [reqId, entry] of this._rustPendingRequests.entries()) {
+      try { if (entry.timer) clearTimeout(entry.timer); } catch {}
+      try {
+        const fbData = typeof entry.fallback === 'function' ? entry.fallback() : entry.fallback;
+        entry.resolve({ ok: false, data: fbData, reason: 'controller_stopped', timedOut: false, reqId });
+      } catch {}
+    }
+    this._rustPendingRequests.clear();
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
       this.restartTimer = null;
@@ -1519,6 +1707,28 @@ class MediaSessionController extends EventEmitter {
     if (this.fastRestartTimer) {
       clearTimeout(this.fastRestartTimer);
       this.fastRestartTimer = null;
+    }
+    if (this.rustRestartTimer) {
+      clearTimeout(this.rustRestartTimer);
+      this.rustRestartTimer = null;
+    }
+    if (this.rustWorker) {
+      const rw = this.rustWorker;
+      let rwTimer = null;
+      const cancelRw = () => { if (rwTimer) { clearTimeout(rwTimer); rwTimer = null; } };
+      try { rw.once('exit', cancelRw); } catch {}
+      try {
+        if (rw.stdin && !rw.stdin.destroyed && rw.stdin.writable) {
+          rw.stdin.write('quit\n');
+          rw.stdin.end();
+        }
+      } catch {}
+      rwTimer = setTimeout(() => {
+        rwTimer = null;
+        try { if (!rw.killed) rw.kill(); } catch {}
+      }, 600);
+      if (typeof rwTimer.unref === 'function') rwTimer.unref();
+      this.rustWorker = null;
     }
     if (this.fastWorker) {
       const fw = this.fastWorker;

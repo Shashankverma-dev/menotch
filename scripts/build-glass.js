@@ -17,7 +17,7 @@ async function buildGlass() {
     format: 'iife',
     target: ['chrome126'],
     jsx: 'automatic',
-    minify: false,
+    minify: true,
     sourcemap: false,
     outfile: outFile,
     define: {
@@ -26,6 +26,21 @@ async function buildGlass() {
   });
   fs.copyFileSync(cssSrc, cssOut);
   console.log('[*] Built glass-runtime.js and glass-host.css');
+
+  // Generate role-specific taskbar-shell.html (bar + mac-dock) without popup-only DOM (~897 lines smaller)
+  const tbHtmlPath = path.join(rootDir, 'src', 'renderer', 'taskbar.html');
+  const tbShellOut = path.join(rootDir, 'src', 'renderer', 'taskbar-shell.html');
+  const tbHtml = fs.readFileSync(tbHtmlPath, 'utf8');
+  const splitMarker = 'SYSTEM TRAY OVERFLOW FLYOUT';
+  const markerIdx = tbHtml.indexOf(splitMarker);
+  const scriptIdx = tbHtml.indexOf('<script src="bundles/glass-runtime.js"></script>');
+  if (markerIdx > 0 && scriptIdx > markerIdx) {
+    const commentStart = tbHtml.lastIndexOf('<!--', markerIdx);
+    const headAndBar = tbHtml.slice(0, commentStart > 0 ? commentStart : markerIdx).trimEnd();
+    const tail = tbHtml.slice(scriptIdx);
+    fs.writeFileSync(tbShellOut, `${headAndBar}\n\n  ${tail}`, 'utf8');
+    console.log(`[*] Built taskbar-shell.html (${headAndBar.split('\n').length + 4} lines vs ${tbHtml.split('\n').length} lines)`);
+  }
 }
 
 if (require.main === module) {

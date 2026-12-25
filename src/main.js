@@ -90,33 +90,68 @@ function shutdownServices() {
 }
 
 let quitInProgress = false;
+function waitForWorkersAndExit(onDone) {
+  const waiters = [];
+  if (mediaController?.child && !mediaController.child.killed) waiters.push(mediaController.child);
+  if (mediaController?.rustWorker && !mediaController.rustWorker.killed) waiters.push(mediaController.rustWorker);
+  let remaining = waiters.length;
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    onDone();
+  };
+  if (remaining === 0) {
+    setTimeout(finish, 20);
+    return;
+  }
+  const timer = setTimeout(finish, 1600);
+  if (typeof timer.unref === 'function') timer.unref();
+  const onOne = () => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearTimeout(timer);
+      finish();
+    }
+  };
+  for (const w of waiters) {
+    try { w.once('exit', onOne); } catch (_) { onOne(); }
+  }
+}
+
 function requestAppQuit() {
   if (quitInProgress) return;
   quitInProgress = true;
   isAppQuitting = true;
-  const psChild = mediaController?.child;
+  logExit(`quit:start win=${BrowserWindow.getAllWindows().length} ps=${Boolean(mediaController?.child)} rust=${Boolean(mediaController?.rustWorker)}`);
+  try { flushSettingsSync?.(); } catch (_) {}
+  logExit('quit:settings-flushed');
   shutdownServices();
-  try { mediaController?.stop?.(); } catch (_) {}
-  let finishDone = false;
-  const finish = () => {
-    if (finishDone) return;
-    finishDone = true;
-    try { app.releaseSingleInstanceLock?.(); } catch (_) {}
-    try { if (tray && !tray.isDestroyed?.()) { tray.destroy(); tray = null; } } catch (_) {}
+  try { mediaController?.stop?.(); } catch (err) { console.warn('[MeNotch] mediaController.stop failed:', err?.message || err); }
+  logExit('quit:services-stopped');
+  try { if (tray && !tray.isDestroyed?.()) { tray.destroy(); tray = null; } } catch (_) {}
+  try {
+    for (const w of BrowserWindow.getAllWindows()) {
+      try { if (w && !w.isDestroyed()) w.close(); } catch (_) {}
+    }
+  } catch (_) {}
+  logExit(`quit:windows-closed rem=${BrowserWindow.getAllWindows().length}`);
+  waitForWorkersAndExit(() => {
+    try { taskbarManager?.writeRecoveryState?.(false, Boolean(taskbarManager?.workAreaBaseline?.wasAutoHide), null); } catch (_) {}
+    logExit(`quit:workers-drained remWin=${BrowserWindow.getAllWindows().length}`);
     try {
       for (const w of BrowserWindow.getAllWindows()) {
         try { if (w && !w.isDestroyed()) w.destroy(); } catch (_) {}
       }
     } catch (_) {}
+    try { app.releaseSingleInstanceLock?.(); } catch (_) {}
     willQuitDrainDone = true;
-    try { process.kill(process.pid, 'SIGKILL'); } catch (_) { try { app.exit(0); } catch (_) {} }
-  };
-  if (psChild) {
-    try { psChild.once('exit', finish); } catch (_) {}
-    setTimeout(finish, 1400);
-  } else {
-    setTimeout(finish, 20);
-  }
+    logExit(`quit:calling-app-quit remWin=${BrowserWindow.getAllWindows().length}`);
+    setImmediate(() => {
+      try { app.quit(); } catch (_) { try { app.exit(0); } catch (_) { process.exit(0); } }
+    });
+  });
+  try { mediaController?.stop?.(); } catch (_) {}
 }
 
 // Emergency CLI recovery flag: restore native Windows taskbar & work area cleanly and exit
@@ -165,7 +200,9 @@ public static class WinRst {
   [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
   [DllImport("user32.dll")] public static extern IntPtr FindWindow(string c, string w);
   [DllImport("user32.dll")] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string w);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int c);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint uiAction, uint uiParam, ref RECT pvParam, uint fWinIni);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SendNotifyMessage(IntPtr h, uint m, UIntPtr wp, IntPtr lp);
   [DllImport("user32.dll")] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr wp, IntPtr lp, uint flags, uint timeout, out IntPtr res);
@@ -179,6 +216,8 @@ public static class WinRst {
         if (hDef != IntPtr.Zero) SetThreadDesktop(hDef);
         IntPtr h = FindWindow("Shell_TrayWnd", null);
         if (h != IntPtr.Zero) {
+          ShowWindow(h, 5);
+          SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0057);
           ShowWindowAsync(h, 5);
           IntPtr outPtr = IntPtr.Zero;
           IntPtr ping = SendMessageTimeout(h, 0, IntPtr.Zero, IntPtr.Zero, 2, 350, out outPtr);
@@ -192,6 +231,8 @@ public static class WinRst {
         }
         IntPtr hs = IntPtr.Zero;
         while ((hs = FindWindowEx(IntPtr.Zero, hs, "Shell_SecondaryTrayWnd", null)) != IntPtr.Zero) {
+          ShowWindow(hs, 5);
+          SetWindowPos(hs, IntPtr.Zero, 0, 0, 0, 0, 0x0057);
           ShowWindowAsync(hs, 5);
         }
       } catch {}
@@ -217,14 +258,26 @@ Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue
   process.exit(0);
 }
 
+const isQuitMode = process.argv.includes('--quit');
 const gotTheLock = isRestoreMode ? true : app.requestSingleInstanceLock();
 if (!gotTheLock) {
-  logExit('Could not get single instance lock -> quitting');
+  if (!isQuitMode) logExit('Could not get single instance lock -> quitting');
+  // Do NOT call process.exit(0) here — let Electron flush the second-instance
+  // IPC message to the primary instance before exiting.
   app.quit();
-  process.exit(0);
+  if (!isQuitMode) process.exit(0);
+}
+if (isQuitMode && gotTheLock) {
+  // No existing instance held the lock; exit cleanly without spawning UI.
+  app.exit(0);
 }
 
-app.on('second-instance', () => {
+app.on('second-instance', (_event, commandLine) => {
+  if (Array.isArray(commandLine) && commandLine.includes('--quit')) {
+    logExit('Received --quit via second-instance -> requestAppQuit');
+    requestAppQuit();
+    return;
+  }
   logExit('Received second-instance event -> expanding window');
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow();
@@ -1567,6 +1620,7 @@ function trimAllProcessesMemory() {
   sendToRenderer('notch:trim-memory');
 }
 
+let notchInteractionState = 'collapsed'; // 'collapsed' | 'opening' | 'expanded' | 'closing'
 let isExplicitExpand = false;
 let lastExpandedAt = 0;
 let lastCollapsedAt = 0;
@@ -1599,11 +1653,11 @@ function expandWindow(isExplicit = true, opts = {}) {
   clearAllNotchTransitionTimers();
   const wasExplicitClick = isExplicitExpand && !macNotchHoverAnchorOpened;
   if (isExpanded && !isRetracting) {
-    if (normalizedOpts.toggleIfExplicit && explicitFlag && !normalizedOpts.tab &&
-        (wasExplicitClick || (Date.now() - lastExpandedAt) > 260)) {
+    if (normalizedOpts.toggleIfExplicit && explicitFlag && !normalizedOpts.tab && wasExplicitClick) {
       collapseWindow(true);
       return;
     }
+    notchInteractionState = 'expanded';
     if (explicitFlag) {
       isExplicitExpand = true;
       macNotchHoverAnchorOpened = false;
@@ -1642,8 +1696,10 @@ function expandWindow(isExplicit = true, opts = {}) {
   currentInteractiveRectsDip = [];
   const myEpoch = ++transitionEpoch;
   resourceManager?.touchActivity();
+  notchInteractionState = 'opening';
   isExpanded = true;
   isRetracting = false;
+  notchInteractionState = 'collapsed';
   isPeeking = false;
   suppressHoverUntilLeave = false;
   if (isNotchHovered) {
@@ -1664,6 +1720,7 @@ function expandWindow(isExplicit = true, opts = {}) {
   }
   sendToRenderer('notch:idle-state', false);
   sendToRenderer('notch:expanded-state', true, myEpoch, normalizedOpts.tab || '');
+  notchInteractionState = 'expanded';
   lastExpandedBoundsSyncAt = Date.now();
   setWindowIgnoreMouse(false);
   mediaController?.setRawMouseWatch?.(true, myEpoch, getMainWindowHwnd() || '0');
@@ -1686,6 +1743,7 @@ function finalizeCollapsedBounds(expectedEpoch) {
     collapseBoundsTimer = null;
   }
   isRetracting = false;
+  notchInteractionState = 'collapsed';
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (appSettings.visibility === 'hidden') {
       isHiddenRevealed = false;
@@ -1735,6 +1793,7 @@ function collapseWindow(isExplicit = false) {
     return;
   }
   const myEpoch = ++transitionEpoch;
+  notchInteractionState = 'closing';
   isExpanded = false;
   isRetracting = true;
   isPeeking = false;
@@ -2048,7 +2107,7 @@ function createTray() {
 
 // App lifecycle
 app.whenReady().then(() => {
-  if (isRestoreMode) return;
+  if (isRestoreMode || !gotTheLock || isQuitMode) return;
   const userData = app.getPath('userData');
 
   // Seamless migration from legacy NotchX folder if MeNotch is new
@@ -3840,20 +3899,15 @@ app.whenReady().then(() => {
 
 let willQuitDrainDone = false;
 app.on('will-quit', (e) => {
-  if (!willQuitDrainDone && mediaController?.child) {
+  if (!willQuitDrainDone && (mediaController?.child || mediaController?.rustWorker)) {
     willQuitDrainDone = true;
     e.preventDefault();
-    let finished = false;
-    const done = () => {
-      if (finished) return;
-      finished = true;
-      app.exit(0);
-    };
-    const psChild = mediaController.child;
-    try { psChild.once('exit', done); } catch (_) { }
-    setTimeout(done, 1400);
+    waitForWorkersAndExit(() => {
+      try { app.releaseSingleInstanceLock?.(); } catch (_) {}
+      try { app.exit(0); } catch (_) { process.exit(0); }
+    });
     shutdownServices();
-    try { mediaController.stop(); } catch (_) { }
+    try { mediaController?.stop?.(); } catch (_) { }
     return;
   }
   if (willQuitDrainDone) return;

@@ -1391,7 +1391,7 @@ body.vis-hidden-active.is-expanded .notch-upper-line-indicator {
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  width: 440px;
+  width: min(440px, 100%);
   height: 1.5px;
   background: transparent !important;
   border-radius: 0 0 1px 1px;
@@ -16071,10 +16071,18 @@ body.mac-desktop-attached .notch-container.collapsed:not(.transition-active) {
 
 body.app-idle .notch-edge-light-path,
 body.app-idle .resting-robot-wrapper,
+body.app-idle .resting-robot-shadow,
 body.app-idle .pet-floating-question,
 body.app-idle .pet-sparkle-burst,
 body.app-idle .orb-gentle-bob,
-body.app-idle .cosmo-bob {
+body.app-idle .orb-shadow,
+body.app-idle .orb-ring,
+body.app-idle .cosmo-bob,
+body.app-idle .cosmo-shadow,
+body.app-idle .cosmo-eye,
+body.app-idle .chai-eye,
+body.app-idle .robot-eye,
+body.app-idle .outfit-bob {
   animation-play-state: paused !important;
 }
 

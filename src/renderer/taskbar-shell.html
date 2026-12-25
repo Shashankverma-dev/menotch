@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MeNotch Custom Taskbar Dock</title>
+  <link rel="stylesheet" href="bundles/glass-host.css">
+  <link rel="stylesheet" href="glass-tokens.css">
+  <link rel="stylesheet" href="taskbar.css">
+</head>
+<body class="taskbar-body">
+  <div class="taskbar-wrapper">
+    <!-- Main Taskbar Container (Supports .look-islands, .look-dock, .look-full) -->
+    <div class="taskbar-container look-connected theme-liquid-glass" id="taskbarContainer">
+      <svg class="tb-contour-svg" id="tbContourSvg" aria-hidden="true">
+        <defs>
+          <linearGradient id="tbContourGradDark" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#181c26" stop-opacity="0.78"/>
+            <stop offset="55%" stop-color="#0f1219" stop-opacity="0.84"/>
+            <stop offset="100%" stop-color="#0b0d13" stop-opacity="0.90"/>
+          </linearGradient>
+          <linearGradient id="tbContourGradTinted" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#1e3c68" stop-opacity="0.78"/>
+            <stop offset="100%" stop-color="#0c1c36" stop-opacity="0.88"/>
+          </linearGradient>
+          <linearGradient id="tbContourGradPearl" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+            <stop offset="100%" stop-color="#e2e8f0" stop-opacity="0.88"/>
+          </linearGradient>
+        </defs>
+        <path id="tbContourBgPath" fill="url(#tbContourGradDark)"/>
+        <path id="tbContourRimPath" fill="none" stroke="rgba(255, 255, 255, 0.22)" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="mn-lg-mount" id="tbGlassHost"></div>
+      
+      <!-- =====================================================================
+           MAIN DOCK CLUSTER (Unified Center Pill in .look-dock; contents in .look-islands/.look-full)
+           ===================================================================== -->
+      <div class="tb-dock-main-cluster" id="tbDockMainCluster">
+        <div class="mn-lg-mount" id="tbDockMainGlassHost"></div>
+
+      <!-- =====================================================================
+           ISLAND 1: Start Menu & Search (Left Island)
+           ===================================================================== -->
+      <div class="taskbar-island taskbar-island-start" id="tbIslandStart">
+        <div class="mn-lg-mount" id="tbIslandStartGlassHost"></div>
+        <!-- Start Menu Button -->
+        <button class="tb-item tb-start-btn" id="tbBtnStart" data-tooltip="Start" data-shortcut="Win">
+          <div class="tb-start-icon-wrap" id="tbStartIconWrap">
+            <!-- Authentic Windows 11 4-Pane Fluent Logo -->
+            <svg class="tb-icon tb-start-icon" width="20" height="20" viewBox="0 0 24 24" fill="none">
+              <defs>
+                <linearGradient id="win11StartGrad" x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#74D8FF"/>
+                  <stop offset="50%" stop-color="#28A8EA"/>
+                  <stop offset="100%" stop-color="#0078D4"/>
+                </linearGradient>
+              </defs>
+              <rect x="2.5" y="2.5" width="8.7" height="8.7" rx="1.2" fill="url(#win11StartGrad)"/>
+              <rect x="12.8" y="2.5" width="8.7" height="8.7" rx="1.2" fill="url(#win11StartGrad)"/>
+              <rect x="2.5" y="12.8" width="8.7" height="8.7" rx="1.2" fill="url(#win11StartGrad)"/>
+              <rect x="12.8" y="12.8" width="8.7" height="8.7" rx="1.2" fill="url(#win11StartGrad)"/>
+            </svg>
+          </div>
+        </button>
+
+        <!-- Search Button (Instant Win + S) -->
+        <button class="tb-item tb-search-btn" id="tbBtnSearch" data-tooltip="Search" data-shortcut="Win + S">
+          <svg class="tb-icon tb-search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="7"/>
+            <line x1="21" y1="21" x2="16.2" y2="16.2"/>
+          </svg>
+        </button>
+
+        <!-- Task View Button (Win + Tab) -->
+        <button class="tb-item tb-taskview-btn" id="tbBtnTaskView" data-tooltip="Task View" data-shortcut="Win + Tab" aria-label="Task View">
+          <svg class="tb-icon tb-taskview-icon" width="17" height="17" viewBox="0 0 24 24" fill="none">
+            <rect x="2.5" y="5" width="13" height="14" rx="2.5" stroke="currentColor" stroke-width="2"/>
+            <rect x="8.5" y="5" width="13" height="14" rx="2.5" fill="rgba(56, 189, 248, 0.28)" stroke="#60a5fa" stroke-width="2"/>
+          </svg>
+        </button>
+
+        <!-- Tahoe top-menu actions: visually menu-like, with real shell actions. -->
+        <nav class="tb-tahoe-menu" id="tbTahoeMenu" aria-label="MeNotch menu bar">
+          <button class="tb-tahoe-menu-item tb-tahoe-menu-brand" id="tbTahoeMenuApp" type="button">
+            <svg class="tb-tahoe-brand-mark" width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2.2" fill="currentColor" opacity="0.95"/>
+              <rect x="13" y="2.5" width="8.5" height="8.5" rx="2.2" fill="currentColor" opacity="0.82"/>
+              <rect x="2.5" y="13" width="8.5" height="8.5" rx="2.2" fill="currentColor" opacity="0.82"/>
+              <rect x="13" y="13" width="8.5" height="8.5" rx="2.2" fill="currentColor" opacity="0.95"/>
+            </svg>
+            <span>MeNotch</span>
+          </button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuFile" type="button">File</button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuEdit" type="button">Edit</button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuView" type="button">View</button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuWindow" type="button">Window</button>
+          <button class="tb-tahoe-menu-item" id="tbTahoeMenuHelp" type="button">Help</button>
+        </nav>
+
+        <!-- Widgets Button (Win + W) -->
+        <button class="tb-item tb-widgets-btn hidden" id="tbBtnWidgets" data-tooltip="Widgets" data-shortcut="Win + W" aria-label="Windows Widgets">
+          <svg class="tb-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">
+            <rect x="3" y="3" width="8" height="10" rx="2.2" fill="rgba(96, 165, 250, 0.24)"/>
+            <rect x="13" y="3" width="8" height="7" rx="2.2"/>
+            <rect x="13" y="12" width="8" height="9" rx="2.2" fill="rgba(56, 189, 248, 0.24)"/>
+            <rect x="3" y="15" width="8" height="6" rx="2.2"/>
+          </svg>
+        </button>
+
+        <!-- Cyber Extra Shortcuts (Cyber Theme) -->
+        <div class="tb-cyber-shortcuts" id="tbCyberShortcuts">
+          <button class="tb-item tb-cyber-btn" id="tbBtnSettingsSliders" title="Control Settings">
+            <svg width="20" height="20" viewBox="0 0 32 32" fill="none">
+              <rect x="4" y="4" width="24" height="24" rx="5" fill="#242831" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>
+              <line x1="8" y1="11" x2="24" y2="11" stroke="#64748B" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="13" cy="11" r="3" fill="#FFFFFF" stroke="#0EA5E9" stroke-width="1.5"/>
+              <line x1="8" y1="21" x2="24" y2="21" stroke="#64748B" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="19" cy="21" r="3" fill="#FFFFFF" stroke="#0EA5E9" stroke-width="1.5"/>
+            </svg>
+          </button>
+          <button class="tb-item tb-cyber-btn" id="tbBtnStore" title="Microsoft Store">
+            <svg width="20" height="20" viewBox="0 0 32 32" fill="none">
+              <path d="M11 11V7.5C11 5.01 13.01 3 15.5 3H16.5C18.99 3 21 5.01 21 7.5V11" stroke="#38BDF8" stroke-width="2.2" stroke-linecap="round"/>
+              <rect x="5" y="9.5" width="22" height="19.5" rx="4" fill="#0284C7" stroke="#38BDF8" stroke-width="1"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Divider between Start and Apps (Hidden in .look-islands) -->
+      <div class="tb-divider" id="tbDividerStart"></div>
+
+      <!-- =====================================================================
+           ISLAND 2: Running & Pinned Apps Strip (Center Island)
+           ===================================================================== -->
+      <div class="taskbar-island taskbar-island-apps" id="tbIslandApps">
+        <div class="mn-lg-mount" id="tbIslandAppsGlassHost"></div>
+        <div class="tb-pinned-apps" id="tbPinnedApps" role="toolbar" aria-label="Taskbar applications">
+          <!-- Dynamically populated from Windows Shell & Settings -->
+        </div>
+        <button class="tb-item tb-overflow-btn hidden" id="tbBtnAppOverflow" data-tooltip="More open apps" aria-label="More applications" aria-expanded="false">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+            <circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/>
+          </svg>
+          <span class="tb-overflow-count" id="tbOverflowCount">0</span>
+        </button>
+        <div class="tb-mac-separator hidden" id="tbMacRecentSep" aria-hidden="true"></div>
+        <div class="tb-mac-recent-apps hidden" id="tbRecentApps" role="toolbar" aria-label="Recent applications"></div>
+        <div class="tb-mac-separator hidden" id="tbMacTrashSep" aria-hidden="true"></div>
+        <button class="tb-app-btn tb-mac-trash-btn hidden" id="tbBtnTrash" data-tooltip="Recycle Bin" aria-label="Recycle Bin">
+          <div class="tb-app-visual">
+            <div class="tb-app-icon" id="tbTrashIconWrap">
+              <svg width="34" height="34" viewBox="0 0 40 40" fill="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="trashRimInit" x1="8" y1="9" x2="32" y2="14" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#f8fafc" stop-opacity="0.92"/>
+                    <stop offset="55%" stop-color="#cbd5e1" stop-opacity="0.72"/>
+                    <stop offset="100%" stop-color="#94a3b8" stop-opacity="0.82"/>
+                  </linearGradient>
+                  <linearGradient id="trashBodyInit" x1="10" y1="11" x2="30" y2="35" gradientUnits="userSpaceOnUse">
+                    <stop offset="0%" stop-color="#f1f5f9" stop-opacity="0.64"/>
+                    <stop offset="50%" stop-color="#94a3b8" stop-opacity="0.34"/>
+                    <stop offset="100%" stop-color="#475569" stop-opacity="0.52"/>
+                  </linearGradient>
+                </defs>
+                <ellipse cx="20" cy="34.5" rx="9" ry="2.1" fill="rgba(0,0,0,0.32)"/>
+                <path d="M9.8 11.4L12.3 32.4C12.5 34.1 15.9 35.3 20 35.3C24.1 35.3 27.5 34.1 27.7 32.4L30.2 11.4Z" fill="url(#trashBodyInit)" stroke="rgba(255,255,255,0.48)" stroke-width="0.9"/>
+                <ellipse cx="20" cy="11.3" rx="10.2" ry="3" fill="rgba(15,23,42,0.28)" stroke="url(#trashRimInit)" stroke-width="1.3"/>
+              </svg>
+            </div>
+          </div>
+          <div class="tb-app-badge hidden" id="tbTrashCountBadge">0</div>
+          <div class="tb-app-indicator"></div>
+        </button>
+      </div>
+      </div>
+
+      <!-- Divider between Apps and Widgets/Tray (Hidden in .look-islands) -->
+      <div class="tb-divider" id="tbDividerTray"></div>
+
+      <!-- =====================================================================
+           MERGED CENTER ACTIVITY BAY (Clean Integrated Eye Pet -> Original Notch)
+           ===================================================================== -->
+      <div class="tb-mac-activity-bay is-idle hidden" id="tbMacActivityBay" role="region" aria-label="MeNotch Eye Pet">
+        <button type="button" class="tb-mac-act-trigger" id="tbMacActTrigger" title="Hover or Click to Open MeNotch">
+          <div class="tb-mac-eye-pet-wrap" id="tbMacEyePetWrap" aria-hidden="true">
+            <div class="chai-eye-pet-visor is-bar-pet" id="tbMacEyePet">
+              <div class="chai-eye left"></div>
+              <div class="chai-eye right"></div>
+            </div>
+          </div>
+        </button>
+      </div>
+
+      <!-- =====================================================================
+           ISLAND 3: Live Widgets & System Tray (Right Island)
+           ===================================================================== -->
+      <div class="taskbar-island taskbar-island-tray" id="tbIslandTray">
+        <div class="mn-lg-mount" id="tbIslandTrayGlassHost"></div>
+        
+        <!-- Sunset Media Player Widget (Ref 1: #ec4899 to #facc15 + Pause Button) -->
+        <div class="tb-widget tb-media-widget hidden" id="tbMediaWidget" title="Now Playing (Click to Play/Pause)">
+          <div class="tb-media-art-box" id="tbMediaArtBox">
+            <img class="tb-media-art-img hidden" id="tbMediaArtImg" src="" alt="">
+            <div class="tb-media-art-gradient" id="tbMediaArtGrad">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+                <circle cx="12" cy="12" r="6" fill="#fef08a"/>
+                <line x1="6" y1="11.5" x2="18" y2="11.5" stroke="#f43f5e" stroke-width="1.2"/>
+                <line x1="7" y1="13.5" x2="17" y2="13.5" stroke="#fb923c" stroke-width="1.2"/>
+                <line x1="9" y1="15.5" x2="15" y2="15.5" stroke="#fb923c" stroke-width="1.2"/>
+              </svg>
+            </div>
+          </div>
+          <button class="tb-widget-btn tb-media-play-btn" id="tbBtnMediaPlayPause" title="Play / Pause">
+            <svg id="tbMediaPlaySvg" width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+          </button>
+          <div class="tb-media-meta">
+            <span class="tb-media-title" id="tbMediaTitle">No media</span>
+          </div>
+        </div>
+
+        <!-- Focus Timer / Stopwatch Widget (Shown automatically when timer/stopwatch is active) -->
+        <div class="tb-widget tb-timer-widget hidden" id="tbTimerWidget" title="Stopwatch & Focus Timer">
+          <svg class="tb-timer-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <polyline points="12 6 12 12 15 14"/>
+          </svg>
+          <div class="tb-timer-text-wrap">
+            <span class="tb-timer-digits" id="tbTimerDigits">24:12</span>
+            <span class="tb-timer-sublabel" id="tbTimerSublabel">focus</span>
+          </div>
+          <button class="tb-widget-btn tb-timer-toggle-btn" id="tbBtnTimerToggle" title="Start / Pause">
+            <svg id="tbTimerPlaySvg" width="8" height="8" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="5 3 19 12 5 21 5 3"/>
+            </svg>
+          </button>
+        </div>
+
+        <!-- Weather Widget (Ref 2: ☁ 28° • AQI 100) -->
+        <div class="tb-widget tb-weather-widget" id="tbWeatherWidget" title="Local Weather & Air Quality">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>
+          </svg>
+          <span class="tb-weather-temp" id="tbWeatherTemp">--°</span>
+          <span class="tb-weather-dot">•</span>
+          <span class="tb-weather-aqi" id="tbWeatherAqi">AQI --</span>
+        </div>
+
+        <!-- System Tray Group -->
+        <div class="taskbar-group taskbar-tray-group" id="taskbarTrayGroup">
+          <!-- Mac-Mode Quick Search, Window Switcher & Compact Overflow -->
+          <button type="button" class="tb-tray-btn tb-mac-tray-btn hidden" id="tbBtnMacSearch" data-tooltip="Search (Spotlight)" aria-label="Search">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7.5"/><line x1="21" y1="21" x2="16.5" y2="16.5"/></svg>
+          </button>
+          <button type="button" class="tb-tray-btn tb-mac-tray-btn hidden" id="tbBtnMacTaskView" data-tooltip="Window Management (Win + Tab)" aria-label="Windows and Desktops">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="3" y="5" width="11" height="14" rx="2.5"/><rect x="10" y="5" width="11" height="14" rx="2.5" opacity="0.6"/></svg>
+          </button>
+          <button type="button" class="tb-tray-btn tb-mac-tray-btn tb-mac-overflow-btn hidden" id="tbBtnMacOverflow" data-tooltip="More controls" aria-label="More menu bar controls">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18.5" cy="12" r="1.8"/></svg>
+          </button>
+          <!-- Overflow Chevron (Ref 2 & 4: ^) -->
+          <button class="tb-tray-btn tb-chevron-btn" id="tbBtnChevron" data-tooltip="Show hidden icons">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+              <polyline points="18 15 12 9 6 15"/>
+            </svg>
+          </button>
+
+          <!-- Promoted Live System Tray Icons (Inline Next to Chevron) -->
+          <div class="tb-promoted-tray-apps" id="tbPromotedTrayApps"></div>
+
+          <!-- Windows Security Shield (Ref 2: 🛡) -->
+          <div class="tb-tray-item tb-shield-item" id="tbShieldItem" data-tooltip="Windows Security">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+          </div>
+
+          <!-- Night Light / Bedtime Toggle -->
+          <button class="tb-tray-btn tb-nightlight-btn" id="tbBtnNightLight" data-tooltip="Night light">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M11 3a8 8 0 0 0 8 8 8 8 0 1 1-8-8Z"/>
+            </svg>
+          </button>
+
+          <!-- Battery Status (Ref 4: 🔋 78%) -->
+          <div class="tb-tray-item tb-battery-item" id="tbBatteryItem" data-tooltip="Battery & Power Status">
+            <svg class="tb-battery-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="2" y="7" width="16" height="10" rx="2" ry="2"/>
+              <line x1="22" y1="11" x2="22" y2="13"/>
+            </svg>
+            <span class="tb-battery-pct" id="tbBatteryPct">78%</span>
+            <span class="tb-battery-dot" id="tbBatteryDot"></span>
+          </div>
+
+          <!-- Terminal Quick Launcher (Ref 1 & Cyber) -->
+          <button class="tb-tray-btn tb-terminal-btn" id="tbBtnTerminal" data-tooltip="Windows Terminal">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3.5" width="18" height="17" rx="3.5"/>
+              <polyline points="7 13.5 11 9.5 7 5.5" stroke-width="2.2"/>
+              <line x1="13" y1="15.5" x2="17" y2="15.5" stroke-width="2.2"/>
+            </svg>
+          </button>
+
+          <!-- Wi-Fi Status (Ref 1 & 2) -->
+          <div class="tb-tray-item tb-wifi-item" id="tbWifiItem" data-tooltip="Network & Internet">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M5 12.55a11 11 0 0 1 14.08 0"/>
+              <path d="M1.42 9a16 16 0 0 1 21.16 0"/>
+              <path d="M8.53 16.11a6 6 0 0 1 6.95 0"/>
+              <line x1="12" y1="20" x2="12.01" y2="20" stroke-width="3"/>
+            </svg>
+          </div>
+
+          <!-- Mac Bluetooth Quick Trigger (Hidden outside Mac Mode) -->
+          <button type="button" class="tb-tray-btn tb-mac-bt-btn hidden" id="tbBtnMacBt" data-tooltip="Bluetooth" aria-label="Bluetooth">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="6.5 6.5 17.5 17.5 12 23 12 1 17.5 6.5 6.5 17.5"/></svg>
+          </button>
+
+          <!-- Speaker Volume (Ref 1, 2, 4) -->
+          <button class="tb-tray-btn tb-volume-btn" id="tbBtnVolume" data-tooltip="Speakers: 70%">
+            <svg id="tbVolumeSvg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            </svg>
+          </button>
+
+          <!-- Mac Style Control Center Toggle (Hidden outside Mac Mode) -->
+          <button type="button" class="tb-tray-btn tb-mac-cc-btn hidden" id="tbBtnMacControlCenter" data-tooltip="Control Center" aria-label="Control Center">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <rect x="2.5" y="4" width="19" height="7" rx="3.5"/>
+              <circle cx="8" cy="7.5" r="2" fill="currentColor" stroke="none"/>
+              <rect x="2.5" y="13" width="19" height="7" rx="3.5"/>
+              <circle cx="16" cy="16.5" r="2" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+
+          <!-- Live Clock & Date (Ref 1: 10:30 AM / 11/9/2026) -->
+          <div class="tb-tray-item tb-clock-item" id="tbClockItem" data-tooltip="Date & Time">
+            <div class="tb-clock-time" id="tbClockTime">10:30 AM</div>
+            <div class="tb-clock-date" id="tbClockDate">11/9/2026</div>
+          </div>
+
+          <!-- Notification Bell (Ref 1 & 2) -->
+          <button class="tb-tray-btn tb-notif-btn" id="tbBtnNotif" data-tooltip="Notifications & Calendar" data-shortcut="Win + N">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/>
+              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+            </svg>
+            <span class="tb-notif-dot hidden" id="tbNotifBadgeDot"></span>
+          </button>
+
+          <!-- AI / Copilot Launcher (Ref 2: far right) -->
+          <button class="tb-tray-btn tb-copilot-btn" id="tbBtnCopilot" data-tooltip="Open Copilot" aria-label="Open Copilot">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M12 2a10 10 0 0 1 10 10c0 5.52-4.48 10-10 10S2 17.52 2 12 6.48 2 12 2Z"/>
+              <path d="M8 14s1.5 2 4 2 4-2 4-2"/>
+              <line x1="9" y1="9" x2="9.01" y2="9" stroke-width="3"/>
+              <line x1="15" y1="9" x2="15.01" y2="9" stroke-width="3"/>
+            </svg>
+          </button>
+
+          <!-- Windows Show Desktop Peek Button (Ref: Far right thin strip) -->
+          <button class="tb-tray-btn tb-show-desktop-btn" id="tbShowDesktopBtn" data-tooltip="Show desktop" data-shortcut="Win + D" aria-label="Show desktop"></button>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <script src="bundles/glass-runtime.js"></script>
+  <script src="taskbar.js"></script>
+</body>
+</html>

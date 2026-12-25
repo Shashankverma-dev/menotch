@@ -5,6 +5,7 @@ runtime/
 .ui-report/
 .backup-*/
 scratch/ref-*/
+native/*/target/
 *.exe
 *.dll
 *.pak

@@ -20,7 +20,7 @@ contextBridge.exposeInMainWorld('taskbar', {
 
   // Real Window Management & System Flyouts
   getWindows: () => ipcRenderer.invoke('taskbar:get-windows'),
-  getTrayApps: () => ipcRenderer.invoke('taskbar:get-tray-apps'),
+  getTrayApps: (forceRefresh = false) => ipcRenderer.invoke('taskbar:get-tray-apps', Boolean(forceRefresh)),
   focusWindow: (hwnd) => ipcRenderer.invoke('taskbar:focus-window', hwnd),
   activateOrToggleWindow: (hwnd) => ipcRenderer.invoke('taskbar:activate-or-toggle-window', hwnd),
   minimizeWindow: (hwnd) => ipcRenderer.invoke('taskbar:minimize-window', hwnd),

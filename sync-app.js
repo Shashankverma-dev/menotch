@@ -73,6 +73,7 @@ const localAppData = process.env.LOCALAPPDATA || path.join(process.env.USERPROFI
 const appDataDir = path.join(localAppData, 'Programs', 'MeNotch', 'resources', 'app', 'src');
 
 const requiredModules = [
+  'modules/menotch-core.exe',
   'modules/media-session.ps1',
   'modules/fast-shell-worker.ps1',
   'modules/lnk-parser.js'

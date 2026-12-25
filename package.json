@@ -8,8 +8,7 @@
     "dev": "powershell -NoProfile -Command \"Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'MeNotch.exe' -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -like '*notch*') -or $_.CommandLine -like '*media-session.ps1*' -or $_.CommandLine -like '*fast-shell-worker.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }\" & set ELECTRON_RUN_AS_NODE=&& runtime\\electron.exe .",
     "build:glass": "node scripts/build-glass.js",
     "package": "node scripts/package-app.js",
-    "build:installer": "node scripts/build-installer.js",
-    "test:native-taskbar": "node scripts/test-native-taskbar-visibility-contract.js"
+    "build:installer": "node scripts/build-installer.js"
   },
   "keywords": [
     "dynamic-island",

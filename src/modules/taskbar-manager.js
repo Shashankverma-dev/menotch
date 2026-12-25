@@ -27,7 +27,7 @@ const POPUP_SPECS = {
   'style-picker': { width: 340, height: 360, cornerRadius: 20, requiresAcrylic: true },
   'icon-picker': { width: 380, height: 320, cornerRadius: 18, requiresAcrylic: true },
   'window-flyout': { width: 280, height: 220, cornerRadius: 16, requiresAcrylic: true },
-  'system-tray': { width: 244, height: 160, cornerRadius: 16, requiresAcrylic: true },
+  'system-tray': { width: 260, height: 184, cornerRadius: 18, requiresAcrylic: true },
   'app-overflow': { width: 320, height: 260, cornerRadius: 16, requiresAcrylic: true }
 };
 
@@ -887,7 +887,7 @@ class TaskbarManager {
     for (const spec of watchDirs) {
       try {
         if (!spec.dir || !fs.existsSync(spec.dir)) continue;
-        const w = fs.watch(spec.dir, { recursive: Boolean(spec.recursive) }, (_evType, filename) => {
+        const w = fs.watch(spec.dir, { recursive: Boolean(spec.recursive), persistent: false }, (_evType, filename) => {
           const fname = String(filename || '');
           if (fname && !/\.(lnk|url|exe|appref-ms)$/i.test(fname) && !fname.includes('\\') && fname.includes('.')) {
             return;
@@ -1471,27 +1471,32 @@ class TaskbarManager {
       if (t.name) trayIcons.set(String(t.name).toLowerCase(), ico);
       if (t.title) trayIcons.set(String(t.title).toLowerCase(), ico);
     }
-    for (const n of list) {
-      if (!n || (n.iconData && String(n.iconData).startsWith('data:image'))) continue;
+    await Promise.all(list.map(async (n) => {
+      if (!n || (n.iconData && String(n.iconData).startsWith('data:image'))) return;
       const keys = [n.aumid, n.appId, n.app].map(v => String(v || '').trim()).filter(Boolean);
       let resolvedIcon = '';
       for (const k of keys) {
         const lk = k.toLowerCase();
         resolvedIcon = winIcons.get(lk) || trayIcons.get(lk) || this.getUwpIconDataUrl(k) || '';
         if (resolvedIcon) break;
-        const winMatch = [...winIcons.entries()].find(([wk]) => wk.includes(lk) || lk.includes(wk));
-        if (winMatch) { resolvedIcon = winMatch[1]; break; }
+        for (const [wk, ico] of winIcons.entries()) {
+          if (wk.includes(lk) || lk.includes(wk)) {
+            resolvedIcon = ico;
+            break;
+          }
+        }
+        if (resolvedIcon) break;
       }
       if (!resolvedIcon && n.app) {
         const resolvedPath = this.resolveAppPath(n.app);
-        if (resolvedPath && fs.existsSync(resolvedPath)) {
+        if (resolvedPath) {
           resolvedIcon = (await this._resolveIconDataUrl(resolvedPath, 48)) || '';
         }
       }
       if (resolvedIcon && resolvedIcon.startsWith('data:image')) {
         n.iconData = resolvedIcon;
       }
-    }
+    }));
     return list;
   }
 
@@ -2329,11 +2334,16 @@ class TaskbarManager {
       }
     }
     for (const win of targets) {
+      if (this.isDestroyed) break;
       if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed()) {
+        const mf = win.webContents.mainFrame;
+        if (mf && mf.isDestroyed?.()) continue;
         try {
           win.webContents.send(channel, data);
         } catch (err) {
-          console.warn('[TaskbarManager] broadcast failed:', channel, err?.message || err);
+          if (!this.isDestroyed && !String(err?.message || '').includes('Render frame was disposed')) {
+            console.warn('[TaskbarManager] broadcast failed:', channel, err?.message || err);
+          }
         }
       }
     }
@@ -3103,6 +3113,8 @@ class TaskbarManager {
         preload: path.join(__dirname, '../renderer/taskbar-preload.js'),
         contextIsolation: true,
         nodeIntegration: false,
+        // Keep the single shared popup unthrottled while hidden so first click
+        // never stalls waiting for Chromium to thaw the renderer IPC/timer queue.
         backgroundThrottling: false
       }
     });
@@ -3135,9 +3147,6 @@ class TaskbarManager {
         });
       }
       this.applyPopupGlass(dId, null, '', { surface });
-      if (!this.hasSurfacePopup(dId, surface) && !pWin.isVisible()) {
-        try { pWin.webContents.setBackgroundThrottling(true); } catch { }
-      }
     });
 
     pWin.webContents.on('render-process-gone', () => {
@@ -3326,9 +3335,17 @@ class TaskbarManager {
       this.windowController.commitZOrder(id, dock, true, targetZ, 'mac-dock:coverage', 'TaskbarManager', 'mac-dock');
       this.setWinIgnoreMouse(dock, id, false, 'mac-dock');
     }
-    dock.webContents.setBackgroundThrottling(!visible);
-    dock.webContents.send('taskbar:visibility-state', { visible });
-    dock.webContents.send('taskbar:set-revealed', visible);
+    if (!this.isDestroyed && dock && !dock.isDestroyed() && dock.webContents && !dock.webContents.isDestroyed()) {
+      try {
+        dock.webContents.setBackgroundThrottling(!visible);
+        dock.webContents.send('taskbar:visibility-state', { visible });
+        dock.webContents.send('taskbar:set-revealed', visible);
+      } catch (err) {
+        if (!this.isDestroyed && !String(err?.message || '').includes('Render frame was disposed')) {
+          console.warn('[TaskbarManager] syncMacDockCoverage send failed:', err?.message || err);
+        }
+      }
+    }
   }
 
   getMacDockBounds(display, tbCfg) {
@@ -3414,7 +3431,8 @@ class TaskbarManager {
       } catch { }
       this.setWinIgnoreMouse(dockWin, displayId, !initOverDock, 'mac-dock');
       try { dockWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: fullscreenRevealEnabled }); } catch { }
-      dockWin.loadFile(htmlPath, { query: { role: 'mac-dock', displayId: String(displayId) } });
+      const shellHtmlPath = path.join(path.dirname(htmlPath), 'taskbar-shell.html');
+      dockWin.loadFile(fs.existsSync(shellHtmlPath) ? shellHtmlPath : htmlPath, { query: { role: 'mac-dock', displayId: String(displayId) } });
 
       dockWin.webContents.on('did-finish-load', () => {
         if (dockWin.isDestroyed() || this.macDockWindows.get(displayId) !== dockWin) return;
@@ -3564,7 +3582,8 @@ class TaskbarManager {
         this.windowController.commitBounds(dId, win, liveBounds, liveDisp, 'createWindows:ready-to-show', 'TaskbarManager');
       });
 
-      win.loadFile(htmlPath, { query: { role: 'bar', displayId: String(dId) } });
+      const shellHtmlPath = path.join(path.dirname(htmlPath), 'taskbar-shell.html');
+      win.loadFile(fs.existsSync(shellHtmlPath) ? shellHtmlPath : htmlPath, { query: { role: 'bar', displayId: String(dId) } });
 
       // Initial click-through: keep ignoreMouseState synchronized with BrowserWindow
       this.setWinIgnoreMouse(win, dId, true, 'bar');
@@ -3669,6 +3688,25 @@ class TaskbarManager {
     }
     this.syncMacTopSurfaceSafety(barDisplays, tbCfg, 'create-windows');
     this.syncMacDockWindows(dockDisplays, htmlPath, tbCfg);
+    if (barDisplays.length > 0 && !this._popupPrewarmScheduled) {
+      this._popupPrewarmScheduled = true;
+      const primaryBarDisplay = barDisplays[0];
+      const t = setTimeout(() => {
+        this._popupPrewarmTimer = null;
+        if (this.isDestroyed) return;
+        try {
+          const liveDisp = screen.getAllDisplays().find(d => d.id === primaryBarDisplay.id) || screen.getPrimaryDisplay();
+          const slot = this._getPopupSlot(liveDisp.id, 'bar', false);
+          if (!slot?.window || slot.window.isDestroyed()) {
+            this._createPopupWindowForDisplay(liveDisp, htmlPath, this.getTaskbarSettings?.() || tbCfg, 'bar');
+          }
+        } catch (err) {
+          console.warn('[TaskbarManager] Popup idle prewarm failed:', err?.message || err);
+        }
+      }, 1600);
+      if (typeof t.unref === 'function') t.unref();
+      this._popupPrewarmTimer = t;
+    }
   }
 
   setWinBoundsIfChanged(win, nextBounds, eventName = 'setWinBoundsIfChanged') {
@@ -4333,7 +4371,8 @@ class TaskbarManager {
           return;
         }
         if (!this.popupReadyDisplays.has(slot.key)) {
-          const rr = await this._waitPopupRendererReady(slot.key, pWin, 450);
+          try { if (!pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) pWin.webContents.setBackgroundThrottling(false); } catch { }
+          const rr = await this._waitPopupRendererReady(slot.key, pWin, 2500);
           if (!rr?.ready || !isPopupStillValid()) {
             cleanupFailedPopup(isPopupStillValid() ? 'FAILED' : 'CLOSED', rr?.reason || 'renderer_not_ready');
             return;
@@ -4369,15 +4408,15 @@ class TaskbarManager {
           });
         }
         const [initialContentAck, matAck] = await Promise.all([
-          this._waitPopupContentReady(popupId, 160, { win: pWin, displayId, clientReqId, slotKey: slot.key }),
-          this.applyPopupGlass(displayId, popupId, clientReqId, { materialTimeoutMs: 140, surface: targetSurface })
+          this._waitPopupContentReady(popupId, 350, { win: pWin, displayId, clientReqId, slotKey: slot.key }),
+          this.applyPopupGlass(displayId, popupId, clientReqId, { materialTimeoutMs: 220, surface: targetSurface })
         ]);
         let contentAck = initialContentAck;
         if (contentAck?.status === 'timed_out' && isPopupStillValid() && !pWin.isDestroyed() && pWin.webContents && !pWin.webContents.isDestroyed()) {
           try {
             pWin.webContents.send('taskbar:popup-ready-ping', { popupId, clientReqId });
           } catch { }
-          contentAck = await this._waitPopupContentReady(popupId, 120, { win: pWin, displayId, clientReqId, slotKey: slot.key });
+          contentAck = await this._waitPopupContentReady(popupId, 240, { win: pWin, displayId, clientReqId, slotKey: slot.key });
         }
         const materialConfirmed = Boolean(
           matAck &&
@@ -5966,16 +6005,19 @@ class TaskbarManager {
     this.stopWatchdog();
     ++this._nativeTaskbarRequestId;
     const hadChanges = this.isNativeHidden || this.isNativeAutoHidden;
+    const restoreAutoHide = Boolean(this.workAreaBaseline?.wasAutoHide);
     this.isNativeHidden = false;
     this.isNativeAutoHidden = false;
     this._nativePartialVisibility = false;
-    if (this.mediaController && this.mediaController.child && this.mediaController.child.stdin && !this.mediaController.child.stdin.destroyed) {
+    const rwLive = Boolean(this.mediaController?.rustWorker?.stdin && !this.mediaController.rustWorker.stdin.destroyed);
+    const psLive = Boolean(this.mediaController?.child?.stdin && !this.mediaController.child.stdin.destroyed);
+    if (rwLive || psLive) {
       this.mediaController.showTaskbar();
       if (hadChanges) {
-        this.mediaController.setNativeTaskbarAutoHide(false);
+        this.mediaController.setNativeTaskbarAutoHide(restoreAutoHide);
       }
     }
-    this.writeRecoveryState(false, false, null);
+    this.writeRecoveryState(false, restoreAutoHide, null);
   }
 
   restoreForShutdown() {
@@ -5988,10 +6030,12 @@ class TaskbarManager {
       } catch (err) {
         console.warn('[TaskbarManager] restoreForShutdown clearDwmPreviews error:', err?.message || err);
       }
-      const mcLive = Boolean(this.mediaController?.child && this.mediaController.child.stdin && !this.mediaController.child.stdin.destroyed);
+      const rwLive = Boolean(this.mediaController?.rustWorker?.stdin && !this.mediaController.rustWorker.stdin.destroyed);
+      const psLive = Boolean(this.mediaController?.child?.stdin && !this.mediaController.child.stdin.destroyed);
+      const mcLive = rwLive || psLive;
+      const restoreAutoHide = Boolean(this.workAreaBaseline?.wasAutoHide);
       if (mcLive) {
-        // Queue async restore via live PS child; do NOT prematurely clear recovery file before PS processes it
-        // (PS `quit` + StartSentinel restores & clears native-taskbar-recovery.json deterministically)
+        // Queue AppBar removal + native restore on the active worker BEFORE stop() sends quit
         try {
           this.mediaController.restoreDesktopWorkArea();
         } catch (err) {
@@ -6005,7 +6049,7 @@ class TaskbarManager {
         this.isNativeHidden = false;
         this.isNativeAutoHidden = false;
       } else if (this.isNativeHidden || this.isNativeAutoHidden) {
-        // PS child already gone: synchronous Win32 emergency restore of native taskbars
+        // Workers already gone: synchronous Win32 emergency restore of native taskbars
         try {
           const psEmergency = `
 $c = @"
@@ -6018,6 +6062,7 @@ public class EmerRestore {
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder b, int max);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
   [DllImport("shell32.dll")] public static extern IntPtr SHAppBarMessage(uint msg, ref APPBARDATA d);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L,T,R,B; }
   [StructLayout(LayoutKind.Sequential)] public struct APPBARDATA { public int cbSize; public IntPtr hWnd; public uint uCallbackMessage; public uint uEdge; public RECT rc; public IntPtr lParam; }
@@ -6030,6 +6075,7 @@ public class EmerRestore {
       if (cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd") {
         if (cls == "Shell_TrayWnd") shell = h;
         ShowWindow(h, 5);
+        SetWindowPos(h, IntPtr.Zero, 0, 0, 0, 0, 0x0057);
       }
       return true;
     }, IntPtr.Zero);
@@ -6037,7 +6083,7 @@ public class EmerRestore {
       var abd = new APPBARDATA();
       abd.cbSize = Marshal.SizeOf(typeof(APPBARDATA));
       abd.hWnd = shell;
-      abd.lParam = (IntPtr)0;
+      abd.lParam = (IntPtr)${restoreAutoHide ? 1 : 0};
       SHAppBarMessage(10, ref abd);
     }
   }
@@ -6049,7 +6095,7 @@ Add-Type -TypeDefinition $c -Language CSharp
         } catch (psErr) {
           console.warn('[TaskbarManager] emergency synchronous native restore failed:', psErr?.message || psErr);
         }
-        this.writeRecoveryState(false, false, null);
+        this.writeRecoveryState(false, restoreAutoHide, null);
       }
     } catch (err) {
       console.warn('[TaskbarManager] restoreForShutdown error:', err?.message || err);
@@ -6535,6 +6581,27 @@ Add-Type -TypeDefinition $c -Language CSharp
         this.broadcast('taskbar:notifications-updated', this.cachedNotifications);
       });
 
+      bindMc('notifications-updated', async (payload) => {
+        if (!payload) return;
+        // Clear sensitive cached notification content immediately if Windows access is denied or revoked.
+        if (payload.access === 'denied' || payload.access === 'unspecified') {
+          ++this._notifGen;
+          this.cachedNotifications = [];
+          this.setActivityState({ notification: null });
+          this.broadcast('taskbar:notifications-updated', []);
+          return;
+        }
+        if (payload.ok !== true || payload.access !== 'allowed' || !Array.isArray(payload.items)) {
+          return;
+        }
+        const gen = ++this._notifGen;
+        const items = payload.items.slice();
+        await this.enrichNotificationsWithIcons(items);
+        if (this.isDestroyed || gen !== this._notifGen) return;
+        this.cachedNotifications = items;
+        this.broadcast('taskbar:notifications-updated', this.cachedNotifications);
+      });
+
       bindMc('notifications-cleared', () => {
         ++this._notifGen;
         this.cachedNotifications = [];
@@ -6953,7 +7020,7 @@ Add-Type -TypeDefinition $c -Language CSharp
                     this._nativeTransitionInFlight = false;
                   }
                   if (stale() || st?.primaryVisible == null) return;
-                  if (st.primaryVisible === true && (this._nativeShownRepairAttempts || 0) < 3) {
+                  if ((st.primaryVisible === true || (all && st.partial)) && (this._nativeShownRepairAttempts || 0) < 3) {
                     this._nativeShownCheckTimer = setTimeout(runShownCheck, 540);
                     return;
                   }
@@ -7811,7 +7878,30 @@ Add-Type -TypeDefinition $c -Language CSharp
       if (typeof global.persistSettingsAsync === 'function') global.persistSettingsAsync();
       return this.actionResult(true, { appIdOrAction, customIconKey });
     });
-    ipcMain.handle('taskbar:get-tray-apps', () => this.cachedTrayApps || []);
+    ipcMain.handle('taskbar:get-tray-apps', async (_event, forceRefresh = false) => {
+      if (forceRefresh && this.mediaController && typeof this.mediaController.getSystemTrayAppsAsync === 'function') {
+        try {
+          await new Promise((resolve) => {
+            let done = false;
+            const finish = () => {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              this.mediaController?.removeListener?.('system-tray-updated', onUpdated);
+              resolve();
+            };
+            const onUpdated = () => setTimeout(finish, 60);
+            const timer = setTimeout(finish, 1800);
+            if (typeof timer.unref === 'function') timer.unref();
+            this.mediaController.once('system-tray-updated', onUpdated);
+            this.mediaController.getSystemTrayAppsAsync().catch(() => {});
+          });
+        } catch (err) {
+          console.warn('[TaskbarManager] refresh get-tray-apps failed:', err?.message || err);
+        }
+      }
+      return this.cachedTrayApps || [];
+    });
     ipcMain.handle('taskbar:toggle-show-desktop', async () => {
       if (this.mediaController && typeof this.mediaController.toggleShowDesktopAsync === 'function') {
         const res = await this.mediaController.toggleShowDesktopAsync();
@@ -8441,14 +8531,10 @@ Add-Type -TypeDefinition $c -Language CSharp
           console.warn('[TaskbarManager] setNightLightStatus failed:', err?.message || err);
         }
       }
-      if (!ok) {
-        shell.openExternal('ms-settings:nightlight').catch((e2) => console.warn('[TaskbarManager] ms-settings:nightlight fallback failed:', e2?.message || e2));
-      }
       this.broadcast('taskbar:nightlight-updated', { active: this.isNightLightActive, ok });
       return {
         ...this.actionResult(ok, { active: this.isNightLightActive }, ok ? '' : 'nightlight_unavailable', ok ? null : 'ms-settings:nightlight'),
-        active: this.isNightLightActive,
-        fallbackSettings: !ok
+        active: this.isNightLightActive
       };
     });
     ipcMain.handle('taskbar:get-weather', async () => {
@@ -8738,14 +8824,71 @@ Add-Type -TypeDefinition $c -Language CSharp
     });
     ipcMain.handle('taskbar:get-notifications', async () => {
       const gen = this._notifGen;
+      const scheduleBgEnrich = (items) => {
+        if (!Array.isArray(items) || items.length === 0) return;
+        const needsIcons = items.some(n => n && !(n.iconData && String(n.iconData).startsWith('data:image')));
+        if (!needsIcons) return;
+        if (this._notifIconEnrichInFlight) {
+          this._notifIconEnrichPending = true;
+          return;
+        }
+        this._notifIconEnrichInFlight = true;
+        this._notifIconEnrichPending = false;
+        const passGen = this._notifGen;
+        this.enrichNotificationsWithIcons(items).then(() => {
+          if (!this.isDestroyed && passGen === this._notifGen) {
+            this.broadcast('taskbar:notifications-updated', this.cachedNotifications);
+          }
+        }).catch(() => {}).finally(() => {
+          this._notifIconEnrichInFlight = false;
+          if (!this.isDestroyed && this._notifIconEnrichPending) {
+            this._notifIconEnrichPending = false;
+            scheduleBgEnrich(this.cachedNotifications);
+          }
+        });
+      };
       try {
+        if (this.mediaController && typeof this.mediaController.getNotificationsAsync === 'function') {
+          const rustRes = await this.mediaController.getNotificationsAsync();
+          if (rustRes && rustRes.ok === true && rustRes.access === 'allowed' && Array.isArray(rustRes.items)) {
+            const items = rustRes.items.slice();
+            const prevById = new Map((this.cachedNotifications || []).map(x => [String(x?.id || ''), x?.iconData || '']));
+            for (const it of items) {
+              const prevIco = prevById.get(String(it?.id || ''));
+              if (prevIco && !it.iconData) it.iconData = prevIco;
+            }
+            if (gen === this._notifGen) {
+              this.cachedNotifications = items;
+            }
+            scheduleBgEnrich(items);
+            return this.cachedNotifications;
+          }
+          // Respect Windows notification privacy: clear cache and do NOT bypass via PS fallback.
+          if (rustRes && (rustRes.access === 'denied' || rustRes.access === 'unspecified')) {
+            ++this._notifGen;
+            this.cachedNotifications = [];
+            this.setActivityState({ notification: null });
+            this.broadcast('taskbar:notifications-updated', []);
+            return [];
+          }
+          // If Rust is still doing its initial async refresh ('pending'), return cached list immediately
+          // and let the incoming 'notifications-updated' push deliver fresh items without blocking UI.
+          if (rustRes && rustRes.access === 'pending' && Array.isArray(this.cachedNotifications) && this.cachedNotifications.length > 0) {
+            scheduleBgEnrich(this.cachedNotifications);
+            return this.cachedNotifications;
+          }
+        }
+        if (Array.isArray(this.cachedNotifications) && this.cachedNotifications.length > 0) {
+          scheduleBgEnrich(this.cachedNotifications);
+          return this.cachedNotifications;
+        }
         if (this.mediaController && typeof this.mediaController.getActiveNotifications === 'function') {
           const list = await this.mediaController.getActiveNotifications(false);
           const items = Array.isArray(list) ? list : [];
-          await this.enrichNotificationsWithIcons(items);
           if (gen === this._notifGen) {
             this.cachedNotifications = items;
           }
+          scheduleBgEnrich(items);
           return this.cachedNotifications;
         }
       } catch (err) {
@@ -8904,19 +9047,15 @@ Add-Type -TypeDefinition $c -Language CSharp
       try {
         if (this.mediaController && typeof this.mediaController.toggleHotspot === 'function') {
           const res = await this.mediaController.toggleHotspot(Boolean(on));
-          if (!res?.ok || res?.fallbackSettings) {
-            shell.openExternal('ms-settings:network-mobilehotspot').catch((e2) => console.warn('[TaskbarManager] hotspot settings fallback failed:', e2?.message || e2));
-          }
           return {
-            ...this.actionResult(Boolean(res?.ok), res, res?.why || (res?.ok ? '' : 'hotspot_toggle_failed'), (!res?.ok || res?.fallbackSettings) ? 'ms-settings:network-mobilehotspot' : null),
+            ...this.actionResult(Boolean(res?.ok), res, res?.why || (res?.ok ? '' : 'hotspot_toggle_failed'), !res?.ok ? 'ms-settings:network-mobilehotspot' : null),
             ...(res || {})
           };
         }
       } catch (err) {
         console.warn('[TaskbarManager] toggle-hotspot failed:', err?.message || err);
       }
-      shell.openExternal('ms-settings:network-mobilehotspot').catch((err2) => console.warn('[TaskbarManager] hotspot fallback error:', err2?.message || err2));
-      return { ...this.actionResult(false, null, 'hotspot_helper_unavailable', 'ms-settings:network-mobilehotspot'), fallbackSettings: true };
+      return this.actionResult(false, null, 'hotspot_helper_unavailable', 'ms-settings:network-mobilehotspot');
     });
     ipcMain.handle('taskbar:get-vpn-list', async () => {
       try {
@@ -8932,19 +9071,15 @@ Add-Type -TypeDefinition $c -Language CSharp
       try {
         if (this.mediaController && typeof this.mediaController.toggleVpn === 'function') {
           const res = await this.mediaController.toggleVpn(name, connect);
-          if (!res?.ok && res?.fallbackSettings) {
-            shell.openExternal('ms-settings:network-vpn').catch((e2) => console.warn('[TaskbarManager] vpn settings fallback failed:', e2?.message || e2));
-          }
           return {
-            ...this.actionResult(Boolean(res?.ok), res, res?.why || (res?.ok ? '' : 'vpn_toggle_failed'), (!res?.ok || res?.fallbackSettings) ? 'ms-settings:network-vpn' : null),
+            ...this.actionResult(Boolean(res?.ok), res, res?.why || (res?.ok ? '' : 'vpn_toggle_failed'), !res?.ok ? 'ms-settings:network-vpn' : null),
             ...(res || {})
           };
         }
       } catch (err) {
         console.warn('[TaskbarManager] toggle-vpn failed:', err?.message || err);
       }
-      shell.openExternal('ms-settings:network-vpn').catch((err2) => console.warn('[TaskbarManager] vpn fallback error:', err2?.message || err2));
-      return { ...this.actionResult(false, null, 'vpn_helper_unavailable', 'ms-settings:network-vpn'), fallbackSettings: true };
+      return this.actionResult(false, null, 'vpn_helper_unavailable', 'ms-settings:network-vpn');
     });
     ipcMain.handle('taskbar:trigger-clipboard', async () => {
       if (typeof this.mediaController?.triggerClipboardAsync === 'function') {

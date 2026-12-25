@@ -151,6 +151,10 @@ namespace TwoCodeFast {
     [DllImport("user32.dll")] public static extern uint GetMenuState(IntPtr hMenu, uint uId, uint uFlags);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetMenuString(IntPtr hMenu, uint uIDItem, StringBuilder lpString, int cchMax, uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetSystemMenu(IntPtr hWnd, bool bRevert);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam, uint fuFlags, uint uTimeout, out IntPtr lpdwResult);
+    [DllImport("powrprof.dll")] public static extern uint PowerSetActiveOverlayScheme(ref Guid OverlaySchemeGuid);
+    [DllImport("powrprof.dll")] public static extern uint PowerGetActualOverlayScheme(out Guid ActualOverlayGuid);
 
     // Persistent STA worker attached to the Default interactive desktop (eliminates per-command thread/desktop churn)
     private sealed class WorkItem {
@@ -1206,6 +1210,119 @@ while ($true) {
       Reply $reqId $ok @{ hwnd = $parts[1]; status = $st } $(if ($ok) { '' } else { $why }) $st
     } else {
       Reply $reqId $false $null 'invalid_hwnd' 'rejected'
+    }
+    continue
+  }
+
+  if ($cmd -eq 'nl_get' -or ($cmd -eq 'nl_set' -and $parts.Count -ge 2)) {
+    try {
+      $nlKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\CloudStore\Store\DefaultAccount\Current\default`$windows.data.bluelightreduction.bluelightreductionstate\windows.data.bluelightreduction.bluelightreductionstate"
+      $nlOk = $false
+      $nlActive = $false
+      if ($cmd -eq 'nl_get') {
+        if (Test-Path -LiteralPath $nlKey) {
+          $nlData = (Get-ItemProperty -LiteralPath $nlKey -Name "Data" -ErrorAction SilentlyContinue).Data
+          if ($nlData -and $nlData.Length -ge 19) { $nlActive = ($nlData[18] -eq 0x15) }
+          $nlOk = $true
+        }
+        Reply $reqId $nlOk @{ success = $nlOk; active = $nlActive } $(if ($nlOk) { '' } else { 'nightlight_unavailable' }) $(if ($nlOk) { 'completed' } else { 'rejected' })
+      } else {
+        if (Test-Path -LiteralPath $nlKey) {
+          $data = (Get-ItemProperty -LiteralPath $nlKey -Name "Data" -ErrorAction Stop).Data
+          if ($data -and $data.Length -ge 19) {
+            $isEn = ($data[18] -eq 0x15)
+            $req = $parts[1].ToLower().Trim()
+            $target = if ($req -in @('on', 'true', '1')) { $true } elseif ($req -in @('off', 'false', '0')) { $false } else { -not $isEn }
+            if ($target -eq $isEn) {
+              $nlActive = $isEn; $nlOk = $true
+            } else {
+              if ($target) {
+                $tailLen = [Math]::Max(0, $data.Length - 23)
+                $newData = New-Object byte[] (25 + $tailLen)
+                [Array]::Copy($data, 0, $newData, 0, [Math]::Min(22, $data.Length))
+                if ($tailLen -gt 0) { [Array]::Copy($data, 23, $newData, 25, $tailLen) }
+                $newData[18] = 0x15; $newData[23] = 0x10; $newData[24] = 0x00
+              } else {
+                $tailLen = [Math]::Max(0, $data.Length - 25)
+                $newData = New-Object byte[] (23 + $tailLen)
+                [Array]::Copy($data, 0, $newData, 0, [Math]::Min(22, $data.Length))
+                if ($tailLen -gt 0) { [Array]::Copy($data, 25, $newData, 23, $tailLen) }
+                $newData[18] = 0x13
+              }
+              for ($ni = 10; $ni -lt 15; $ni++) { if ($newData[$ni] -ne 0xff) { $newData[$ni]++; break } }
+              Set-ItemProperty -LiteralPath $nlKey -Name "Data" -Value $newData -Type Binary -ErrorAction Stop
+              $nlActive = $target; $nlOk = $true
+            }
+          }
+        }
+        Reply $reqId $nlOk @{ success = $nlOk; active = $nlActive } $(if ($nlOk) { '' } else { 'nightlight_unavailable' }) $(if ($nlOk) { 'completed' } else { 'rejected' })
+      }
+    } catch {
+      Reply $reqId $false @{ success = $false; active = $false } $_.Exception.Message 'rejected'
+    }
+    continue
+  }
+
+  if ($cmd -eq 'dark_mode_get' -or ($cmd -eq 'dark_mode_set' -and $parts.Count -ge 2)) {
+    try {
+      $persKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+      $curApps = 1; $curSys = 1
+      if (Test-Path -LiteralPath $persKey) {
+        $props = Get-ItemProperty -LiteralPath $persKey -ErrorAction SilentlyContinue
+        if ($null -ne $props.AppsUseLightTheme) { $curApps = [int]$props.AppsUseLightTheme }
+        if ($null -ne $props.SystemUsesLightTheme) { $curSys = [int]$props.SystemUsesLightTheme }
+      }
+      $isDark = ($curApps -eq 0)
+      $isSysDark = ($curSys -eq 0)
+      if ($cmd -eq 'dark_mode_set') {
+        $req = $parts[1].ToLower().Trim()
+        $wantDark = if ($req -in @('1', 'true', 'dark', 'on')) { $true } elseif ($req -in @('0', 'false', 'light', 'off')) { $false } else { -not $isDark }
+        $lightVal = if ($wantDark) { 0 } else { 1 }
+        if (-not (Test-Path -LiteralPath $persKey)) { New-Item -Path $persKey -Force | Out-Null }
+        Set-ItemProperty -LiteralPath $persKey -Name "AppsUseLightTheme" -Value $lightVal -Type DWord -ErrorAction Stop
+        Set-ItemProperty -LiteralPath $persKey -Name "SystemUsesLightTheme" -Value $lightVal -Type DWord -ErrorAction Stop
+        $isDark = $wantDark
+        $isSysDark = $wantDark
+        $msgPtr = [IntPtr]::Zero
+        try {
+          $tmp = [IntPtr]::Zero
+          $msgPtr = [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni("ImmersiveColorSet")
+          [void][TwoCodeFast.ShellOps]::SendMessageTimeout([IntPtr]0xFFFF, 0x001A, [IntPtr]::Zero, $msgPtr, 2, 120, [ref]$tmp)
+        } catch {} finally {
+          if ($msgPtr -ne [IntPtr]::Zero) { [System.Runtime.InteropServices.Marshal]::FreeHGlobal($msgPtr) }
+        }
+      }
+      Reply $reqId $true @{ ok = $true; dark = $isDark; systemDark = $isSysDark } '' 'completed'
+    } catch {
+      Reply $reqId $false @{ ok = $false; dark = $true } $_.Exception.Message 'rejected'
+    }
+    continue
+  }
+
+  if ($cmd -eq 'power_get' -or ($cmd -eq 'power_set' -and $parts.Count -ge 2)) {
+    try {
+      $bGuid = "961cc777-2547-4f9d-8174-7d86181b8a7a"
+      $balGuid = "00000000-0000-0000-0000-000000000000"
+      $pGuid = "ded574b5-45a0-4f42-8737-46345c09c238"
+      $pmOk = $true
+      $pmWhy = ''
+      if ($cmd -eq 'power_set') {
+        $pm = $parts[1].ToLower().Trim()
+        $tg = if ($pm -in @('battery', 'saver')) { $bGuid } elseif ($pm -in @('performance', 'high')) { $pGuid } else { $balGuid }
+        $g = [Guid]::Parse($tg)
+        $rc = [TwoCodeFast.ShellOps]::PowerSetActiveOverlayScheme([ref]$g)
+        if ($rc -ne 0) {
+          $pmOk = $false
+          $pmWhy = "power_overlay_rc_$rc"
+        }
+      }
+      $curG = [Guid]::Empty
+      try { [void][TwoCodeFast.ShellOps]::PowerGetActualOverlayScheme([ref]$curG) } catch {}
+      $sG = $curG.ToString().ToLower()
+      $am = if ($sG -eq $bGuid) { "battery" } elseif ($sG -eq $pGuid) { "performance" } else { "balanced" }
+      Reply $reqId $pmOk @{ success = $pmOk; ok = $pmOk; mode = $am } $pmWhy $(if ($pmOk) { 'completed' } else { 'rejected' })
+    } catch {
+      Reply $reqId $false @{ success = $false; ok = $false; mode = "balanced" } $_.Exception.Message 'rejected'
     }
     continue
   }

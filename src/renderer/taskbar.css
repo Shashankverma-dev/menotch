@@ -1544,26 +1544,39 @@ body[data-taskbar-theme="liquid-glass"][data-liquid-finish="pearl"] .tb-mac-menu
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 280px;
+  max-height: none;
+  overflow-x: hidden;
+  overflow-y: visible;
+}
+
+.tb-flyout-list.is-scrollable {
+  max-height: 240px;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
 .tb-flyout-item {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
+  min-height: 34px;
   gap: 8px;
   padding: 6px 8px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid transparent;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
 }
 
 .tb-flyout-item:hover {
   background: rgba(255, 255, 255, 0.12);
   border-color: rgba(255, 255, 255, 0.18);
-  transform: translateX(2px);
 }
 
 .tb-flyout-item.is-active {
@@ -1937,11 +1950,18 @@ body.position-top .tb-hover-preview.is-closing {
   padding-right: 3px;
 }
 
+body.role-popup.mac-desktop-enabled .tb-window-flyout {
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+}
+
 .tb-nc-notif-list::-webkit-scrollbar,
 .tb-tray-apps-grid::-webkit-scrollbar,
 .tb-icon-grid::-webkit-scrollbar,
+.tb-window-flyout::-webkit-scrollbar,
 .tb-flyout-list::-webkit-scrollbar {
   width: 4px;
+  height: 4px;
 }
 
 .tb-nc-notif-list::-webkit-scrollbar-track,
@@ -2377,23 +2397,33 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 .tb-system-tray-flyout {
   position: fixed;
   z-index: 999999;
-  border-radius: 16px;
-  background: rgba(16, 19, 27, 0.96);
-  backdrop-filter: blur(36px) saturate(210%);
-  -webkit-backdrop-filter: blur(36px) saturate(210%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 22px 52px rgba(0, 0, 0, 0.74), 0 0 0 1px rgba(0, 0, 0, 0.45);
-  padding: 10px 11px 9px;
-  width: 244px;
-  max-width: 268px;
+  border-radius: 18px;
+  background: rgba(22, 24, 30, 0.86);
+  backdrop-filter: blur(32px) saturate(190%);
+  -webkit-backdrop-filter: blur(32px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 14px 36px rgba(0, 0, 0, 0.38);
+  padding: 13px 14px 12px;
+  width: 256px;
+  max-width: 280px;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  overflow-y: auto;
-  scrollbar-width: none;
+  overflow: hidden;
   pointer-events: auto;
-  animation: trayFlyoutIn 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: trayFlyoutIn 0.15s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
   transform-origin: bottom right;
+}
+
+.tb-system-tray-flyout.is-5col {
+  width: 272px;
+}
+
+body.light-theme .tb-system-tray-flyout,
+body[data-liquid-finish="pearl"] .tb-system-tray-flyout {
+  background: rgba(248, 250, 252, 0.88);
+  border-color: rgba(15, 23, 42, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 14px 34px rgba(15, 23, 42, 0.16);
 }
 
 .tb-tray-flyout::-webkit-scrollbar {
@@ -2403,7 +2433,7 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 @keyframes trayFlyoutIn {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.95);
+    transform: translateY(6px) scale(0.97);
   }
 
   to {
@@ -2420,26 +2450,42 @@ body.show-desktop-hidden .tb-show-desktop-btn {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+body.light-theme .tb-tray-flyout-header,
+body[data-liquid-finish="pearl"] .tb-tray-flyout-header {
+  border-bottom-color: rgba(15, 23, 42, 0.08);
+}
+
 .tb-tray-header-left {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
 }
 
 .tb-tray-flyout-title {
   font-size: 11.5px;
   font-weight: 600;
-  color: #e2e8f0;
-  letter-spacing: 0.1px;
+  color: rgba(248, 250, 252, 0.92);
+  letter-spacing: -0.01em;
+}
+
+body.light-theme .tb-tray-flyout-title,
+body[data-liquid-finish="pearl"] .tb-tray-flyout-title {
+  color: rgba(15, 23, 42, 0.88);
 }
 
 .tb-tray-flyout-count {
   font-size: 10px;
-  font-weight: 700;
-  color: #60cdff;
-  background: rgba(96, 205, 255, 0.14);
-  padding: 1px 7px;
-  border-radius: 10px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.78);
+  background: rgba(255, 255, 255, 0.10);
+  padding: 1px 6px;
+  border-radius: 999px;
+}
+
+body.light-theme .tb-tray-flyout-count,
+body[data-liquid-finish="pearl"] .tb-tray-flyout-count {
+  color: rgba(15, 23, 42, 0.72);
+  background: rgba(15, 23, 42, 0.07);
 }
 
 .tb-tray-refresh-btn {
@@ -2448,41 +2494,57 @@ body.show-desktop-hidden .tb-show-desktop-btn {
   border-radius: 7px;
   background: transparent;
   border: 1px solid transparent;
-  color: #94a3b8;
+  color: rgba(226, 232, 240, 0.72);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: all 0.15s ease;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.14s ease;
 }
 
 .tb-tray-refresh-btn:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.10);
   color: #ffffff;
+}
+
+body.light-theme .tb-tray-refresh-btn,
+body[data-liquid-finish="pearl"] .tb-tray-refresh-btn {
+  color: rgba(15, 23, 42, 0.62);
+}
+
+body.light-theme .tb-tray-refresh-btn:hover,
+body[data-liquid-finish="pearl"] .tb-tray-refresh-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+  color: rgba(15, 23, 42, 0.95);
 }
 
 .tb-tray-apps-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
-  max-height: 218px;
+  max-height: 196px;
   overflow-y: auto;
-  padding: 2px;
+  scrollbar-width: none;
+  padding: 2px 0;
+}
+
+.tb-tray-apps-grid.is-5col {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 5px;
 }
 
 .tb-tray-app-item {
   width: 100%;
-  height: 46px;
+  height: 42px;
   padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: transparent;
+  border: 1px solid transparent;
   cursor: pointer;
-  transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: background 0.13s ease, border-color 0.13s ease, transform 0.13s ease;
   position: relative;
   color: #e2e8f0;
 }
@@ -2491,11 +2553,29 @@ body.show-desktop-hidden .tb-show-desktop-btn {
   pointer-events: none;
 }
 
-.tb-tray-app-item:hover {
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(96, 205, 255, 0.42);
+.tb-tray-app-item:hover,
+.tb-tray-app-item:focus-visible {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.12);
   transform: translateY(-1px);
-  box-shadow: 0 5px 14px rgba(0, 0, 0, 0.36);
+  outline: none;
+}
+
+.tb-tray-app-item:active {
+  transform: scale(0.95);
+}
+
+body.light-theme .tb-tray-app-item,
+body[data-liquid-finish="pearl"] .tb-tray-app-item {
+  color: rgba(15, 23, 42, 0.86);
+}
+
+body.light-theme .tb-tray-app-item:hover,
+body.light-theme .tb-tray-app-item:focus-visible,
+body[data-liquid-finish="pearl"] .tb-tray-app-item:hover,
+body[data-liquid-finish="pearl"] .tb-tray-app-item:focus-visible {
+  background: rgba(15, 23, 42, 0.08);
+  border-color: rgba(15, 23, 42, 0.08);
 }
 
 .tb-tray-app-item img,
@@ -2510,29 +2590,37 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 .tb-tray-hover-footer {
   padding: 5px 8px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.05);
   display: flex;
   align-items: center;
-  justify-content: space-between;
   min-height: 24px;
+}
+
+body.light-theme .tb-tray-hover-footer,
+body[data-liquid-finish="pearl"] .tb-tray-hover-footer {
+  background: rgba(15, 23, 42, 0.05);
 }
 
 .tb-tray-hover-name {
   font-size: 10.5px;
   font-weight: 500;
-  color: #cbd5e1;
+  color: rgba(226, 232, 240, 0.78);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   width: 100%;
 }
 
+body.light-theme .tb-tray-hover-name,
+body[data-liquid-finish="pearl"] .tb-tray-hover-name {
+  color: rgba(15, 23, 42, 0.72);
+}
+
 .tb-tray-app-empty {
-  grid-column: span 4;
+  grid-column: 1 / -1;
   text-align: center;
   font-size: 11px;
-  color: #64748b;
+  color: rgba(148, 163, 184, 0.85);
   padding: 16px 4px;
 }
 
@@ -2685,6 +2773,63 @@ body.show-desktop-hidden .tb-show-desktop-btn {
 .tb-cc-hdr-btn:hover {
   background: rgba(255, 255, 255, 0.16);
   color: #ffffff;
+}
+
+.tb-cc-inline-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #fde68a;
+  font-size: 11px;
+  line-height: 1.3;
+  animation: trayFlyoutIn 0.14s ease forwards;
+}
+
+body.light-theme .tb-cc-inline-feedback,
+body[data-liquid-finish="pearl"] .tb-cc-inline-feedback {
+  background: rgba(217, 119, 6, 0.10);
+  border-color: rgba(217, 119, 6, 0.24);
+  color: #92400e;
+}
+
+.tb-cc-feedback-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.tb-cc-feedback-action {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.tb-cc-feedback-action:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.tb-qs-card.is-pending {
+  opacity: 0.78;
+}
+
+.tb-qs-card.is-pending .tb-qs-card-icon {
+  animation: ccPendingPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes ccPendingPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.94); }
 }
 
 .tb-cc-controls-section {
@@ -5622,9 +5767,13 @@ body.position-top .taskbar-container.look-connected {
 }
 
 .tb-hover-cards-row {
-  overflow-x: auto;
+  overflow-x: hidden;
   overflow-y: hidden;
   max-width: min(92vw, 880px);
+}
+
+.tb-hover-cards-row.has-scroll {
+  overflow-x: auto;
   scrollbar-width: thin;
 }
 
@@ -7434,7 +7583,64 @@ body.role-popup.mac-desktop-enabled #qsMainView .tb-qs-range:disabled {
 }
 
 /* Rows 4 & 5: 4x2 Equal Control Tiles */
-body.role-popup.mac-desktop-enabled #qsMainView .tb-cc-controls-section {
+body.role-popup.mac-desktop-enabled #qsMainView .tb-cc-inline-feedback {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #fde68a;
+  font-size: 11px;
+  line-height: 1.3;
+  animation: trayFlyoutIn 0.14s ease forwards;
+}
+
+body.light-theme .tb-cc-inline-feedback,
+body[data-liquid-finish="pearl"] .tb-cc-inline-feedback {
+  background: rgba(217, 119, 6, 0.10);
+  border-color: rgba(217, 119, 6, 0.24);
+  color: #92400e;
+}
+
+.tb-cc-feedback-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.tb-cc-feedback-action {
+  flex-shrink: 0;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.tb-cc-feedback-action:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.tb-qs-card.is-pending {
+  opacity: 0.78;
+}
+
+.tb-qs-card.is-pending .tb-qs-card-icon {
+  animation: ccPendingPulse 0.9s ease-in-out infinite;
+}
+
+@keyframes ccPendingPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.55; transform: scale(0.94); }
+}
+
+.tb-cc-controls-section {
   grid-column: 1 / -1 !important;
   grid-row: 3 !important;
   display: grid !important;
@@ -8158,8 +8364,8 @@ body.role-popup.has-rdev-glass #tbHoverPreview {
   max-height: var(--preview-height, calc(100vh - 12px)) !important;
   overflow: hidden !important;
   border-radius: 12px !important;
-  background: rgba(24, 28, 38, 0.86) !important;
-  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  background: rgba(24, 28, 38, 0.88) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
@@ -8244,19 +8450,25 @@ body.role-popup[data-liquid-finish="pearl"] #tbHoverPreview .tb-hover-card {
   background: rgba(15, 23, 42, 0.06) !important;
 }
 
+body.role-popup.mac-desktop-enabled.has-rdev-glass #tbHoverPreview:has(> .mn-lg-mount .mn-lg-host) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32) !important;
+}
+
 body.role-popup #tbHoverPreview .tb-hover-cards-row {
   max-width: 100%;
   min-height: 0;
   gap: 8px;
   overflow-x: hidden;
   overflow-y: hidden;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
   overscroll-behavior: contain;
 }
 
 body.role-popup #tbHoverPreview .tb-hover-cards-row.has-scroll {
   overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.22) transparent;
 }
 
 body.role-popup.light-theme #tbHoverPreview .tb-hover-cards-row,
@@ -8281,6 +8493,9 @@ body.role-popup #tbHoverPreview .tb-hover-cards-row::-webkit-scrollbar-thumb {
 body.role-popup #tbHoverPreview:not(.is-compact-list) .tb-hover-mini-card {
   flex: 0 0 196px;
   width: 196px;
+  min-width: 196px;
+  max-width: 196px;
+  box-sizing: border-box;
   padding: 6px;
   gap: 5px;
   border-radius: 9px;
@@ -8405,8 +8620,8 @@ body.role-popup #tbHoverPreview .tb-hover-btn:focus-visible {
 
 body.role-popup #tbWindowFlyout {
   border-radius: 12px !important;
-  background: rgba(24, 28, 38, 0.86) !important;
-  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  background: rgba(24, 28, 38, 0.88) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34) !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;

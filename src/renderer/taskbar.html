@@ -387,6 +387,9 @@
     <div class="tb-tray-apps-grid" id="tbTrayAppsGrid">
       <!-- Injected dynamically by taskbar.js -->
     </div>
+    <div class="tb-tray-hover-footer">
+      <span class="tb-tray-hover-name" id="tbTrayHoverName">Click to open · Right-click for options</span>
+    </div>
   </div>
 
   <!-- macOS-style top menu. Content is populated only when an actual action is available. -->
@@ -658,6 +661,7 @@
       </div>
 
       <!-- Connectivity Section (Wi-Fi + Bluetooth) -->
+      <div class="tb-cc-inline-feedback hidden" id="tbQsMainFeedback" role="status" aria-live="polite"></div>
       <div class="tb-qs-grid tb-cc-connectivity">
         <!-- Wi-Fi Split Card -->
         <div class="tb-qs-card" id="tbQsWifiCard">
