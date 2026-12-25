@@ -54,8 +54,52 @@
 
 - **Start**: Double-click `start-notch.bat` or run:
   ```cmd
-  u:\notch\start-notch.bat
+  start-notch.bat
   ```
 - **Stop**: Double-click `stop-notch.bat`.
 - **Toggle**: Press `Ctrl + Alt + Space`, click the pill, or click the pet.
-- **Test AI Simulation**: Run `powershell -ExecutionPolicy Bypass -File u:\notch\test-ai-simulation.ps1`.
+
+---
+
+## 🛠️ Build from a Fresh Clone (Windows x64)
+
+### Prerequisites
+- **Node.js 20+** and `npm`
+- **Rust stable MSVC toolchain** (`x86_64-pc-windows-msvc`) via [rustup.rs](https://rustup.rs/)
+- **Microsoft C++ Build Tools** (*Desktop development with C++* workload) and **Windows 10/11 SDK**
+
+### Setup, Build & Package
+```powershell
+git clone https://github.com/Shashankverma-dev/menotch.git
+cd menotch
+
+# 1. Install pinned Node dependencies
+npm ci
+
+# 2. Fetch & SHA-256 verify Electron 45.8.2 (electron-runtime.json),
+#    compile native/menotch-core (--release --locked), and build glass/shell bundles
+npm run build
+
+# 3. Package branded dist/win-unpacked/MeNotch.exe (icon & version metadata via rcedit)
+npm run package
+```
+
+### Individual Scripts
+| Command | Purpose |
+|---|---|
+| `npm run runtime:ensure` | Downloads (or reuses cached `.electron-cache/`), verifies SHA-256, and extracts Electron `45.8.2` into `runtime/` |
+| `npm run build:rust` | Checks Rust MSVC + Windows SDK, compiles `native/menotch-core` (`--release --locked`), copies verified binary to `src/modules/menotch-core.exe` |
+| `npm run build:glass` | Bundles `src/renderer/bundles/glass-runtime.js`, `glass-host.css`, and `taskbar-shell.html` |
+| `npm run build` | Runs `runtime:ensure`, `build:rust`, and `build:glass` (skips up-to-date outputs) |
+| `npm run package` | Runs `build`, then stages branded `dist/win-unpacked/MeNotch.exe` with SHA-256 parity check |
+
+Force a clean rebuild of Electron or Rust with:
+```powershell
+node scripts/ensure-electron.js --force
+node scripts/build-rust.js --force
+```
+
+### Troubleshooting
+- **Rust / Windows SDK not found**: Install Visual Studio Build Tools with *Desktop development with C++* and a Windows 10/11 SDK, then confirm `rustc -vV` shows `host: x86_64-pc-windows-msvc`.
+- **Electron checksum mismatch**: Delete `.electron-cache/electron-v45.8.2-win32-x64.zip` and re-run `npm run runtime:ensure`.
+- **Cached directories (gitignored)**: `.electron-cache/`, `runtime/`, `dist/`, `node_modules/`, and `native/*/target/` are all generated locally and excluded from Git.

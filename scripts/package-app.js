@@ -34,12 +34,19 @@ const distDir = path.join(rootDir, 'dist', 'win-unpacked');
 const appDir = path.join(distDir, 'resources', 'app');
 
 async function packageApp() {
+  if (!fs.existsSync(path.join(runtimeDir, 'electron.exe'))) {
+    throw new Error('[package-app] Missing runtime/electron.exe. Run "npm run build" first.');
+  }
+  if (!fs.existsSync(path.join(rootDir, 'src', 'modules', 'menotch-core.exe'))) {
+    throw new Error('[package-app] Missing src/modules/menotch-core.exe. Run "npm run build" first.');
+  }
   console.log('[1/2] Staging MeNotch standalone distribution...');
   await buildGlass();
 
-  // Terminate only MeNotch and its native helpers without disturbing unrelated Electron apps
+  // Terminate only MeNotch instances launched from THIS distDir (preserve unrelated Electron/MeNotch installs)
   try {
-    execSync('powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq \'MeNotch.exe\' -or $_.CommandLine -like \'*media-session.ps1*\' -or $_.CommandLine -like \'*fast-shell-worker.ps1*\' -or $_.CommandLine -like \'*notification-watch.ps1*\' } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { [void]$p.CloseMainWindow() } }; Start-Sleep -Milliseconds 450; Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq \'MeNotch.exe\' -or $_.CommandLine -like \'*media-session.ps1*\' -or $_.CommandLine -like \'*fast-shell-worker.ps1*\' -or $_.CommandLine -like \'*notification-watch.ps1*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" 2>nul || exit 0', { stdio: 'ignore', shell: true });
+    const distPrefix = distDir.replace(/'/g, "''").toLowerCase();
+    execSync(`powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLower().StartsWith('${distPrefix}') } | ForEach-Object { $p = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p) { [void]$p.CloseMainWindow() } }; Start-Sleep -Milliseconds 300; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.ToLower().StartsWith('${distPrefix}') } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"`, { stdio: 'ignore' });
   } catch {}
 
   if (fs.existsSync(distDir)) {

@@ -6,8 +6,11 @@
   "scripts": {
     "start": "powershell -NoProfile -Command \"Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'MeNotch.exe' -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -like '*notch*') -or $_.CommandLine -like '*media-session.ps1*' -or $_.CommandLine -like '*fast-shell-worker.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }\" & set ELECTRON_RUN_AS_NODE=&& runtime\\electron.exe .",
     "dev": "powershell -NoProfile -Command \"Get-CimInstance Win32_Process | Where-Object { $_.Name -ieq 'MeNotch.exe' -or ($_.Name -ieq 'electron.exe' -and $_.CommandLine -like '*notch*') -or $_.CommandLine -like '*media-session.ps1*' -or $_.CommandLine -like '*fast-shell-worker.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }\" & set ELECTRON_RUN_AS_NODE=&& runtime\\electron.exe .",
+    "runtime:ensure": "node scripts/ensure-electron.js",
+    "build:rust": "node scripts/build-rust.js",
     "build:glass": "node scripts/build-glass.js",
-    "package": "node scripts/package-app.js",
+    "build": "node scripts/build.js",
+    "package": "node scripts/build.js && node scripts/package-app.js",
     "build:installer": "node scripts/build-installer.js"
   },
   "keywords": [
