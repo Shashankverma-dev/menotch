@@ -84,11 +84,19 @@ for (const rel of requiredModules) {
   }
 }
 
-function syncTarget(dstSrcDir, label) {
+function syncTarget(dstSrcDir, label, requireExe = false) {
   const appRoot = path.dirname(dstSrcDir);
   if (!fs.existsSync(appRoot)) {
     console.warn(`[sync-app] ${label} resources directory not present; skipped:`, dstSrcDir);
     return false;
+  }
+  if (requireExe) {
+    const installRoot = path.resolve(appRoot, '..', '..');
+    const exePath = path.join(installRoot, 'MeNotch.exe');
+    if (!fs.existsSync(exePath)) {
+      console.warn(`[sync-app] ${label} incomplete installation (missing MeNotch.exe at ${exePath}); skipped.`);
+      return false;
+    }
   }
   const pruned = pruneExtraEntries(srcDir, dstSrcDir);
   if (pruned > 0) {
@@ -111,7 +119,7 @@ console.log('Syncing src and package.json to dist win-unpacked...');
 if (syncTarget(distDir, 'dist/win-unpacked')) syncedCount++;
 
 console.log('Syncing src and package.json to LocalAppData MeNotch...');
-if (syncTarget(appDataDir, 'LocalAppData/Programs/MeNotch')) syncedCount++;
+if (syncTarget(appDataDir, 'LocalAppData/Programs/MeNotch', true)) syncedCount++;
 
 if (syncedCount === 0) {
   throw new Error('[sync-app] No packaged MeNotch destination was found to synchronize.');

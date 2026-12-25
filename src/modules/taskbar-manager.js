@@ -6596,10 +6596,19 @@ Add-Type -TypeDefinition $c -Language CSharp
         }
         const gen = ++this._notifGen;
         const items = payload.items.slice();
-        await this.enrichNotificationsWithIcons(items);
-        if (this.isDestroyed || gen !== this._notifGen) return;
+        const prevById = new Map((this.cachedNotifications || []).map(x => [String(x?.id || ''), x?.iconData || '']));
+        for (const it of items) {
+          const prevIco = prevById.get(String(it?.id || ''));
+          if (prevIco && !it.iconData) it.iconData = prevIco;
+        }
         this.cachedNotifications = items;
         this.broadcast('taskbar:notifications-updated', this.cachedNotifications);
+        if (items.some(n => n && !(n.iconData && String(n.iconData).startsWith('data:image')))) {
+          await this.enrichNotificationsWithIcons(items);
+          if (this.isDestroyed || gen !== this._notifGen) return;
+          this.cachedNotifications = items;
+          this.broadcast('taskbar:notifications-updated', this.cachedNotifications);
+        }
       });
 
       bindMc('notifications-cleared', () => {
@@ -8872,10 +8881,13 @@ Add-Type -TypeDefinition $c -Language CSharp
             return [];
           }
           // If Rust is still doing its initial async refresh ('pending'), return cached list immediately
-          // and let the incoming 'notifications-updated' push deliver fresh items without blocking UI.
-          if (rustRes && rustRes.access === 'pending' && Array.isArray(this.cachedNotifications) && this.cachedNotifications.length > 0) {
-            scheduleBgEnrich(this.cachedNotifications);
-            return this.cachedNotifications;
+          // (even when empty) and let the incoming 'notifications-updated' push deliver fresh items
+          // without blocking on legacy PowerShell fallback.
+          if (rustRes && rustRes.access === 'pending') {
+            if (Array.isArray(this.cachedNotifications) && this.cachedNotifications.length > 0) {
+              scheduleBgEnrich(this.cachedNotifications);
+            }
+            return Array.isArray(this.cachedNotifications) ? this.cachedNotifications : [];
           }
         }
         if (Array.isArray(this.cachedNotifications) && this.cachedNotifications.length > 0) {

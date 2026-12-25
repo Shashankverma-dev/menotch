@@ -15923,7 +15923,7 @@ body[data-theme="liquid-glass"][data-liquid-finish="pearl"] .weather-city-dropdo
    ============================================================================= */
 .notch-container.mode-gaming,
 .notch-container.collapsed.mode-gaming {
-  width: 560px !important;
+  width: min(560px, 100%) !important;
   height: 28px !important;
   top: 0 !important;
   overflow: visible !important;
